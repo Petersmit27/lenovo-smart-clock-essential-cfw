@@ -27,10 +27,10 @@ Sources: [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-cl
 | `/dev/ttyS3` | TM1652 #2 | serial, raw frames | `lenovo_alarm` |
 | i2c-1 0x54 | SN3112 | `/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva` | `panel_service` |
 | PWM | night light | `/sys/class/leds/night_light/brightness` | `lenovo_alarm` |
-| i2c-0 0x27 | mir3da | input device `accelerometer`, `/sys/devices/virtual/input/input1/axis_data` | `lenovo_alarm` |
-| i2c-1 0x48 | STK3311 | driver `STK3311` | |
+| i2c-0 0x27 | mir3da | input device `accelerometer` (`/dev/input/event1`) | `lenovo_alarm` |
+| i2c-1 0x48 | STK3311 | IIO device `iio:device0` (driver `stk3310`) | |
 | GPIO | buttons | input device `gpio_keypad`, `/dev/input/event0` | `lenovo_alarm` |
-| GPIO | mute switch | input device `mic_state`, `/dev/input/event3` | |
+| GPIO 500 | mute switch | `KEY_POWER` on `gpio_keypad` (`/dev/input/event0`); `mic_state` (`/dev/input/event3`) is created by `mute_service` | `mute_service` |
 
 Other input devices: `aml_vkeypad`, `kFdrTrigger` (factory reset) and `button_service` (uinput device created by `panel_service`).
 
@@ -42,12 +42,24 @@ Each chip takes frames over its serial port. `lenovo_alarm` rewrites both chips 
 
 ```
 ttyS2: 08 3f 07 66 6f 00 00   display data from address 0
-ttyS2: 18 5d                  display control (brightness / duty)
+ttyS2: 18 5d                  display control: brightness and mode
 ttyS3: 08 00 5b 0c 10 02 01   icons and temperature
 ttyS3: 18 5d
 ```
 
-A data frame is `08` followed by six bytes. Digits use standard 7-segment codes, bit 0 = segment a through bit 6 = segment g.
+A data frame is `08` (write from the first position) followed by six bytes. Digits use standard 7-segment codes, bit 0 = segment a through bit 6 = segment g.
+
+The serial settings come from the [TM1652 datasheet](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/tm/EE/E2/TM1652_V1.2.pdf): 19200 baud, 8 data bits, odd parity, 1 stop bit. A frame is applied after more than 3 ms of silence on the line.
+
+The byte after `18` sets brightness and mode. Its bits are stored in reverse order within each field (B7 is the lowest bit of the duty cycle):
+
+| Bits | Setting |
+|------|---------|
+| B7-B4 | duty cycle, 0 to 15/16. 0 turns the display off |
+| B3-B1 | segment current, 1/8 to 8/8. The datasheet says 1/8 is too weak for normal LEDs |
+| B0 | mode: 1 = 7 segments x 6 positions, 0 = 8 segments x 5 positions |
+
+Stock firmware sends `5d`: duty 10/16, current 4/8, 7 x 6 mode. The 7 x 6 mode is why bit 7 of every data byte is unused. Tested on the clock: `ff` (15/16, 8/8) is clearly brighter, `89` (1/16, 2/8) is very dim and `01` turns the display off.
 
 `lenovo_alarm` configures the serial ports. After `stop lenovo_alarm` the settings remain, and writing frames with `printf` works.
 
@@ -97,6 +109,109 @@ Quirks of the driver:
 
 `panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left. Mapped with `scripts/led_walk.py` and confirmed with the colour pattern above.
 
+## Light and proximity sensor (STK3311)
+
+Behind the top front of the glass: covering that area blocks it. Probably the light spot between the microphone holes (?). Handled by the mainline `stk3310` IIO driver, so no reverse engineering is needed. Files in `/sys/bus/iio/devices/iio:device0/`:
+
+| File | Meaning |
+|------|---------|
+| `in_illuminance_raw` | ambient light, 0-4095 |
+| `in_illuminance_scale` | lux per count, one of `6.4 1.6 0.4 0.1` (default 0.1) |
+| `in_illuminance_integration_time` | default 0.094720 s |
+| `in_proximity_raw` | reflected infrared, higher is closer |
+| `in_proximity_scale`, `in_proximity_integration_time` | as above |
+
+Illuminance in lux is `raw * scale`. At the same light level the product stays constant across scales:
+
+| Scale | Raw | Raw x scale | Saturates at |
+|-------|-----|-------------|--------------|
+| 0.1 | 315 | 31.5 | ~410 lux |
+| 0.4 | 78 | 31.2 | ~1640 lux |
+| 1.6 | 19 | 30.4 | ~6550 lux |
+| 6.4 | 4 | 25.6 | ~26000 lux |
+
+The absolute lux values were not checked against a reference meter (?). A phone flashlight saturates the sensor at scale 0.1, so a reader should switch scales when the raw value approaches 4095.
+
+Measured response:
+
+| Situation | Illuminance raw (scale 0.1) | Proximity raw |
+|-----------|-----------------------------|---------------|
+| room light | ~217 | ~12 |
+| sensor covered by a hand | down to 4 | up to 494 |
+| phone flashlight | 4096 (saturated) | |
+| hand ~5 cm away | | ~21 |
+| hand moving closer | | 10 to 271 |
+
+Proximity only reacts within a few centimetres, so it suits a "hand over the clock" gesture rather than presence detection.
+
+## Accelerometer (mir3da)
+
+MiraMEMS accelerometer, exposed as input device `accelerometer` (`/dev/input/event1`) with `ABS_X`, `ABS_Y` and `ABS_Z`, range -2048 to 2048. At rest the vector length is ~520, so 1 g is ~512 counts and the range is ±4 g. The driver polls continuously (`poll_delay` 1) and emits ~215 events per second.
+
+Driver files in `/sys/devices/virtual/input/input1/`: `axis_data` (current `x=..;y=..;z=..`), `enable` (1), `poll_delay` (1), `direction_remap` (0), `primary_offset` (a stored calibration of the upright position, `x=506 ,y=-21 ,z=-113`).
+
+Axes as seen from the front, measured by tilting the clock:
+
+| Axis | Positive direction | Evidence |
+|------|--------------------|----------|
+| X | up | upright: x = +508 |
+| Y | right | left side down: y = +467, right side down: y = -505 |
+| Z | back | tilted back: z = -426, tilted forward: z = +308 |
+
+Standing upright gives z = -107, so the sensor (and probably the face) leans back ~12°.
+
+Taps are visible as short spikes in the vector length:
+
+| Action | Result |
+|--------|--------|
+| tapping the top of the case 3 times | 3 spikes about 1 s apart, after a longer one from setting the clock upright (?) |
+| knocking on the table next to the clock 3 times | 3 spikes, ~0.14 s each, up to ~400 counts (~0.8 g) from the 1 g baseline |
+
+Picking up or moving the clock gives longer and larger deviations, so a tap detector should look for short spikes only.
+
+## Audio
+
+ALSA card 0 `AMLAUGESOUND` (Amlogic AXG audio) and card 1 `Loopback`. `/etc/asound.conf` (for `s420`) defines the routes:
+
+| Function | ALSA device | Format |
+|----------|-------------|--------|
+| speaker | `hw:AMLAUGESOUND,2` (TDM-C), through `factory_volume` / `spkr_raw` | 2 channels, 48 kHz, `S32_LE` |
+| microphones | `hw:AMLAUGESOUND,3` (PDM), through the dsnoop device `master` | 2 channels, 16 kHz, `S32_LE` |
+| echo cancellation and Assistant plumbing | card 1 Loopback (`tts_write`, `tts_read`, `write_to_gva`, `aplay_out`, `aux_in`) | |
+
+The mixer has no hardware volume. `Master` and `Mute` in `asound.conf` are softvol controls that are not in the output path; `Factory` is the softvol control on the speaker path. `Dummy Power` switches the amplifier through gpio-453 (`dummy_power_pin`), see [Speaker](#speaker).
+
+In stock firmware `cast_shell` holds the speaker device, and `mute_service` and `iot_audio_capture` share the microphones through the dsnoop device `master` (`ipc_key 28117`). Recording through `master` works while they run; `mic_read` (a dsnoop with a different `ipc_key`) fails with `Device or resource busy`.
+
+```
+arecord -D master -f S32_LE -c 2 -r 16000 -d 6 mic.wav
+```
+
+### Speaker
+
+Tested with `aplay -D spkr_raw` and 2 second 1 kHz tones at -20 dBFS, with Cast stopped:
+
+- Only the left channel is audible. The right channel plays nothing, so the speaker is mono on the left channel.
+- -20 dBFS is already loud.
+- The amplifier is switched with the `Dummy Power` mixer control. Setting it `off` sets gpio-453 `lo` immediately. Setting it `on` sets gpio-453 `hi` only ~2.5 s later, and sound is heard from that moment.
+- Driver bug: setting `on` and then `off` within that delay still sets gpio-453 `hi` once the delay ends, while the control reads `off`. Setting `off` again fixes it.
+
+One observation is not explained: in the first test the tone right after switching `on` was heard, although by the timing above most of it should have been silent.
+
+### Microphones
+
+The two channels carry independent signals. In a quiet room the level is ~-85 dBFS. Talking near the clock gave ~-72 dBFS RMS, and talking louder gave ~-48 to -63 dBFS. That is quiet, so speech recognition will probably need extra software gain.
+
+### Mute switch
+
+The switch is on gpio-500 (AO bank pin 3): `lo` when unmuted, `hi` when muted. The kernel's `gpio_keypad` driver reports it as `KEY_POWER`, see [Buttons and mute switch](#buttons-and-mute-switch).
+
+The switch silences the microphones without help from software. With `cast_shell`, `iot_audio_capture` and `mute_service` all stopped, a recording with the switch on contains no microphone data: both channels are identical and only show the filter settling after the stream opens (a DC value that decays ~8 dB every 0.5 s). `gpio_keypad` only reads the pin, so the cut is most likely electrical (?). Confirming it would need a look at the board.
+
+Every recording starts with this settling spike in the first ~0.5 s, muted or not.
+
+`mute_service` opens `/dev/mem` and the microphone PCM, creates the `mic_state` uinput device that reports `KEY_MICMUTE`, and writes `/data/chrome/tmp/mic_mute_state`.
+
 ## Buttons and mute switch
 
 Recorded with `getevent -lt`. The kernel reports only key down and key up with timestamps, no auto-repeat, so long presses have to be detected in software.
@@ -107,11 +222,20 @@ Recorded with `getevent -lt`. The kernel reports only key down and key up with t
 | plus | `gpio_keypad` (`event0`) | `KEY_VOLUMEUP` (115) |
 | play | `gpio_keypad` (`event0`) | `KEY_MENU` (139) |
 | alarm | `gpio_keypad` (`event0`) | `KEY_SETUP` (141) |
-| mute switch | `mic_state` (`event3`) | `KEY_MICMUTE` (248): down while muted, up when unmuted |
+| mute switch | `gpio_keypad` (`event0`) | `KEY_POWER` (116): down while muted, up when unmuted |
+| mute switch | `mic_state` (`event3`), created by `mute_service` | `KEY_MICMUTE` (248): down while muted, up when unmuted |
 
-`gpio_keypad` also advertises `KEY_POWER` (116), but no physical control produced it.
+The keys come from the `gpio_keypad` node in the device tree (`key_name`: `mute alarm vol- vol+ play-pause`, polled every 20 ms):
 
-The mute switch holds its state as a key that stays down, so read the current state with the `EVIOCGKEY` ioctl at startup instead of waiting for an event.
+| Key | Code | GPIO |
+|-----|------|------|
+| mute | 116 `KEY_POWER` | AO bank pin 3, gpio-500 |
+| alarm | 141 `KEY_SETUP` | periphs pin 0, gpio-411 |
+| vol- | 114 `KEY_VOLUMEDOWN` | periphs pin 6, gpio-417 |
+| vol+ | 115 `KEY_VOLUMEUP` | periphs pin 7, gpio-418 |
+| play-pause | 139 `KEY_MENU` | AO bank pin 7, gpio-504 |
+
+The mute switch holds its state as a key that stays down, so read the current state with the `EVIOCGKEY` ioctl at startup instead of waiting for an event. Use `KEY_POWER` on `gpio_keypad`: the `mic_state` device only exists while `mute_service` runs.
 
 `kFdrTrigger` (`event4`) and `aml_vkeypad` (`event2`) produced no events from any control.
 

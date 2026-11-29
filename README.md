@@ -18,7 +18,9 @@ This is a work in progress. Nothing here replaces the firmware yet.
 | Night light | done |
 | Status LEDs | done |
 | Buttons, mute switch | done |
-| Sensors, audio | interfaces found, not mapped |
+| Light and proximity sensor | done |
+| Accelerometer | done |
+| Audio | speaker and microphones work, mute switch cuts the microphones |
 | Disabling Google Assistant / Cast and updates | not started |
 | Home Assistant integration | not started |
 
@@ -26,7 +28,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
 - [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, boot, stock services, flash backup
-- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, night light
+- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 
 ## Getting root
 
