@@ -74,3 +74,44 @@ func TestAlarms(t *testing.T) {
 		}
 	}
 }
+
+func TestApply(t *testing.T) {
+	s := Defaults()
+	s.LastAlarm = time.Date(2026, 12, 2, 6, 45, 0, 0, time.UTC)
+	values := Values(s)
+	if values["volume"] != "5" || values["wake_light"] != "false" || values["time_zone"] != "" || values["last_alarm"] != "" {
+		t.Fatalf("%v", values)
+	}
+	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"] = " Europe/Amsterdam ", "3", "0.5", "on"
+	changed, problems := Apply(s, values)
+	if problems != nil || changed.Location.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 0.5 ||
+		!changed.WakeLight || !changed.LastAlarm.Equal(s.LastAlarm) || len(changed.Alarms) != 3 {
+		t.Errorf("%+v %v", changed, problems)
+	}
+
+	for want, values := range map[string]map[string]string{
+		"volume 11 is outside 1 to 10":                                               {"volume": "11"},
+		`volume "loud" is not a number`:                                              {"volume": "loud"},
+		"volume must be a whole number":                                              {"volume": "2.5"},
+		"time_zone: unknown time zone Europe/Amsterdan":                              {"time_zone": "Europe/Amsterdan"},
+		`time_server "http://pool" is not a host name or address`:                    {"time_server": "http://pool"},
+		`display_off_below_lux "NaN" is not a number`:                                {"display_off_below_lux": "NaN"},
+		`display_off_below_lux "inf" is not a number`:                                {"display_off_below_lux": "inf"},
+		"alarms is not a setting":                                                    {"alarms": "07:00"},
+		"time_format \"13h\" is not \"24h\" or \"12h\"\nvolume 0 is outside 1 to 10": {"time_format": "13h", "volume": "0"},
+	} {
+		unchanged, problems := Apply(s, values)
+		if got := strings.Join(problems, "\n"); got != want || unchanged.Volume != 5 {
+			t.Errorf("%v: %s, want %s", values, got, want)
+		}
+	}
+}
+
+func TestValidHost(t *testing.T) {
+	for host, want := range map[string]bool{"": true, "pool.ntp.org": true, "router": true, "192.168.0.1": true, "fe80::1": true,
+		"ntp server": false, "http://pool.ntp.org": false, "pool..org": false, "pool.ntp.org:123": false} {
+		if validHost(host) != want {
+			t.Errorf("validHost(%q) = %t", host, !want)
+		}
+	}
+}

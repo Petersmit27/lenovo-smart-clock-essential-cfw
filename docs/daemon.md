@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) is a replacement for the stock clock face and alarm clock. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client, dims the display with the light sensor, rings alarms through the speaker, and handles the buttons, the night light and tapping the clock to snooze. It works without Cast, Google's setup or an internet connection beyond a time server.
+`clockd` (`cmd/clockd`) is a replacement for the stock clock face and alarm clock. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client, dims the display with the light sensor, rings alarms through the speaker, and handles the buttons, the night light and tapping the clock to snooze. A web UI on the clock shows its status and edits the settings and alarms. It works without Cast, Google's setup or an internet connection beyond a time server.
 
 It does not start at boot. It runs when started by hand over adb, and a reboot brings back every stock service.
 
@@ -54,7 +54,7 @@ Its memory and CPU use are in [Resource use](#resource-use).
 | `alarms` | list | 3 slots, `07:00`, `once`, off | the alarm slots, see [Alarms](#alarms) |
 | `last_alarm` | string | absent | written by `clockd`: the time of the last alarm that rang, so that a restart does not ring it again |
 
-To change a setting:
+Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
 ```
 adb pull /data/cfw/settings.json
@@ -65,6 +65,62 @@ adb push settings.json /data/cfw/settings.json
 `clockd` checks the file's modification time and size every second and reloads it when either changes; no restart is needed. A file that is not valid JSON is logged and the previous settings stay in use. `clockd` writes the file atomically (a temporary file in the same directory, `fsync`, rename).
 
 The system zone is what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). A named zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when it is there, and from the time zone database embedded in `clockd` otherwise, so any IANA name works.
+
+## Web UI
+
+`clockd` serves a web UI on port 80, at `http://<address>/`, where the address is the one the clock got from DHCP (shown by the router, or by `adb shell ip addr show wlan0`). The host name is not announced on the network. Port 80 is free once Cast is stopped: with `clockd` running, `netstat -tlnp` on the clock shows `clockd` on port 80, SSH on 22 and adb on 5555 listening on the network.
+
+There is no authentication: anyone on the network can change the settings and alarms. Form posts that a browser sends from another web site are refused (HTTP 403), so a web page cannot change the clock through a visitor's browser; anyone on the network can still use the pages directly. With root access enabled (`factory_mode=0`), adb as root on port 5555 and passwordless root over SSH are open on the network anyway (see [access.md](access.md)).
+
+The pages are plain HTML with one stylesheet, all embedded in `clockd`, and nothing is loaded from the internet. The forms work without JavaScript; the status page uses a few lines of it to refresh its values.
+
+| Page | Path | Shows and sets |
+|------|------|----------------|
+| Status | `/` | the values below, refreshed every 2 s |
+| Settings | `/settings` | every key of the settings file except the alarms and `last_alarm` |
+| Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
+
+The status page shows:
+
+| Row | Source |
+|-----|--------|
+| Time | the system time in the set time zone, marked "not valid" until the time is [valid](#validity) |
+| Last sync | the time of the last successful sync since `clockd` started |
+| Time zone | the `time_zone` setting, or "system zone", with its abbreviation and UTC offset |
+| Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm |
+| Home Assistant | "not set up" |
+| Light | the light level, the brightness step before the offset, and the brightness |
+| Proximity | `in_proximity_raw` of the light sensor |
+| Accelerometer | `axis_data` of the accelerometer |
+| Buttons down | the buttons that are held, from the key state (`EVIOCGKEY`) |
+| Mute switch | on or off |
+| Night light | its level, or off |
+| Alarm | the slot that is ringing or snoozed, and until when |
+
+`/status.json` gives the same values as a JSON object of strings, keyed by row (`time`, `sync`, `zone`, `wifi`, `ha`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`).
+
+A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. The settings page keeps what was entered; the alarms page shows the saved alarms again. A value that is not a number is reported before the range checks run. A form that is accepted is saved to the settings file and applied at once, without a restart, like a change to the file. The settings page changes only the keys it shows and the alarms page only the alarms; `last_alarm` is kept. Each form sends every field it shows, so a change made with the buttons after the page was loaded (the volume, the button alarm) is overwritten when the form is saved. On the alarms page an alarm with no weekday ticked rings once; the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Slots added by raising the number of alarms start at 07:00, off.
+
+Every accepted change is logged, followed by all settings:
+
+```
+settings changed in the web UI
+settings: time_format 12h, time_zone "Europe/Amsterdam" (Europe/Amsterdam), time_server "pool.ntp.org", brightness_offset 1, display_off_below_lux 0.5
+...
+settings: alarm 2 06:30 mon,wed,fri, on
+```
+
+### Setting the time from a browser
+
+While the time is not valid, for example after a power cut on a network without internet access, the status page offers a button that sets the clock to the browser's time. The button is only there when the page was loaded while the time was not valid; the refreshed values do not add or remove it. It sends `POST /set-time` with the browser's `Date.now()` in milliseconds as `unix_ms`, so this part needs JavaScript. The time then counts as valid, as after a sync, and `clockd` keeps trying its time server. The request is refused while the time is valid, so a browser with a wrong clock cannot change a synced time, and a time before the build date or more than 10 years after it is refused too (checked in the unit tests, not on the clock).
+
+Tested on the clock: with `time_server` set to an unreachable address and the system time set to 2015 with `date -s`, the status page showed "not valid" and the button; a `POST /set-time` with the host's time set the clock and logged a line such as
+
+```
+time set from a browser to 2026-01-15T06:30:12Z; time valid: true
+```
+
+and the same request afterwards was refused with "the clock already has a valid time".
 
 ## Display
 
@@ -175,7 +231,7 @@ An alarm has a time (`"HH:MM"`, 24-hour), a repeat rule and an enabled flag:
 | `daily` | every day |
 | a list such as `mon,wed,fri` | on those days (`sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`) |
 
-The list is a set of slots: 3 by default, as many as the file has, at least 1. Slot 1 is the button alarm, the one the buttons switch and set (see [Buttons](#buttons)); the others are only edited in the file.
+The list is a set of slots: 3 by default, as many as the file has, at least 1. Slot 1 is the button alarm, the one the buttons switch and set (see [Buttons](#buttons)); the others are edited in the [web UI](#web-ui) or the file. The web UI offers up to 10 slots.
 
 When alarms ring:
 
@@ -324,21 +380,25 @@ On `SIGTERM` or `SIGINT`, `clockd` blanks both chips and sets the brightness byt
 
 ## Resource use
 
-Measured over 620 s without `-debug`, with all the services above stopped, no alarm ringing and the amplifier off:
+Measured over 600 s without `-debug`, with all the services above stopped, no alarm ringing, the amplifier off and no requests to the web UI:
 
 | Measure | Value |
 |---------|-------|
-| CPU time | 11.9 s (user 5.5 s, system 6.4 s), 1.9 % of one core |
-| memory (`VmRSS`) | 6.2 MB |
-| threads | 10 |
+| CPU time | 13.2 s (user 5.6 s, system 7.6 s), 2.2 % of one core |
+| memory (`VmRSS`) | 9.4 to 10.0 MB a few seconds after start, 12.6 MB after 10 minutes |
+| threads | 9 to 10 |
+| binary size | 9.6 MB |
 
-Most of the CPU time goes to reading the accelerometer's ~120 reports per second: with the sensor switched off through its `enable` file, the same run used 0.4 %. During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
+Most of the CPU time goes to reading the accelerometer's ~120 reports per second: in an earlier run of 620 s, `clockd` without the web UI used 1.9 % of one core, and 0.4 % with the sensor switched off through its `enable` file. During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
+
+With the web UI polled for 601 s (`/status.json` every 2 s and the status page every 10 s, 291 requests from another computer on the Wi-Fi, none failed), `clockd` used 13.8 s of CPU time (user 5.9 s, system 8.0 s), 2.3 % of one core, and `VmRSS` went from 9.0 MB to 12.7 MB. The median response time measured with `curl -w '%{time_total}'` was 27 ms, 95 % were below 130 ms, and the slowest took 0.98 s. A single page load took 10 to 40 ms.
 
 ## Code
 
 | Path | Content |
 |------|---------|
 | `cmd/clockd` | the daemon: main loop, clock face, alarms, set mode, chime, stopping the stock services |
+| `cmd/clockd/web.go`, `cmd/clockd/web/` | the web UI: handlers and HTML templates |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |

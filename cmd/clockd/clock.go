@@ -23,7 +23,7 @@ const (
 // buttons, the volume and the night light.
 type alarmClock struct {
 	s      settings.Settings
-	save   func()
+	save   func() error
 	player *audio.Player
 	chime  []float32
 	beep   []float32

@@ -1,0 +1,20 @@
+{{define "title"}}Status{{end}}
+{{define "content"}}
+<table>
+{{range .Rows}}<tr><th>{{.Label}}</th><td id="{{.ID}}">{{.Value}}</td></tr>
+{{end}}</table>
+{{if .Invalid}}
+<form method="post" action="/set-time" onsubmit="this.unix_ms.value = Date.now()">
+<input type="hidden" name="unix_ms">
+<p>The clock does not know the time. Without a time server it can take the time from this browser.</p>
+<button>Set the clock to this browser's time</button>
+</form>
+{{end}}
+<script>
+setInterval(async () => {
+  const response = await fetch("/status.json");
+  const values = await response.json();
+  for (const id in values) document.getElementById(id).textContent = values[id];
+}, 2000);
+</script>
+{{end}}

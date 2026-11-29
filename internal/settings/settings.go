@@ -6,8 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 	_ "time/tzdata"
 )
@@ -93,6 +99,9 @@ func parse(data []byte) (Settings, []string, error) {
 		}
 		s.Location = loc
 	}
+	if check(!validHost(s.TimeServer), "time_server %q is not a host name or address", s.TimeServer) {
+		s.TimeServer = d.TimeServer
+	}
 	if check(s.BrightnessOffset < -9 || s.BrightnessOffset > 9, "brightness_offset %d is outside -9 to 9", s.BrightnessOffset) {
 		s.BrightnessOffset = d.BrightnessOffset
 	}
@@ -118,6 +127,80 @@ func parse(data []byte) (Settings, []string, error) {
 		s.Alarms = d.Alarms
 	}
 	return s, problems, nil
+}
+
+func validHost(h string) bool {
+	if h == "" || net.ParseIP(h) != nil {
+		return true
+	}
+	for label := range strings.SplitSeq(h, ".") {
+		if label == "" || strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" {
+			return false
+		}
+	}
+	return len(h) <= 253
+}
+
+// Values gives the settings other than the alarms as text, keyed like the file.
+func Values(s Settings) map[string]string {
+	values := map[string]string{}
+	for k, v := range toMap(s) {
+		switch v.(type) {
+		case string, float64, bool:
+			values[k] = fmt.Sprint(v)
+		}
+	}
+	delete(values, "last_alarm")
+	return values
+}
+
+// Apply changes the settings named in values, as Values gives them. Unlike
+// Load it rejects the change when any value is invalid, and lists why.
+func Apply(s Settings, values map[string]string) (Settings, []string) {
+	m := toMap(s)
+	var problems []string
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		v := strings.TrimSpace(values[k])
+		switch m[k].(type) {
+		case string:
+			m[k] = v
+		case bool:
+			m[k] = v == "true" || v == "on"
+		case float64:
+			n, err := strconv.ParseFloat(v, 64)
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+				problems = append(problems, fmt.Sprintf("%s %q is not a number", k, v))
+			}
+			m[k] = n
+		default:
+			problems = append(problems, k+" is not a setting")
+		}
+	}
+	if problems != nil {
+		return s, problems
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return s, []string{err.Error()}
+	}
+	changed, problems, err := parse(data)
+	if typeErr, ok := err.(*json.UnmarshalTypeError); ok {
+		return s, []string{typeErr.Field + " must be a whole number"}
+	}
+	if err != nil {
+		return s, []string{err.Error()}
+	}
+	if problems != nil {
+		return s, problems
+	}
+	return changed, nil
+}
+
+func toMap(s Settings) map[string]any {
+	data, _ := json.Marshal(s)
+	var m map[string]any
+	json.Unmarshal(data, &m)
+	return m
 }
 
 // writeFile replaces path atomically: it writes and syncs a temporary file in

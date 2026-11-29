@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title"}} - clock</title>
+<style>
+body { font: 16px/1.4 system-ui, sans-serif; max-width: 40em; margin: 0 auto; padding: 0 1em 2em; color: #222; background: #fff; }
+nav { display: flex; gap: 1.2em; padding: .8em 0; border-bottom: 1px solid #ccc; margin-bottom: 1em; }
+nav a { color: #046; text-decoration: none; }
+th { text-align: left; font-weight: normal; color: #555; padding-right: 1em; vertical-align: top; }
+td, th { padding-bottom: .3em; }
+label { display: block; margin-top: .8em; }
+input[type=text], input[type=number], select { font: inherit; width: 100%; max-width: 20em; box-sizing: border-box; padding: .2em; }
+input[type=time] { font: inherit; }
+small { display: block; color: #666; }
+fieldset { border: 1px solid #ccc; margin: 0 0 1em; }
+fieldset label { display: inline-block; margin: .3em .8em 0 0; }
+button { font: inherit; margin-top: 1em; padding: .3em 1em; }
+.error { color: #a00; }
+.saved { color: #060; }
+@media (prefers-color-scheme: dark) {
+  body { color: #ddd; background: #111; }
+  nav a { color: #8bf; }
+  th, small { color: #999; }
+  .error { color: #f77; }
+  .saved { color: #7d7; }
+}
+</style>
+</head>
+<body>
+<nav><a href="/">Status</a><a href="/settings">Settings</a><a href="/alarms">Alarms</a></nav>
+{{range .Errors}}<p class="error">{{.}}</p>{{end}}
+{{if .Saved}}<p class="saved">Saved.</p>{{end}}
+{{template "content" .}}
+</body>
+</html>

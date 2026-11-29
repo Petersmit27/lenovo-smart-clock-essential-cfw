@@ -25,7 +25,7 @@ If you have one of these clocks lying around:
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 - [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
-- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: settings, display, time sync, brightness, alarms, buttons, audio, night light, stock services
+- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: settings, web UI, display, time sync, brightness, alarms, buttons, audio, night light, stock services
 
 ## Getting root
 
@@ -94,7 +94,10 @@ The daemon goes to `/data/cfw/clockd`: `scripts/clockd_push.sh` builds it, insta
 - dims the display along a fixed curve from the light sensor, with an offset and an optional light level below which the display turns off;
 - rings alarms (once, weekdays, weekend, daily or chosen days) with a generated chime through the speaker, rising in volume over 30 s; tapping the clock snoozes, the alarm button dismisses;
 - lets the buttons switch and set the button alarm, change the volume and switch the night light, and can fade the night light in before an alarm as a wake-up light;
-- reads its settings and alarms from `/data/cfw/settings.json`, edited with `adb pull` and `adb push`, and picks up changes without a restart.
+- serves a web UI on port 80 with the time sync state, Wi-Fi signal and live sensor values, a settings page and an alarms page, and offers to set the clock from the browser's time while it has no valid time;
+- keeps its settings and alarms in `/data/cfw/settings.json`, edited in the web UI or with `adb pull` and `adb push`, and picks up changes without a restart.
+
+The web UI is at `http://<address>/`, with the address the clock got from DHCP; the clock does not announce a host name yet. It has no authentication.
 
 It does not start at boot. See [docs/daemon.md](docs/daemon.md).
 
@@ -116,7 +119,7 @@ What follows is what the research makes possible beyond `clockd`. Which parts ge
 ### Clock
 
 - Show the weather and the outside temperature from Home Assistant instead of the Google Assistant. The display has icons for sun, clouds, rain, snow, wind, thunderstorms and fog, and digits for -199 to 199 degrees.
-- Alarms set from Home Assistant or a web page on the clock.
+- Alarms set from Home Assistant.
 
 ### Home Assistant
 
@@ -153,7 +156,7 @@ The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to us
 | `scripts/led_walk.py` | light one status LED channel at a time with a label |
 | `scripts/setup_wifi.sh` | set up Wi-Fi over adb |
 | `scripts/clockd_push.sh` | build `clockd`, install it in `/data/cfw` and restart it |
-| `cmd/clockd` | the clock daemon, see [docs/daemon.md](docs/daemon.md) |
+| `cmd/clockd` | the clock daemon and its web UI, see [docs/daemon.md](docs/daemon.md) |
 | `internal/` | packages used by `clockd`: display, buttons, light sensor and brightness, time sync, settings, audio, tap detection |
 | `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode, and read RAM while the clock is parked there |
 | `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |

@@ -3,12 +3,14 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -48,11 +50,13 @@ func main() {
 
 	c := &alarmClock{s: loadSettings(settings.Defaults()), chime: chime(), beep: beep(), lightLevel: -1}
 	settingsStamp := fileStamp(settingsPath)
-	c.save = func() {
-		if err := settings.Save(settingsPath, c.s); err != nil {
+	c.save = func() error {
+		err := settings.Save(settingsPath, c.s)
+		if err != nil {
 			log.Printf("settings: %v", err)
 		}
 		settingsStamp = fileStamp(settingsPath)
+		return err
 	}
 
 	stopStockServices()
@@ -63,11 +67,13 @@ func main() {
 	}
 	c.player = audio.Start()
 
+	ui := &webUI{requests: make(chan request)}
 	keys := make(chan buttons.Event, 8)
 	muted := false
 	if keypad, err := openInput("gpio_keypad"); err != nil {
 		log.Printf("buttons: %v", err)
 	} else {
+		ui.keypad = keypad
 		if muted, err = buttons.IsDown(keypad, buttons.Mute); err != nil {
 			log.Printf("buttons: %v", err)
 		}
@@ -80,7 +86,9 @@ func main() {
 	if accel, err := openInput("accelerometer"); err != nil {
 		log.Printf("accelerometer: %v", err)
 	} else {
-		if err := os.WriteFile("/sys/class/input/"+filepath.Base(accel.Name())+"/device/enable", []byte("1"), 0); err != nil {
+		device := "/sys/class/input/" + filepath.Base(accel.Name()) + "/device/"
+		ui.accel = device
+		if err := os.WriteFile(device+"enable", []byte("1"), 0); err != nil {
 			log.Printf("accelerometer: %v", err)
 		}
 		go func() { log.Printf("accelerometer: %v", tap.Read(accel, taps)) }()
@@ -90,8 +98,10 @@ func main() {
 	if err != nil {
 		log.Printf("light sensor: %v", err)
 	}
+	ui.sensor = sensor
 	var dimmer brightness.Controller
 	level := brightness.Curve[6].Brightness
+	lux := 0.0
 
 	resync := make(chan string, 1)
 	synced := make(chan struct{})
@@ -110,6 +120,19 @@ func main() {
 		c.checkedUntil = checkFrom(now, c.s.LastAlarm)
 	}
 	last, justSynced := now, false
+	var lastSync time.Time
+	publish := func() {
+		st := &status{Valid: valid, LastSync: lastSync, Lux: lux, Step: dimmer.Step(), Brightness: level,
+			Muted: muted, NightLight: c.lightLevel, Settings: c.s}
+		st.Settings.Alarms = slices.Clone(c.s.Alarms)
+		if c.ring != nil {
+			r := *c.ring
+			st.Ring = &r
+		}
+		ui.status.Store(st)
+	}
+	publish()
+	go ui.serve()
 	for wakes := 0; ; {
 		now = time.Now()
 		if jump := now.Round(0).Sub(last.Round(0)) - now.Sub(last); jump.Abs() > 2*time.Second && !justSynced {
@@ -124,7 +147,8 @@ func main() {
 
 		everySecond := wakes%2 == 0
 		if everySecond && sensor != "" {
-			lux, err := brightness.ReadLux(sensor)
+			var err error
+			lux, err = brightness.ReadLux(sensor)
 			logFailure(&lightFailing, "light sensor", err)
 			if err == nil {
 				b := dimmer.Update(lux, c.s.DisplayOffBelowLux, c.s.BrightnessOffset)
@@ -159,6 +183,7 @@ func main() {
 			shown, shownLevel = frame, level
 		}
 
+		publish()
 		halfSecond := 500 * time.Millisecond
 		wake := time.NewTimer(halfSecond - time.Duration(now.Nanosecond())%halfSecond)
 		select {
@@ -178,7 +203,31 @@ func main() {
 			log.Printf("tap")
 			c.tap(t)
 		case <-synced:
-			trusted, justSynced = true, true
+			trusted, justSynced, lastSync = true, true, time.Now()
+		case r := <-ui.requests:
+			var problems []string
+			if r.change != nil {
+				var s settings.Settings
+				if s, problems = r.change(c.s); problems == nil {
+					if s.TimeServer != c.s.TimeServer {
+						requestSync(resync, s.TimeServer)
+					}
+					c.s = s
+					if err := c.save(); err != nil {
+						problems = []string{"saving the settings failed: " + err.Error()}
+					}
+					log.Printf("settings changed in the web UI")
+					logSettings(s)
+				}
+			} else if err := setClock(r.setTime, valid, built); err != nil {
+				problems = []string{err.Error()}
+			} else {
+				trusted, justSynced = true, true
+				valid = timeValid(time.Now(), built, trusted)
+				log.Printf("time set from a browser to %s; time valid: %t", time.Now().UTC().Format(time.RFC3339), valid)
+			}
+			publish()
+			r.done <- problems
 		case sig := <-stop:
 			log.Printf("%s, clearing the display, switching off the night light and the amplifier", sig)
 			disp.Show(display.Frame{}, display.Off)
@@ -219,6 +268,11 @@ func loadSettings(previous settings.Settings) settings.Settings {
 	for _, p := range problems {
 		log.Printf("settings: %s; using the default", p)
 	}
+	logSettings(s)
+	return s
+}
+
+func logSettings(s settings.Settings) {
 	log.Printf("settings: time_format %s, time_zone %q (%s), time_server %q, brightness_offset %d, display_off_below_lux %g",
 		s.TimeFormat, s.TimeZone, s.Location, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
 	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
@@ -226,7 +280,19 @@ func loadSettings(previous settings.Settings) settings.Settings {
 	for i, a := range s.Alarms {
 		log.Printf("settings: alarm %d %s", i+1, describe(a))
 	}
-	return s
+}
+
+// setClock sets the system time from a browser, only while the time is not
+// valid, so that a browser with a wrong clock cannot change a synced time.
+func setClock(t time.Time, valid bool, built time.Time) error {
+	if valid {
+		return errors.New("the clock already has a valid time")
+	}
+	if latest := built.AddDate(10, 0, 0); t.Before(built) || t.After(latest) {
+		return fmt.Errorf("the browser's time %s is not between clockd's build date and 10 years after it", t.UTC().Format(time.RFC3339))
+	}
+	tv := syscall.NsecToTimeval(t.UnixNano())
+	return syscall.Settimeofday(&tv)
 }
 
 // openInput opens the event device of the input device with this name.

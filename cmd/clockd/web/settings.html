@@ -1,0 +1,14 @@
+{{define "title"}}Settings{{end}}
+{{define "content"}}
+<form method="post" action="/settings">
+{{range .Fields}}{{$value := index $.Values .Key}}
+{{if eq .Type "checkbox"}}<label><input type="checkbox" name="{{.Key}}"{{if eq $value "true"}} checked{{end}}> {{.Label}}</label>
+{{else}}<label for="{{.Key}}">{{.Label}}</label>
+{{if eq .Type "select"}}<select id="{{.Key}}" name="{{.Key}}">{{range .Options}}<option{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select>
+{{else if eq .Type "decimal"}}<input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{$value}}">
+{{else}}<input type="{{.Type}}" id="{{.Key}}" name="{{.Key}}" value="{{$value}}">
+{{end}}{{end}}<small>{{.Hint}}</small>
+{{end}}
+<button>Save</button>
+</form>
+{{end}}
