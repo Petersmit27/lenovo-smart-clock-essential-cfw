@@ -115,7 +115,7 @@ Behind the top front of the glass: covering that area blocks it. Probably the li
 
 | File | Meaning |
 |------|---------|
-| `in_illuminance_raw` | ambient light, 0-4095 |
+| `in_illuminance_raw` | ambient light |
 | `in_illuminance_scale` | lux per count, one of `6.4 1.6 0.4 0.1` (default 0.1) |
 | `in_illuminance_integration_time` | default 0.094720 s |
 | `in_proximity_raw` | reflected infrared, higher is closer |
@@ -123,14 +123,14 @@ Behind the top front of the glass: covering that area blocks it. Probably the li
 
 Illuminance in lux is `raw * scale`. At the same light level the product stays constant across scales:
 
-| Scale | Raw | Raw x scale | Saturates at |
-|-------|-----|-------------|--------------|
-| 0.1 | 315 | 31.5 | ~410 lux |
-| 0.4 | 78 | 31.2 | ~1640 lux |
-| 1.6 | 19 | 30.4 | ~6550 lux |
-| 6.4 | 4 | 25.6 | ~26000 lux |
+| Scale | Raw | Raw x scale |
+|-------|-----|-------------|
+| 0.1 | 315 | 31.5 |
+| 0.4 | 78 | 31.2 |
+| 1.6 | 19 | 30.4 |
+| 6.4 | 4 | 25.6 |
 
-The absolute lux values were not checked against a reference meter (?). A phone flashlight saturates the sensor at scale 0.1, so a reader should switch scales when the raw value approaches 4095.
+The same holds in bright light: a phone flashlight held still against the glass gave ~16000-20900 raw at scale 0.1 and ~3700-4400 at scale 0.4. The raw value is not limited to 12 bits; the STK3311 has a 16-bit light register, so 65535 is the likely ceiling (?), but that was not reached. Scale 0.1 is enough for indoor light. The absolute lux values were not checked against a reference meter (?).
 
 Measured response:
 
@@ -138,7 +138,7 @@ Measured response:
 |-----------|-----------------------------|---------------|
 | room light | ~217 | ~12 |
 | sensor covered by a hand | down to 4 | up to 494 |
-| phone flashlight | 4096 (saturated) | |
+| phone flashlight against the glass | up to 20900 | |
 | hand ~5 cm away | | ~21 |
 | hand moving closer | | 10 to 271 |
 
@@ -146,7 +146,7 @@ Proximity only reacts within a few centimetres, so it suits a "hand over the clo
 
 ## Accelerometer (mir3da)
 
-MiraMEMS accelerometer, exposed as input device `accelerometer` (`/dev/input/event1`) with `ABS_X`, `ABS_Y` and `ABS_Z`, range -2048 to 2048. At rest the vector length is ~520, so 1 g is ~512 counts and the range is ±4 g. The driver polls continuously (`poll_delay` 1) and emits ~215 events per second.
+MiraMEMS accelerometer, exposed as input device `accelerometer` (`/dev/input/event1`) with `ABS_X`, `ABS_Y` and `ABS_Z`, range -2048 to 2048. At rest the vector length is ~520, so 1 g is ~512 counts and the advertised range is ±4 g. Shaking the clock hard reached 2017 counts (~3.9 g) on X and -1936 on Z without clipping, so the range is at least that. The driver polls continuously (`poll_delay` 1) and sends ~120 reports per second.
 
 Driver files in `/sys/devices/virtual/input/input1/`: `axis_data` (current `x=..;y=..;z=..`), `enable` (1), `poll_delay` (1), `direction_remap` (0), `primary_offset` (a stored calibration of the upright position, `x=506 ,y=-21 ,z=-113`).
 
@@ -179,7 +179,7 @@ ALSA card 0 `AMLAUGESOUND` (Amlogic AXG audio) and card 1 `Loopback`. `/etc/asou
 | microphones | `hw:AMLAUGESOUND,3` (PDM), through the dsnoop device `master` | 2 channels, 16 kHz, `S32_LE` |
 | echo cancellation and Assistant plumbing | card 1 Loopback (`tts_write`, `tts_read`, `write_to_gva`, `aplay_out`, `aux_in`) | |
 
-The mixer has no hardware volume. `Master` and `Mute` in `asound.conf` are softvol controls that are not in the output path; `Factory` is the softvol control on the speaker path. `Dummy Power` switches the amplifier through gpio-453 (`dummy_power_pin`), see [Speaker](#speaker).
+The mixer has no hardware volume for the speaker. `Master` and `Mute` in `asound.conf` are softvol controls that are not in the output path; `Factory` is the softvol control on the speaker path. `Dummy Power` switches the amplifier through gpio-453 (`dummy_power_pin`), see [Speaker](#speaker). For the microphones, `PDM HCIC shift gain from coeff` works as a gain switch, see [Microphones](#microphones).
 
 In stock firmware `cast_shell` holds the speaker device, and `mute_service` and `iot_audio_capture` share the microphones through the dsnoop device `master` (`ipc_key 28117`). Recording through `master` works while they run; `mic_read` (a dsnoop with a different `ipc_key`) fails with `Device or resource busy`.
 
@@ -189,24 +189,53 @@ arecord -D master -f S32_LE -c 2 -r 16000 -d 6 mic.wav
 
 ### Speaker
 
-Tested with `aplay -D spkr_raw` and 2 second 1 kHz tones at -20 dBFS, with Cast stopped:
+Tested with `aplay -D spkr_raw` and 2 second 1 kHz tones at -20 dBFS, with Cast stopped. -20 dBFS is already loud.
 
-- Only the left channel is audible. The right channel plays nothing, so the speaker is mono on the left channel.
-- -20 dBFS is already loud.
-- The amplifier is switched with the `Dummy Power` mixer control. Setting it `off` sets gpio-453 `lo` immediately. Setting it `on` sets gpio-453 `hi` only ~2.5 s later, and sound is heard from that moment.
+The levels below were measured by recording the speaker with the clock's own microphones (`arecord -D master` running while `aplay` plays), which is more reliable than listening:
+
+| Tone | 1 kHz level at the microphones |
+|------|--------------------------------|
+| left channel only | -45 dBFS |
+| right channel only | -45 dBFS |
+| both channels | -39 dBFS |
+
+Both channels reach the single speaker at the same level, and together they add up to +6 dB, as two identical signals summed. `spkr_raw` passes both channels to the hardware unchanged (no `ttable`), so the summing happens after ALSA, in the TDM output or the amplifier (?). An earlier listening test concluded that only the left channel was audible; the recording shows that was wrong.
+
+The amplifier is switched with the `Dummy Power` mixer control:
+
+- Setting it `off` sets gpio-453 `lo` immediately.
+- Setting it `on` sets gpio-453 `hi` only 2 to 3 s later. Sound comes out from that moment: a tone played right after switching `on` is not picked up by the microphones, and the same tone played after gpio-453 went `hi` is (recorded after a fresh reboot).
 - Driver bug: setting `on` and then `off` within that delay still sets gpio-453 `hi` once the delay ends, while the control reads `off`. Setting `off` again fixes it.
+- `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle.
 
-One observation is not explained: in the first test the tone right after switching `on` was heard, although by the timing above most of it should have been silent.
+In the first listening test a tone right after switching `on` seemed audible. Given the recording above, the likeliest explanation is that gpio-453 was already `hi` at that moment, for example left behind by the driver bug (?).
 
 ### Microphones
 
-The two channels carry independent signals. In a quiet room the level is ~-85 dBFS. Talking near the clock gave ~-72 dBFS RMS, and talking louder gave ~-48 to -63 dBFS. That is quiet, so speech recognition will probably need extra software gain.
+The two channels carry independent signals. In a quiet room the level is ~-85 dBFS. Talking near the clock gave ~-72 dBFS RMS, and talking louder gave ~-48 to -63 dBFS. 
+
+The PDM mixer controls were compared by recording the same speaker tone with each setting:
+
+| Setting | Effect |
+|---------|--------|
+| `PDM HCIC shift gain from coeff` = `shift with -0x4` | +24 dB on the signal and on the noise floor (tone -45 to -21 dBFS, quiet room -83 to -61 dBFS) |
+| `PDM Filter Mode` 0 to 4 | no measurable change in level |
+
+The shift raises the signal and the noise equally, so it does not improve the signal-to-noise ratio, but it removes the need for gain in software. Stock firmware leaves it at `keep with coeff`.
 
 ### Mute switch
 
 The switch is on gpio-500 (AO bank pin 3): `lo` when unmuted, `hi` when muted. The kernel's `gpio_keypad` driver reports it as `KEY_POWER`, see [Buttons and mute switch](#buttons-and-mute-switch).
 
-The switch silences the microphones without help from software. With `cast_shell`, `iot_audio_capture` and `mute_service` all stopped, a recording with the switch on contains no microphone data: both channels are identical and only show the filter settling after the stream opens (a DC value that decays ~8 dB every 0.5 s). `gpio_keypad` only reads the pin, so the cut is most likely electrical (?). Confirming it would need a look at the board.
+The switch silences the microphones without help from software. With `cast_shell`, `iot_audio_capture`, `mute_service` and `lenovo_alarm` all stopped, a soft 1 kHz tone from the speaker was recorded three times while the switch was flipped between recordings:
+
+| Switch | 1 kHz level |
+|--------|-------------|
+| off | -65 dBFS |
+| on | not present (-100 dBFS); both channels identical |
+| off again | -66 dBFS |
+
+With the switch on, both channels are identical and only show the filter settling after the stream opens (a DC value that decays ~8 dB every 0.5 s). `gpio_keypad` only reads the pin, so the cut is most likely electrical (?). Confirming it would need a look at the board.
 
 Every recording starts with this settling spike in the first ~0.5 s, muted or not.
 

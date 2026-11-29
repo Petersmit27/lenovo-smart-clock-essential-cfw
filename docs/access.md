@@ -42,7 +42,7 @@ U-Boot 2015.01. The environment can be read from RAM while parked; a copy was fo
 | `preboot` | `run bcb_cmd; run factory_reset_poweroff_protect;run upgrade_check;run storeargs;run adb_setting;run switch_bootmode;` |
 | `adb_setting` | `factory_mode == 1` appends `androidboot.debuggable=0 androidboot.secure=1`; otherwise `androidboot.debuggable=1 androidboot.secure=0` and a serial console on `ttyS0,115200` |
 | `switch_bootmode` | on `cold_boot` runs `try_auto_burn` (the burn window above) |
-| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, clears `factory_mode`. Defined, but not called from `preboot`. Which button (if any) is on that pin is unknown |
+| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, runs `setenv factory_mode 0; saveenv`, the same change as `luna-unlock.py --unlock`. Nothing in the environment calls it. `GPIOZ_0` is gpio-411, which the device tree assigns to the alarm button (see [hardware.md](hardware.md#buttons-and-mute-switch)). Holding the alarm button for more than 10 s from power-on did not unlock a locked clock, so either nothing calls it or it expects the opposite pin level (?) |
 | `recovery_from_udisk` | loads and runs `aml_autoscript` from a USB stick when the update path runs |
 | `initargs` | `rootfstype=ramfs init=/init ...` |
 
@@ -60,7 +60,7 @@ python3 luna-unlock.py --unlock    # factory_mode 0, then reset
 python3 luna-unlock.py --lock      # factory_mode 1, then reset
 ```
 
-Run the command, then unplug and replug the clock's power; the script catches the window by itself. `--unlock` only resets the clock after `setenv`, `saveenv` and a readback of the value all succeed. The clock used for this research had `factory_mode=1`. `--lock` has not been tested yet.
+Run the command, then unplug and replug the clock's power; the script catches the window by itself. `--unlock` only resets the clock after `setenv` and `saveenv` succeed and the new value is found in U-Boot's environment in RAM (not read back from flash). The clock used for this research had `factory_mode=1`. `--lock` followed by `--unlock` was tested: after `--lock` adb was gone over USB and TCP and Cast worked normally, and after `--unlock` adb ran as root again.
 
 With `factory_mode=0` the clock boots with:
 
@@ -69,6 +69,8 @@ androidboot.debuggable=1 androidboot.secure=0 console=ttyS0,115200 no_console_su
 ```
 
 and adb runs as `uid=0(root)` over USB (`18d1:4e26`) and TCP port 5555.
+
+Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust.
 
 ## adb quirks
 
