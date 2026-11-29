@@ -1,4 +1,4 @@
-# smart-clock-cfw
+# Lenovo Smart Clock Essential custom firmware
 
 Custom firmware for the Lenovo Smart Clock Essential (model CD-4N341Y, codename `luna`).
 
