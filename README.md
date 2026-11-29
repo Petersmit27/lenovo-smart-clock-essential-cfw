@@ -6,7 +6,7 @@ I wanted to connect my Smart Clock Essential to Home Assistant without Google As
 
 As you may notice from the repo, this work is almost all done by a clanker, with me as a meat proxy to verify the leds/sensors. My aim is still to make this a useful resource for humans, and to be as thorough as possible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
 
-This is a work in progress. Nothing here replaces the firmware yet.
+This is a work in progress. `clockd`, a small daemon, replaces the stock clock face when started by hand over adb. It does not start at boot, so a reboot brings back the stock firmware.
 
 ## Quick start
 
@@ -16,6 +16,7 @@ If you have one of these clocks lying around:
 2. [Back up the flash](#getting-root) before changing anything.
 3. [Set up Wi-Fi](#wi-fi-without-the-google-home-app) over USB, if the clock has none (for example after a factory reset).
 4. Read [docs/hardware.md](docs/hardware.md) to drive the display, LEDs, buttons, sensors, speaker and microphones from a root shell.
+5. Run [clockd](#clock-daemon) for a clock face without Google.
 
 ## Documentation
 
@@ -24,6 +25,7 @@ If you have one of these clocks lying around:
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 - [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
+- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face: settings, display, time sync, brightness, stock services
 
 ## Getting root
 
@@ -72,7 +74,7 @@ Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Sou
 
 ## Building
 
-Go code is cross-compiled for the clock's 32-bit ARM userspace and pushed to `/data/cfw/bin` (`/tmp` is mounted `noexec`):
+Go code is cross-compiled for the clock's 32-bit ARM userspace and pushed to `/data/cfw` (`/tmp` is mounted `noexec`). The small tools go to `/data/cfw/bin`:
 
 ```
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o build/rawwrite ./cmd/rawwrite
@@ -80,21 +82,37 @@ adb shell mkdir -p /data/cfw/bin
 adb push build/rawwrite /data/cfw/bin/
 ```
 
+The daemon goes to `/data/cfw/clockd`: `scripts/clockd_push.sh` builds it, installs it and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running).
+
+## Clock daemon
+
+`clockd` replaces the stock clock face. Started by hand over adb, it:
+
+- stops Cast, Google Assistant and the Lenovo services around them, and keeps Wi-Fi, the watchdog, adb and SSH;
+- shows the time in 12- or 24-hour format, the weekday and the mic muted icon, and `--:--` while the time is not known;
+- syncs the time with its own SNTP client, from the time server set in its settings, the one announced by DHCP, or `pool.ntp.org`, in the time zone set in its settings;
+- dims the display along a fixed curve from the light sensor, with an offset and an optional light level below which the display turns off;
+- reads its settings from `/data/cfw/settings.json`, edited with `adb pull` and `adb push`, and picks up changes without a restart.
+
+It does not start at boot. See [docs/daemon.md](docs/daemon.md).
+
+### Time server
+
+The stock `sntpd` syncs with `time.google.com`, hard-coded. `clockd` stops it and uses the `time_server` setting, or the NTP server announced by DHCP, if any, otherwise `pool.ntp.org` (the [NTP Pool Project](https://www.ntppool.org/), run by volunteers). A local server (a router or Home Assistant) is the most private choice. The clock's `dhcpcd` does not ask for an NTP server, so `clockd` only finds one when the DHCP server sends it unasked; otherwise set `time_server`.
+
 ## Plans
 
-Nothing below exists yet. It is what the research makes possible, and which parts get built is still open.
+What follows is what the research makes possible beyond `clockd`. Which parts get built is still open.
 
 ### Replacing the stock software
 
-The custom firmware will be a single daemon, written in Go, that replaces Cast and the Lenovo services around it:
+`clockd` is to grow into the single daemon that replaces Cast and the Lenovo services around it:
 
 - Start it from a root hook on `/system`, most likely in place of `/bin/ota`, so that init keeps it running and Lenovo's updater is gone at the same time. Without Cast, Google's updater does not run either. See [docs/stock-firmware.md](docs/stock-firmware.md#boot-hooks).
-- Keep the stock parts that do not depend on Google: Wi-Fi (`wpa_supplicant`, `dhcpcd`), time sync (`sntpd`, with another server), the watchdog and adb.
 - Make it easy to undo: keep the original files next to the replacements.
 
 ### Clock
 
-- Draw the time on the display, in 12- or 24-hour format, and dim the display automatically with the light sensor.
 - Show the weather and the outside temperature from Home Assistant instead of the Google Assistant. The display has icons for sun, clouds, rain, snow, wind, thunderstorms and fog, and digits for -199 to 199 degrees.
 - Alarms set on the clock with its buttons, or from Home Assistant, played through the speaker and optionally with the night light as a wake-up light.
 
@@ -114,16 +132,9 @@ Most likely through MQTT with Home Assistant's discovery, so that the clock appe
 | Speaker | media player for notifications, text-to-speech and alarms |
 | Microphones | a voice assistant satellite for Home Assistant's Assist, with the mute switch cutting the microphones |
 
-### Settings that now point at Google
+### DNS
 
-Two stock defaults point at Google and will become settings:
-
-| Setting | Stock | Planned default |
-|---------|-------|-----------------|
-| Time server | `time.google.com`, hard-coded in `sntpd` | the NTP server announced by DHCP, if any, otherwise `pool.ntp.org` (the [NTP Pool Project](https://www.ntppool.org/), run by volunteers) |
-| DNS fallback | `8.8.8.8`, written to `/etc/resolv.conf` before DHCP replaces it | only the DNS server announced by DHCP, usually the router, with [Quad9](https://quad9.net/) (`9.9.9.9`, a non-profit that does not log IP addresses) as the fallback |
-
-A local server (a router or Home Assistant) is the most private choice for both, and will be easy to set. The time zone, now set by Cast's setup, will become a setting too.
+The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to use only the DNS server announced by DHCP, with [Quad9](https://quad9.net/) (`9.9.9.9`, a non-profit that does not log IP addresses) as the fallback.
 
 ### Further research
 
@@ -139,6 +150,9 @@ A local server (a router or Home Assistant) is the most private choice for both,
 | `scripts/display_walk.py` | light one display bit at a time with a label, used to map the display |
 | `scripts/led_walk.py` | light one status LED channel at a time with a label |
 | `scripts/setup_wifi.sh` | set up Wi-Fi over adb |
+| `scripts/clockd_push.sh` | build `clockd`, install it in `/data/cfw` and restart it |
+| `cmd/clockd` | the clock daemon, see [docs/daemon.md](docs/daemon.md) |
+| `internal/` | packages used by `clockd`: display, buttons, light sensor and brightness, time sync, settings |
 | `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode, and read RAM while the clock is parked there |
 | `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |
 | `cmd/hciscan` | LE scan through the HCI user channel, prints raw advertising reports |

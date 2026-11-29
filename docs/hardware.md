@@ -144,6 +144,8 @@ Measured response:
 
 Proximity only reacts within a few centimetres, so it suits a "hand over the clock" gesture rather than presence detection.
 
+The clock display's own light barely reaches the light sensor. In room light (~68 lux) the reading was 682 raw with the brightness byte at `ff` (full) and 679 with it at `01` (off); in a dark room it was 15 raw with every segment lit at `ff` and 14 with the display off. The effect is at most one count.
+
 ## Accelerometer (mir3da)
 
 MiraMEMS accelerometer, exposed as input device `accelerometer` (`/dev/input/event1`) with `ABS_X`, `ABS_Y` and `ABS_Z`, range -2048 to 2048. At rest the vector length is ~520, so 1 g is ~512 counts and the advertised range is ±4 g. Shaking the clock hard reached 2017 counts (~3.9 g) on X and -1936 on Z without clipping, so the range is at least that. The driver polls continuously (`poll_delay` 1) and sends ~120 reports per second.
@@ -267,6 +269,8 @@ The keys come from the `gpio_keypad` node in the device tree (`key_name`: `mute 
 The mute switch holds its state as a key that stays down, so read the current state with the `EVIOCGKEY` ioctl at startup instead of waiting for an event. Use `KEY_POWER` on `gpio_keypad`: the `mic_state` device only exists while `mute_service` runs.
 
 `kFdrTrigger` (`event4`) and `aml_vkeypad` (`event2`) produced no events from any control.
+
+Events written to `/dev/input/event0` with `sendevent` (for example `sendevent /dev/input/event0 1 116 1` and `sendevent /dev/input/event0 0 0 0`) reach programs that read the device, which is useful to test software without touching the clock. Send the matching key up afterwards.
 
 ## Night light
 

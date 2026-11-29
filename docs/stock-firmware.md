@@ -118,6 +118,8 @@ The network settings are a standard `wpa_supplicant` configuration in `/data/wif
 
 `init.rc` writes `nameserver 8.8.8.8` to `/etc/resolv.conf` before `dhcpcd` replaces it.
 
+`dhcpcd` is version 6.8.2, started as `/bin/dhcpcd eth0 wlan0 -B --noarp -hlenovo`. It has no configuration file; its hook scripts are in `/etc/dhcpcd/`. It keeps its state in `/tmp/dhcp`, including the last DHCP reply for Wi-Fi as a raw DHCP message in `/tmp/dhcp/dhcpcd-wlan0.lease`. Its embedded option definitions do not request option 42 (NTP servers): `strings /bin/dhcpcd` shows `define 42 array ipaddress ntp_servers` without `request`, while routers and DNS servers (`define 3`, `define 6`) have it. So it only gets an NTP server from a DHCP server that sends one unasked (?, not confirmed with a packet capture). `dhcpcd -U wlan0` prints nothing.
+
 ## Time
 
 `sntpd` (started from `init.rc`, not by Cast) sets the clock from `time.google.com` and writes the time of its last sync to `/data/share/sntpd/last_sync`.
@@ -125,7 +127,7 @@ The network settings are a standard `wpa_supplicant` configuration in `/data/wif
 - It syncs when it starts: it corrected the time right after boot, and with Cast stopped and the clock set to 2020, restarting it (`stop sntpd; start sntpd`) corrected the time within 2 s.
 - After that it did not correct a wrong time within 3 minutes, so it does not check often, if at all (?).
 
-The RTC is `aml_vrtc`, a virtual clock without a battery. At boot the kernel sets the system time from it (`aml_vrtc rtc: setting system clock to ...`). It keeps the time across a reboot, but not across a power cut:
+The RTC is `aml_vrtc`, a virtual clock without a battery. At boot the kernel sets the system time from it (`aml_vrtc rtc: setting system clock to ...`). It follows the system time: after `settimeofday`, `/sys/class/rtc/rtc0/since_epoch` matched `date +%s`. It keeps the time across a reboot, but not across a power cut:
 
 - After the time was set to 2020 with `date -s` and the clock was rebooted, it booted with the 2020 time until `sntpd` corrected it.
 - After unplugging the power for 10 s, the kernel started at `2015-01-01 00:00:09 UTC`, and `sntpd` set the correct time about 13 s after boot.
