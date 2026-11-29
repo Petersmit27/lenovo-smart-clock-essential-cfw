@@ -1,0 +1,62 @@
+# Hardware
+
+Sources: [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-clock-essential-a-non-google-google-assistant/), [FCC ID O57CD4N341Y](https://fccid.io/O57CD4N341Y), and probing a running unit.
+
+## Components
+
+| Part | Component |
+|------|-----------|
+| SoC | Amlogic A113X (meson AXG, 4x Cortex-A53) |
+| RAM | Micron MT41K256M16TW-107, 512 MB DDR3 |
+| Storage | Macronix MX30LF4G28AD-TI, 512 MB SLC raw NAND (TSOP48) |
+| WiFi/BT | AP6256 module (Broadcom BCM43456), 802.11ac and Bluetooth 5.0 |
+| Audio out | ESMT AD52058 class D amplifier, 1.5" 3 W speaker |
+| Audio in | 2x MEMS microphone, holes on the top edge of the front |
+| Clock display | 2x Titan Micro TM1652 |
+| Status LEDs | Si-En SN3112, 12 channels driving 4 RGB LEDs |
+| Night light | PWM LED on the back |
+| Sensors | mir3da accelerometer, STK3311 ambient light / proximity |
+| Inputs | buttons and a microphone mute switch |
+| Ports | DC barrel jack, USB-A (data-connected to the SoC, see [access.md](access.md)) |
+
+## Interfaces
+
+| Bus | Chip | Linux interface | Used by (stock) |
+|-----|------|-----------------|-----------------|
+| `/dev/ttyS2` | TM1652 #1 | serial, raw frames | `lenovo_alarm` |
+| `/dev/ttyS3` | TM1652 #2 | serial, raw frames | `lenovo_alarm` |
+| i2c-1 0x54 | SN3112 | `/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva` | `panel_service` |
+| PWM | night light | `/sys/class/leds/night_light/brightness` | `lenovo_alarm` |
+| i2c-0 0x27 | mir3da | input device `accelerometer`, `/sys/devices/virtual/input/input1/axis_data` | `lenovo_alarm` |
+| i2c-1 0x48 | STK3311 | driver `STK3311` | |
+| GPIO | buttons | input device `gpio_keypad`, `/dev/input/event0` | `lenovo_alarm` |
+| GPIO | mute switch | input device `mic_state` | |
+
+Other input devices: `aml_vkeypad`, `kFdrTrigger` (factory reset) and `button_service` (uinput device created by `panel_service`).
+
+`panel_service` also references an AW9523B GPIO expander at i2c-1 0x5b; it is not present on this board.
+
+## Clock display (TM1652)
+
+Each chip takes frames over its serial port. `lenovo_alarm` rewrites both chips once per second:
+
+```
+ttyS2: 08 3f 07 66 6f 00 00   display data from address 0
+ttyS2: 18 5d                  display control (brightness / duty)
+ttyS3: 08 00 5b 0c 10 02 01   icons and temperature
+ttyS3: 18 5d
+```
+
+A data frame is `08` followed by six bytes. Digits use standard 7-segment codes, bit 0 = segment a through bit 6 = segment g.
+
+`lenovo_alarm` configures the serial ports. After `stop lenovo_alarm` the settings remain, and writing frames with `printf` works.
+
+## Status LEDs (SN3112)
+
+Four RGB LEDs in a row above the clock face. Stock firmware shows them white while booting and in the four Google colours while the Assistant is active.
+
+`panel_service` drives the LEDs through the `sn3112_gva` sysfs file; the format is not decoded yet. Reading the file returns nothing, but turns all four LEDs on white.
+
+## Night light
+
+PWM LED on the back. `/sys/class/leds/night_light/brightness`, `max_brightness` 255.
