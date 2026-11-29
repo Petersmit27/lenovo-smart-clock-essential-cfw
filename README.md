@@ -17,7 +17,8 @@ This is a work in progress. Nothing here replaces the firmware yet.
 | Clock display | done: protocol and every segment and icon mapped |
 | Night light | done |
 | Status LEDs | done |
-| Buttons, sensors, audio | interfaces found, not mapped |
+| Buttons, mute switch | done |
+| Sensors, audio | interfaces found, not mapped |
 | Disabling Google Assistant / Cast and updates | not started |
 | Home Assistant integration | not started |
 
@@ -25,7 +26,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
 - [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, boot, stock services, flash backup
-- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, night light
+- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, night light
 
 ## Getting root
 

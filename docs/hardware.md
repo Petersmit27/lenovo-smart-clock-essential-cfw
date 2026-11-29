@@ -30,7 +30,7 @@ Sources: [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-cl
 | i2c-0 0x27 | mir3da | input device `accelerometer`, `/sys/devices/virtual/input/input1/axis_data` | `lenovo_alarm` |
 | i2c-1 0x48 | STK3311 | driver `STK3311` | |
 | GPIO | buttons | input device `gpio_keypad`, `/dev/input/event0` | `lenovo_alarm` |
-| GPIO | mute switch | input device `mic_state` | |
+| GPIO | mute switch | input device `mic_state`, `/dev/input/event3` | |
 
 Other input devices: `aml_vkeypad`, `kFdrTrigger` (factory reset) and `button_service` (uinput device created by `panel_service`).
 
@@ -96,6 +96,24 @@ Quirks of the driver:
 - Reading the file returns nothing, but turns all four LEDs on white.
 
 `panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left. Mapped with `scripts/led_walk.py` and confirmed with the colour pattern above.
+
+## Buttons and mute switch
+
+Recorded with `getevent -lt`. The kernel reports only key down and key up with timestamps, no auto-repeat, so long presses have to be detected in software.
+
+| Control | Input device | Key code |
+|---------|--------------|----------|
+| minus | `gpio_keypad` (`event0`) | `KEY_VOLUMEDOWN` (114) |
+| plus | `gpio_keypad` (`event0`) | `KEY_VOLUMEUP` (115) |
+| play | `gpio_keypad` (`event0`) | `KEY_MENU` (139) |
+| alarm | `gpio_keypad` (`event0`) | `KEY_SETUP` (141) |
+| mute switch | `mic_state` (`event3`) | `KEY_MICMUTE` (248): down while muted, up when unmuted |
+
+`gpio_keypad` also advertises `KEY_POWER` (116), but no physical control produced it.
+
+The mute switch holds its state as a key that stays down, so read the current state with the `EVIOCGKEY` ioctl at startup instead of waiting for an event.
+
+`kFdrTrigger` (`event4`) and `aml_vkeypad` (`event2`) produced no events from any control.
 
 ## Night light
 
