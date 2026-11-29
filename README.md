@@ -17,23 +17,6 @@ If you have one of these clocks lying around:
 3. [Set up Wi-Fi](#wi-fi-without-the-google-home-app) over USB, if the clock has none (for example after a factory reset).
 4. Read [docs/hardware.md](docs/hardware.md) to drive the display, LEDs, buttons, sensors, speaker and microphones from a root shell.
 
-## Status
-
-| Area | State |
-|------|-------|
-| Root access | done: adb as root, no soldering, reversible |
-| Flash backup | done, all partitions except the bootloader |
-| Clock display | done: protocol and every segment and icon mapped |
-| Night light | done |
-| Status LEDs | done |
-| Buttons, mute switch | done |
-| Light and proximity sensor | done |
-| Accelerometer | done |
-| Audio | speaker and microphones work, mute switch cuts the microphones |
-| Wi-Fi setup without Google | done, over USB |
-| Disabling Google Assistant / Cast and updates | researched, not started |
-| Home Assistant integration | not started |
-
 ## Documentation
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
@@ -82,7 +65,7 @@ Without Google's setup, the stock clock face only shows `--:--` and no weather: 
 
 ## Firmware version
 
-Everything here was tested on Cast firmware `1.56.310669` (beta channel, Lenovo build `1.56.3.0.3`, kernel built 2022-06-29). The clock had not received a newer update by 2026, and no newer version could be found online, so this is probably the last release (?). Firmware updates are delivered over the air by Google; Lenovo offers no firmware downloads. A clock with different firmware may behave differently, especially in how root access works.
+Everything here was tested on Cast firmware `1.56.310669` (beta channel, Lenovo build `1.56.3.0.3`, kernel built 2022-06-29). The clock had not received a newer update by 2026, and no newer version could be found online. This is assumed to be the last release. Firmware updates are delivered over the air by Google; Lenovo offers no firmware downloads. A clock with different firmware may behave differently, especially in how root access works.
 
 Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Source Code - Lenovo Smart Clock Essential](https://smartsupport.lenovo.com/us/en/products/smart/smart-home/lenovo-smart-clock-essential/downloads/ds546028) (`lenovo_cd-4n341y_cd-4n341y.1.46.0.0.2_luna_opensource.tar.gz`, 511 MB, SHA-256 `ec3a2e61261180b06748db6d273479722103b397a97674e41a690a6a7d86629f`).
 
