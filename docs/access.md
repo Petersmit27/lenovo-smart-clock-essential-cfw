@@ -48,7 +48,7 @@ U-Boot 2015.01. The environment can be read from RAM while parked; a copy was fo
 
 `ipaddr`, `serverip` and `ethaddr` are Amlogic factory defaults. The serial number and MAC addresses are read from the key storage (`keyman`) at boot and are not in the environment.
 
-Open question: whether `imgread`/`bootm` verify the kernel signature.
+Whether `imgread`/`bootm` verify the kernel signature has not been tested. The boot image is encrypted and secure boot is enabled, so they most likely do (?); see [kernel.md](kernel.md#secure-boot).
 
 ## Root via `factory_mode`
 

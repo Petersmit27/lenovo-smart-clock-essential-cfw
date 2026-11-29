@@ -27,8 +27,9 @@ This is a work in progress. Nothing here replaces the firmware yet.
 ## Documentation
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
-- [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, boot, stock services, flash backup
+- [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, stock services, watchdog, Wi-Fi, time, factory reset, updates, boot hooks, flash backup
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
+- [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 
 ## Getting root
 

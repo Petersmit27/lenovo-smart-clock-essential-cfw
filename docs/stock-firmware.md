@@ -31,6 +31,7 @@ How Dropbear decides between the two is not known (?).
 - Kernel `Linux 4.9.113` aarch64, built 2022.
 - Userspace is 32-bit ARM (EABI5); our own code targets static `armv7`.
 - Android-style boot image with a ramfs root (`rootfstype=ramfs init=/init`). `/init.rc` lives in the ramdisk.
+- `/bin`, `/etc`, `/usr` and `/chrome` are symlinks into `/system`, so almost every service binary lives on `/system`. Only `/init.rc`, `/sbin`, `/setup` and `/lib` (with the kernel modules) are in the ramdisk.
 - A/B slots for `boot` and `system`, booted from `_a`.
 - `/system` is UBIFS mounted read-write. UBIFS cannot use dm-verity. A file written to `/system` survived a reboot.
 - With A/B slots, an update probably writes the inactive slot and switches to it, which would undo changes to `/system` (?).
@@ -83,7 +84,84 @@ From `/init.rc`:
 | `adbd` | `/sbin/adbd` | in the ramdisk, survives any change to `/system` |
 | `sshd` | `/usr/bin/sshd` | Dropbear, see [SSH](#ssh) |
 | `collectd`, `crash_uploader` | | statistics and crash reports (from the names) |
+| `watchdog` | `/bin/watchdog -F` | feeds the hardware watchdog, see [Watchdog and reboots](#watchdog-and-reboots) |
+| `process_monitor` | `/bin/process_monitor` | out-of-memory handling and freeing flash space, see [Watchdog and reboots](#watchdog-and-reboots) |
+| `wpa_supplicant`, `dhcpcd`, `net_mgr` | | Wi-Fi, see [Wi-Fi](#wi-fi) |
+| `sntpd` | `/bin/sntpd` | time sync, see [Time](#time) |
+| `fdr_notify` | `/bin/fdr_notify` | factory reset, see [Factory reset](#factory-reset) |
 
 `init.rc` also contains a commented-out `autostartscript` service that would run `/data/autostart.sh`.
 
 Stopping a service with `stop <name>` and starting it with `start <name>` works over adb.
+
+## Watchdog and reboots
+
+The SoC's hardware watchdog (`meson_wdt`, `/dev/watchdog`) is fed by `/bin/watchdog -F`. Its configuration, `/data/watchdog/watchdog.conf`, is generated at every boot from `/etc/watchdog.conf.in`:
+
+- It feeds the hardware watchdog every 10 s, with a hardware timeout of 20 s.
+- Every interval it runs `/bin/health_check`, which must finish within 9 s. From its strings, `health_check` checks Wi-Fi and the SoC temperature (`thermal_zone0`). What exactly the Wi-Fi check tests was not analysed.
+- `/sbin/watchdog_setup.sh` can add processes to watch, but `init.rc` calls it without arguments, so no process is watched.
+
+Cast is therefore not watched: with Cast stopped the clock ran for over two hours without rebooting. Stopping the `watchdog` service itself was not tried; the hardware watchdog would probably reset the clock 20 s later (?).
+
+The watchdog daemon also runs a reboot service on the socket `/dev/socket/watchdog`. From its strings, it accepts reboot and recovery requests, including recovery with `--wipe_data`.
+
+`process_monitor` handles out-of-memory events (it can reboot the clock after repeated ones) and frees flash space by deleting caches, crash dumps and logs under `/data/chrome`, `/data/misc/logd` and `/cache` (from its strings). `/etc/process_monitor.conf` lists `bluetoothtbd` and `wpa_supplicant`.
+
+`lenovo_alarm` logs a `reboot_timer` of 604800 s (one week) once per second, so it probably reboots the clock weekly (?). This was not observed. Cast's `update_engine` also has options for a "forced idle reboot".
+
+## Wi-Fi
+
+Wi-Fi does not depend on Cast. `init.rc` starts `wpa_supplicant` (as user `wifi`), `dhcpcd` and `net_mgr`; with Cast stopped for hours the clock stayed connected. At boot it also creates a second interface, `uap0`, for the setup hotspot.
+
+The network settings are a standard `wpa_supplicant` configuration in `/data/wifi/wpa_supplicant.conf`, with `ctrl_interface=/data/wifi` and `update_config=1`. Cast's setup flow writes the network into it. `wpa_cli -p /data/wifi status` works, so networks can probably be changed with `wpa_cli` without Cast (?). If the file is empty or damaged, `/setup/wpa_supplicant_setup.sh` replaces it with `/etc/wpa_supplicant.conf.in` at boot.
+
+`init.rc` writes `nameserver 8.8.8.8` to `/etc/resolv.conf` before `dhcpcd` replaces it.
+
+## Time
+
+`sntpd` (started from `init.rc`, not by Cast) sets the clock from `time.google.com` and writes the time of its last sync to `/data/share/sntpd/last_sync`.
+
+- It syncs when it starts: it corrected the time right after boot, and with Cast stopped and the clock set to 2020, restarting it (`stop sntpd; start sntpd`) corrected the time within 2 s.
+- After that it did not correct a wrong time within 3 minutes, so it does not check often, if at all (?).
+
+The RTC is `aml_vrtc`, a virtual clock without a battery. At boot the kernel sets the system time from it (`aml_vrtc rtc: setting system clock to ...`). It keeps the time across a reboot, but not across a power cut:
+
+- After the time was set to 2020 with `date -s` and the clock was rebooted, it booted with the 2020 time until `sntpd` corrected it.
+- After unplugging the power for 10 s, the kernel started at `2015-01-01 00:00:09 UTC`, and `sntpd` set the correct time about 13 s after boot.
+
+So after a power cut the clock shows a wrong time until it is online, which matters if there is no network.
+
+The time zone comes from `/etc/localtime`, a symlink to `/data/share/chrome/localtime`, which Cast's setup flow points at a zone in `/usr/share/zoneinfo`.
+
+The clock's `date` uses its own format to set the time: `date -s YYYYMMDD.hhmmss`.
+
+## Factory reset
+
+A factory reset is handled entirely in userspace, by several services together (from their strings; not tried):
+
+- `input_service` turns a reset button sequence into `kEventCodeFDR` events (down, up, single click, double click, long press) and writes `/tmp/FDRButtonValue`.
+- `lenovo_alarm` has a handler for it (`aml_fdr_key_handler`, `fdr_alarmkey_flag`), which suggests the alarm button is involved (?).
+- `panel_service` sends `{"params":"fdr"}` and logs `trigger FDR reboot`.
+- `fdr_notify` creates the `kFdrTrigger` input device, counts resets in `persist.chrome.fdr_count` and `/factory/persist_fdr_count`, and then either asks Cast to reset or sets the U-Boot variable `upgrade_step` to 3 and writes `--wipe_cache` to `/cache/recovery/command`. With `upgrade_step` 3, U-Boot's `update` command runs at the next boot.
+
+Which buttons have to be pressed, and for how long, was not determined. Once these services are replaced, no button sequence can start a reset.
+
+## Updates
+
+There are two update mechanisms:
+
+- Cast's `/system/chrome/update_engine` checks Google's update server (`tools.google.com`) and listens on `/tmp/socket/updater`. Cast's process manager starts it, so it only runs while Cast runs.
+- Lenovo's `/bin/ota` (service `ota_service`, root) is always running. From its strings, it downloads firmware and writes the `boot_a`/`boot_b` and `system_a`/`system_b` partitions directly through MTD. It also tries to use a `system_updater` socket; while Cast is stopped no process listens on it (?).
+
+Replacing Cast stops Google's updates. `ota` has to be stopped or replaced as well; that has not been done yet.
+
+## Boot hooks
+
+`init.rc` is in the ramdisk, which is part of the encrypted boot image (see [kernel.md](kernel.md)), so it cannot be changed. It does run files from `/system`, though, and those can be changed:
+
+- `exec /usr/bin/wifi_monitor.sh` runs as root near the end of boot. A line added to it ran 11.75 s after boot as `uid=0(root)` (tested, then restored).
+- Services started from `/bin` (that is, `/system/bin`) run as root and are restarted by init when they exit. Killing `ota` started a new `ota` process within 6 s. Replacing `/bin/ota` with our own daemon would both stop Lenovo's updates and give a root daemon that init keeps running.
+- `cast_receiver` runs `/system/chrome/cast_cli` as user `chrome`, not root, so it is not a good hook for a daemon that needs hardware access.
+
+`/system` has 26 MB free (81 % used).
