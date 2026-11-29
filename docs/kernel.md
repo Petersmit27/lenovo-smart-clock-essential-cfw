@@ -32,7 +32,9 @@ This is the most practical option.
 
 - `CONFIG_MODULES=y` and `CONFIG_MODULE_SIG` is not set, so modules are not signed. `CONFIG_MODVERSIONS` is not set either, so the kernel only compares the version string (`vermagic`).
 - The stock modules (`/lib/kernel/modules/`: `dhd_sdio.ko`, `snd-aloop.ko`, `optee.ko`, `optee_armtz.ko`) have `vermagic=4.9.y SMP preempt mod_unload aarch64`. A self-built module needs exactly this string.
-- Building one needs the headers of a matching Amlogic 4.9 tree, configured with the clock's `/proc/config.gz`, and an aarch64 compiler of the same era (GCC 6). This has not been tried yet.
+- Building one needs a matching kernel tree and compiler. Lenovo's open-source archive for build `1.46.0.0.2` (see the [README](../README.md#firmware-version)) has both: the kernel source (4.9.113, the same version), `build_kernel.sh` with the `meson64_smarthome_defconfig` configuration, and the Linaro GCC 6.3.1 toolchain that also built the running kernel. The archive is from 2020 and the running kernel from 2022, so the tree should be configured with the clock's own `/proc/config.gz` rather than the defconfig. This has not been tried yet.
+
+The archive also contains the device-tree sources for Amlogic's S420 reference board, which this clock is built on (`axg_s420_v03gva.dts` is the one `build_kernel.sh` builds).
 
 ### Physical memory
 
