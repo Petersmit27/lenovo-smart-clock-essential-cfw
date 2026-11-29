@@ -167,3 +167,7 @@ A local server (a router or Home Assistant) is the most private choice for both,
 - [superna9999/pyamlboot](https://github.com/superna9999/pyamlboot): documentation of the Amlogic USB burn protocol
 - [haxx.in: Dumping the Amlogic A113X bootrom](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) and [boredpentester: Retreading the A113X TrustZone exploit](https://boredpentester.com/retreading-the-amlogic-a113x-trustzone-exploit-process/): earlier research on this clock
 - [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-clock-essential-a-non-google-google-assistant/): component identification
+
+## License
+
+Everything in this repository, code and documentation, is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
