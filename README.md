@@ -23,6 +23,7 @@ If you have one of these clocks lying around:
 - [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, stock services, watchdog, Wi-Fi, time, factory reset, updates, boot hooks, flash backup
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
+- [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
 
 ## Getting root
 
@@ -126,7 +127,7 @@ A local server (a router or Home Assistant) is the most private choice for both,
 
 ### Further research
 
-- Bluetooth (the AP6256 module): not explored yet. It might work as a Bluetooth proxy for Home Assistant.
+- Bluetooth: LE scanning works through the kernel's HCI user channel, without the stock stack, which is the basis for a Bluetooth proxy for Home Assistant. Connections, GATT and A2DP are not tested yet. See [docs/bluetooth.md](docs/bluetooth.md).
 - Kernel modules for the stock kernel, built from Lenovo's GPL source, in case a driver is ever needed. See [docs/kernel.md](docs/kernel.md).
 
 ## Repository layout
@@ -140,6 +141,7 @@ A local server (a router or Home Assistant) is the most private choice for both,
 | `scripts/setup_wifi.sh` | set up Wi-Fi over adb |
 | `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode, and read RAM while the clock is parked there |
 | `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |
+| `cmd/hciscan` | LE scan through the HCI user channel, prints raw advertising reports |
 | `dumps/` | local dumps, photos and firmware (gitignored, never published) |
 | `tools/` | local clones of third-party tools (gitignored) |
 | `build/` | cross-compiled binaries (gitignored) |

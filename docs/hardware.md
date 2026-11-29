@@ -9,7 +9,7 @@ Sources: [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-cl
 | SoC | Amlogic A113X (meson AXG, 4x Cortex-A53) |
 | RAM | Micron MT41K256M16TW-107, 512 MB DDR3 |
 | Storage | Macronix MX30LF4G28AD-TI, 512 MB SLC raw NAND (TSOP48) |
-| WiFi/BT | AP6256 module (Broadcom BCM43456), 802.11ac and Bluetooth 5.0 |
+| WiFi/BT | AP6256 module (Broadcom BCM43456), 802.11ac and Bluetooth 5.0, see [bluetooth.md](bluetooth.md) |
 | Audio out | ESMT AD52058 class D amplifier, 1.5" 3 W speaker |
 | Audio in | 2x MEMS microphone, holes on the top edge of the front |
 | Clock display | 2x Titan Micro TM1652 |
