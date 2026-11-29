@@ -27,7 +27,19 @@ This is U-Boot's burn server, not the bootROM. Through [pyamlboot](https://githu
 - `bulkCmd` runs a U-Boot command line, e.g. `setenv`, `saveenv`, `reset`.
 - `readSimpleMemory` reads RAM.
 
-Once a tool has connected, the clock stays parked in U-Boot until it is reset or power-cycled. Tools must poll for the device and connect immediately; `scripts/dump_mem.py` does this and dumps a RAM range.
+Once a tool has connected, the clock stays parked in U-Boot until it is reset or power-cycled. Tools must poll for the device and connect immediately; `cmd/unlock` polls every 20 ms. `unlock dump <addr> <len> <file>` saves a RAM range while the clock is parked.
+
+### Protocol
+
+The device has one interface with two bulk endpoints, `0x81` (in) and `0x02` (out). Everything used here is a vendor control request on endpoint 0, described in more detail in [pyamlboot's PROTOCOL.md](https://github.com/superna9999/pyamlboot/blob/master/PROTOCOL.md):
+
+| Request | `bmRequestType` | `bRequest` | `wValue` / `wIndex` | Data |
+|---------|-----------------|------------|---------------------|------|
+| identify | `0xc0` (in) | `0x20` | 0 / 0 | 8 bytes back; connecting with it parks the clock |
+| read memory | `0xc0` (in) | `0x02` | address bits 31-16 / bits 15-0 | up to 64 bytes back |
+| U-Boot command | `0x40` (out) | `0x34` | 0 / 2 | the command line, zero-terminated, shorter than 128 bytes |
+
+After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. Waiting ~1.5 s before reading made the replies reliable. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/unlock` checks values by searching U-Boot's environment in RAM.
 
 The bootROM has its own, separate USB mode. According to [haxx.in](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) the eFuses on this clock leave it enabled. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X. Neither is needed for anything here.
 
@@ -42,7 +54,7 @@ U-Boot 2015.01. The environment can be read from RAM while parked; a copy was fo
 | `preboot` | `run bcb_cmd; run factory_reset_poweroff_protect;run upgrade_check;run storeargs;run adb_setting;run switch_bootmode;` |
 | `adb_setting` | `factory_mode == 1` appends `androidboot.debuggable=0 androidboot.secure=1`; otherwise `androidboot.debuggable=1 androidboot.secure=0` and a serial console on `ttyS0,115200` |
 | `switch_bootmode` | on `cold_boot` runs `try_auto_burn` (the burn window above) |
-| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, runs `setenv factory_mode 0; saveenv`, the same change as `luna-unlock.py --unlock`. Nothing in the environment calls it. `GPIOZ_0` is gpio-411, which the device tree assigns to the alarm button (see [hardware.md](hardware.md#buttons-and-mute-switch)). Holding the alarm button for more than 10 s from power-on did not unlock a locked clock, so either nothing calls it or it expects the opposite pin level (?) |
+| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, runs `setenv factory_mode 0; saveenv`, the same change as `unlock unlock`. Nothing in the environment calls it. `GPIOZ_0` is gpio-411, which the device tree assigns to the alarm button (see [hardware.md](hardware.md#buttons-and-mute-switch)). Holding the alarm button for more than 10 s from power-on did not unlock a locked clock, so either nothing calls it or it expects the opposite pin level (?) |
 | `recovery_from_udisk` | loads and runs `aml_autoscript` from a USB stick when the update path runs |
 | `initargs` | `rootfstype=ramfs init=/init ...` |
 
@@ -52,15 +64,19 @@ Whether `imgread`/`bootm` verify the kernel signature has not been tested. The b
 
 ## Root via `factory_mode`
 
-[luna-unlock](https://github.com/pullasuti/luna-unlock) sets `factory_mode` through burn mode:
+`cmd/unlock` sets `factory_mode` through burn mode. It is based on [luna-unlock](https://github.com/pullasuti/luna-unlock), which did the same in Python with pyamlboot.
 
 ```
-python3 luna-unlock.py --status    # read only
-python3 luna-unlock.py --unlock    # factory_mode 0, then reset
-python3 luna-unlock.py --lock      # factory_mode 1, then reset
+build/unlock status    # read only; leaves the clock parked in U-Boot
+build/unlock unlock    # factory_mode 0, then reset
+build/unlock lock      # factory_mode 1, then reset
 ```
 
-Run the command, then unplug and replug the clock's power; the script catches the window by itself. `--unlock` only resets the clock after `setenv` and `saveenv` succeed and the new value is found in U-Boot's environment in RAM (not read back from flash). The clock used for this research had `factory_mode=1`. `--lock` followed by `--unlock` was tested: after `--lock` adb was gone over USB and TCP and Cast worked normally, and after `--unlock` adb ran as root again.
+Run the command, then unplug and replug the clock's power; the tool catches the window by itself. It runs `setenv factory_mode N` and `saveenv`, and checks that both replied `success`. It then looks for `factory_mode=N` in U-Boot's environment in RAM (around `0x1ec9e000` on this clock) and only then sends `reset`. If any step fails, the clock is left parked and nothing is reset. The RAM check confirms `setenv`, not the copy in flash; the reboot shows whether `saveenv` worked.
+
+The clock used for this research had `factory_mode=1`. Locking and unlocking were tested in both directions with luna-unlock: after locking, adb was gone over USB and TCP and Cast worked normally; after unlocking, adb ran as root again. `cmd/unlock` was tested with `status`, `dump` and `unlock` in one burn-mode session; after `unlock` the clock rebooted with adb as root.
+
+The tool retries for 1.5 s when opening the device fails with a permission error, because udev applies the rule's permissions a moment after the device appears; without that, the tool missed the window.
 
 With `factory_mode=0` the clock boots with:
 
@@ -69,6 +85,8 @@ androidboot.debuggable=1 androidboot.secure=0 console=ttyS0,115200 no_console_su
 ```
 
 and adb runs as `uid=0(root)` over USB (`18d1:4e26`) and TCP port 5555.
+
+From Linux, `fw_printenv` reads U-Boot's environment (for example `fw_printenv factory_mode`), so the setting can be checked without burn mode. A factory reset does not change it: root access survives a reset.
 
 Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust.
 
