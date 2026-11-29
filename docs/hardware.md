@@ -81,8 +81,32 @@ The colon dots share a light guide, so lighting one makes the other glow faintly
 
 Four RGB LEDs in a row above the clock face. Stock firmware shows them white while booting and in the four Google colours while the Assistant is active.
 
-`panel_service` drives the LEDs through the `sn3112_gva` sysfs file; the format is not decoded yet. Reading the file returns nothing, but turns all four LEDs on white.
+The LEDs are set by writing 12 bytes to `/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva` in a single `write()`, one brightness value (0-255) per channel. Each LED takes three bytes in the order green, red, blue, from left to right:
+
+| Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|------|---|---|---|---|---|---|---|---|---|---|----|----|
+| LED | 1 | 1 | 1 | 2 | 2 | 2 | 3 | 3 | 3 | 4 | 4 | 4 |
+| Colour | G | R | B | G | R | B | G | R | B | G | R | B |
+
+For example, `0000ff 00ff00 ffff00 ff0000` shows blue, red, yellow, green.
+
+Quirks of the driver:
+
+- `write()` returns 0 even though the data is applied. Tools that retry short writes (`printf`, `dd`, `echo`) loop forever, so use `cmd/rawwrite`.
+- Reading the file returns nothing, but turns all four LEDs on white.
+
+`panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left. Mapped with `scripts/led_walk.py` and confirmed with the colour pattern above.
 
 ## Night light
 
-PWM LED on the back. `/sys/class/leds/night_light/brightness`, `max_brightness` 255.
+White PWM LED on the back. `/sys/class/leds/night_light/brightness` takes 0-255 and dims smoothly: 1 is barely visible, 255 is bright. Stock value is 0 (off).
+
+It is a single channel, so brightness only, no colour. The device tree has one `pwm-leds` entry (`leds1`, label `night_light`) on PWM channel 1 of `ffd1b000.pwm`. The other channels of that controller, from `/sys/kernel/debug/pwm`:
+
+| Channel | Use |
+|---------|-----|
+| pwm-0 | 32.768 kHz, 50% duty, always on. Probably the low-power clock for the WiFi/BT module (?) |
+| pwm-1 | night light |
+| pwm-2 | 32.768 kHz, 50% duty, always on. Probably the low-power clock for the WiFi/BT module (?) |
+| pwm-3 | unused, no pin configured |
+

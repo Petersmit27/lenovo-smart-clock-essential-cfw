@@ -15,7 +15,8 @@ This is a work in progress. Nothing here replaces the firmware yet.
 | Root access | done: adb as root, no soldering, reversible |
 | Flash backup | done, all partitions except the bootloader |
 | Clock display | done: protocol and every segment and icon mapped |
-| Status LEDs, night light | interfaces found, not decoded |
+| Night light | done |
+| Status LEDs | done |
 | Buttons, sensors, audio | interfaces found, not mapped |
 | Disabling Google Assistant / Cast and updates | not started |
 | Home Assistant integration | not started |
@@ -24,7 +25,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
 - [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, boot, stock services, flash backup
-- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, LEDs
+- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, night light
 
 ## Getting root
 
@@ -47,6 +48,16 @@ Make a backup before changing anything:
 scripts/backup_flash.sh dumps/flash-stock
 ```
 
+## Building
+
+Go code is cross-compiled for the clock's 32-bit ARM userspace and pushed to `/data/cfw/bin` (`/tmp` is mounted `noexec`):
+
+```
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o build/rawwrite ./cmd/rawwrite
+adb shell mkdir -p /data/cfw/bin
+adb push build/rawwrite /data/cfw/bin/
+```
+
 ## Repository layout
 
 | Path | Content |
@@ -55,8 +66,11 @@ scripts/backup_flash.sh dumps/flash-stock
 | `scripts/backup_flash.sh` | dump and verify every flash partition over adb |
 | `scripts/dump_mem.py` | read a RAM range while the clock is parked in USB burn mode |
 | `scripts/display_walk.py` | light one display bit at a time with a label, used to map the display |
+| `scripts/led_walk.py` | light one status LED channel at a time with a label |
+| `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |
 | `dumps/` | local dumps, photos and firmware (gitignored, never published) |
 | `tools/` | local clones of third-party tools (gitignored) |
+| `build/` | cross-compiled binaries (gitignored) |
 
 ## Credits
 
