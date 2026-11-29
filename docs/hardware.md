@@ -281,3 +281,6 @@ It is a single channel, so brightness only, no colour. The device tree has one `
 | pwm-2 | 32.768 kHz, 50% duty, always on. Probably the low-power clock for the WiFi/BT module (?) |
 | pwm-3 | unused, no pin configured |
 
+## Real-time clock
+
+There is no battery-backed RTC. The only RTC is `rtc0`, Amlogic's virtual RTC `aml_vrtc` (device tree `init_date = 2015/01/01`), and no RTC chip sits on either I2C bus. It keeps the time across a reboot but not across a power cut; see [stock-firmware.md](stock-firmware.md#time) for the tests.
