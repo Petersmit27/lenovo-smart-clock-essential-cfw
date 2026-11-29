@@ -1,5 +1,9 @@
+// The clock's CA bundle is from 2022, so clockd uses the roots it embeds.
+//go:debug x509usefallbackroots=1
+
 // Command clockd replaces the stock clock face: it shows the time, keeps it
-// synced, dims the display with the light sensor and rings alarms.
+// synced, dims the display with the light sensor, rings alarms and shows the
+// weather.
 package main
 
 import (
@@ -22,6 +26,9 @@ import (
 	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/tap"
 	"smart-clock-cfw/internal/timesync"
+	"smart-clock-cfw/internal/weather"
+
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 const settingsPath = "/data/cfw/settings.json"
@@ -107,6 +114,11 @@ func main() {
 	synced := make(chan struct{})
 	go timesync.Run(c.s.TimeServer, built, resync, synced)
 
+	weatherInputs := make(chan weatherInput, 1)
+	weatherResults := make(chan weatherResult)
+	go pollWeather(weatherInputs, weatherResults)
+	var sentInput weatherInput
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 
@@ -123,7 +135,7 @@ func main() {
 	var lastSync time.Time
 	publish := func() {
 		st := &status{Valid: valid, LastSync: lastSync, Lux: lux, Step: dimmer.Step(), Brightness: level,
-			Muted: muted, NightLight: c.lightLevel, Settings: c.s}
+			Muted: muted, NightLight: c.lightLevel, Settings: c.s, Weather: c.weather, Alerts: c.alerts}
 		st.Settings.Alarms = slices.Clone(c.s.Alarms)
 		if c.ring != nil {
 			r := *c.ring
@@ -137,7 +149,7 @@ func main() {
 		now = time.Now()
 		if jump := now.Round(0).Sub(last.Round(0)) - now.Sub(last); jump.Abs() > 2*time.Second && !justSynced {
 			log.Printf("system time jumped by %s, syncing", jump.Round(time.Millisecond))
-			requestSync(resync, c.s.TimeServer)
+			replace(resync, c.s.TimeServer)
 		}
 		last, justSynced = now, false
 		if v := timeValid(now, built, trusted); v != valid {
@@ -165,7 +177,7 @@ func main() {
 				old := c.s
 				c.s = loadSettings(c.s)
 				if c.s.TimeServer != old.TimeServer {
-					requestSync(resync, c.s.TimeServer)
+					replace(resync, c.s.TimeServer)
 				}
 			}
 		}
@@ -175,6 +187,13 @@ func main() {
 			c.press(p, now)
 		}
 		c.tick(now, valid)
+		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid}); in != sentInput {
+			if in.location != sentInput.location {
+				c.weather, c.alerts = weather.Current{}, weather.Alerts{}
+			}
+			replace(weatherInputs, in)
+			sentInput = in
+		}
 
 		frame := c.frame(now, valid, muted)
 		if frame != shown || level != shownLevel || everySecond {
@@ -202,6 +221,8 @@ func main() {
 		case t := <-taps:
 			log.Printf("tap")
 			c.tap(t)
+		case r := <-weatherResults:
+			c.weatherResult(r)
 		case <-synced:
 			trusted, justSynced, lastSync = true, true, time.Now()
 		case r := <-ui.requests:
@@ -210,14 +231,14 @@ func main() {
 				var s settings.Settings
 				if s, problems = r.change(c.s); problems == nil {
 					if s.TimeServer != c.s.TimeServer {
-						requestSync(resync, s.TimeServer)
+						replace(resync, s.TimeServer)
 					}
 					c.s = s
 					if err := c.save(); err != nil {
 						problems = []string{"saving the settings failed: " + err.Error()}
 					}
 					log.Printf("settings changed in the web UI")
-					logSettings(s)
+					logSettings(c.s)
 				}
 			} else if err := setClock(r.setTime, valid, built); err != nil {
 				problems = []string{err.Error()}
@@ -250,13 +271,13 @@ func logFailure(failing *bool, what string, err error) {
 	*failing = err != nil
 }
 
-// requestSync replaces a request that timesync has not picked up yet.
-func requestSync(resync chan string, server string) {
+// replace sends v, replacing a value that the receiver has not picked up yet.
+func replace[T any](ch chan T, v T) {
 	select {
-	case <-resync:
+	case <-ch:
 	default:
 	}
-	resync <- server
+	ch <- v
 }
 
 func loadSettings(previous settings.Settings) settings.Settings {
@@ -274,9 +295,10 @@ func loadSettings(previous settings.Settings) settings.Settings {
 
 func logSettings(s settings.Settings) {
 	log.Printf("settings: time_format %s, time_zone %q (%s), time_server %q, brightness_offset %d, display_off_below_lux %g",
-		s.TimeFormat, s.TimeZone, s.Location, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
+		s.TimeFormat, s.TimeZone, s.Zone, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
 	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
 		s.Volume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
+	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s", s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts)
 	for i, a := range s.Alarms {
 		log.Printf("settings: alarm %d %s", i+1, describe(a))
 	}

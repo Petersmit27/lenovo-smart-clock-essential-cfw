@@ -27,7 +27,7 @@ func TestLoadWritesDefaults(t *testing.T) {
 
 func TestParse(t *testing.T) {
 	s, problems, err := parse([]byte(`{"time_format": "12h", "time_zone": "Europe/Amsterdam", "volume": 3}`))
-	if err != nil || len(problems) > 0 || s.TimeFormat != "12h" || s.Location.String() != "Europe/Amsterdam" || s.Volume != 3 {
+	if err != nil || len(problems) > 0 || s.TimeFormat != "12h" || s.Zone.String() != "Europe/Amsterdam" || s.Volume != 3 {
 		t.Errorf("%+v %v %v", s, problems, err)
 	}
 
@@ -84,7 +84,7 @@ func TestApply(t *testing.T) {
 	}
 	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"] = " Europe/Amsterdam ", "3", "0.5", "on"
 	changed, problems := Apply(s, values)
-	if problems != nil || changed.Location.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 0.5 ||
+	if problems != nil || changed.Zone.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 0.5 ||
 		!changed.WakeLight || !changed.LastAlarm.Equal(s.LastAlarm) || len(changed.Alarms) != 3 {
 		t.Errorf("%+v %v", changed, problems)
 	}
@@ -113,5 +113,35 @@ func TestValidHost(t *testing.T) {
 		if validHost(host) != want {
 			t.Errorf("validHost(%q) = %t", host, !want)
 		}
+	}
+}
+
+func TestPlace(t *testing.T) {
+	s, problems, _ := parse([]byte(`{"location": "Utrecht", "location_place": "Utrecht, The Netherlands", "location_country": "NL",
+		"location_time_zone": "Europe/Amsterdam", "temperature_unit": "F"}`))
+	if problems != nil || s.Zone.String() != "Europe/Amsterdam" || !s.AlertsOn() || s.TemperatureUnit != "F" {
+		t.Errorf("%+v %v", s, problems)
+	}
+	s.SetPlace(Place{Name: "Graz, Austria", Country: "AT", TimeZone: "Europe/Vienna"})
+	if s.Zone.String() != "Europe/Vienna" || s.AlertsOn() {
+		t.Errorf("%+v", s)
+	}
+	s.WeatherAlerts = "on"
+	if !s.AlertsOn() {
+		t.Error("alerts switched on stay off")
+	}
+	s.SetPlace(Place{})
+	if s.Zone != time.Local {
+		t.Errorf("zone %s without a place", s.Zone)
+	}
+
+	s, _, _ = parse([]byte(`{"time_zone": "Europe/London", "location_time_zone": "Europe/Amsterdam"}`))
+	if s.Zone.String() != "Europe/London" {
+		t.Errorf("zone %s, want the one set by hand", s.Zone)
+	}
+
+	s, problems, _ = parse([]byte(`{"location_time_zone": "Mars/Base", "temperature_unit": "K", "weather_alerts": "yes"}`))
+	if len(problems) != 3 || s.Zone != time.Local || s.TemperatureUnit != "C" || s.WeatherAlerts != "auto" {
+		t.Errorf("%+v %v", s, problems)
 	}
 }

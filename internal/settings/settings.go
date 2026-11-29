@@ -32,8 +32,22 @@ type Settings struct {
 	WakeLightMinutes   int       `json:"wake_light_minutes"`
 	Alarms             []Alarm   `json:"alarms"`
 	LastAlarm          time.Time `json:"last_alarm,omitzero"`
-	// Location is loaded once from TimeZone; the system zone when it is empty.
-	Location *time.Location `json:"-"`
+	Location           string    `json:"location"`
+	Place
+	TemperatureUnit string `json:"temperature_unit"`
+	WeatherAlerts   string `json:"weather_alerts"`
+	// Zone is loaded from TimeZone, else from the place, else the system zone.
+	Zone *time.Location `json:"-"`
+}
+
+// Place is the location resolved by geocoding from Query, written by clockd.
+type Place struct {
+	Query     string  `json:"location_query"`
+	Name      string  `json:"location_place"`
+	Latitude  float64 `json:"location_latitude"`
+	Longitude float64 `json:"location_longitude"`
+	Country   string  `json:"location_country"`
+	TimeZone  string  `json:"location_time_zone"`
 }
 
 func Defaults() Settings {
@@ -45,11 +59,30 @@ func Defaults() Settings {
 		NightLightLevel:    64,
 		WakeLightMinutes:   15,
 		Alarms:             []Alarm{defaultAlarm, defaultAlarm, defaultAlarm},
-		Location:           time.Local,
+		TemperatureUnit:    "C",
+		WeatherAlerts:      "auto",
+		Zone:               time.Local,
 	}
 }
 
 var defaultAlarm = Alarm{Time: 7 * 60}
+
+// SetPlace stores the resolved location. Its time zone applies while time_zone
+// is empty.
+func (s *Settings) SetPlace(p Place) {
+	s.Place = p
+	if s.TimeZone == "" {
+		s.Zone = time.Local
+		if loc, err := time.LoadLocation(p.TimeZone); err == nil && p.TimeZone != "" {
+			s.Zone = loc
+		}
+	}
+}
+
+// AlertsOn: "auto" shows weather alerts for places in the Netherlands only.
+func (s Settings) AlertsOn() bool {
+	return s.WeatherAlerts == "on" || s.WeatherAlerts == "auto" && s.Country == "NL"
+}
 
 // Load writes the defaults when the file does not exist, so that every key is
 // there to edit. Keys missing from the file keep their default, and invalid
@@ -97,7 +130,23 @@ func parse(data []byte) (Settings, []string, error) {
 		if check(err != nil, "time_zone: %v", err) {
 			s.TimeZone, loc = "", time.Local
 		}
-		s.Location = loc
+		s.Zone = loc
+	}
+	if s.Place.TimeZone != "" {
+		_, err := time.LoadLocation(s.Place.TimeZone)
+		if check(err != nil, "location_time_zone: %v", err) {
+			s.Place.TimeZone = ""
+		}
+	}
+	if s.Location == "" {
+		s.Place = Place{}
+	}
+	s.SetPlace(s.Place)
+	if check(s.TemperatureUnit != "C" && s.TemperatureUnit != "F", "temperature_unit %q is not \"C\" or \"F\"", s.TemperatureUnit) {
+		s.TemperatureUnit = d.TemperatureUnit
+	}
+	if check(!slices.Contains([]string{"auto", "on", "off"}, s.WeatherAlerts), "weather_alerts %q is not \"auto\", \"on\" or \"off\"", s.WeatherAlerts) {
+		s.WeatherAlerts = d.WeatherAlerts
 	}
 	if check(!validHost(s.TimeServer), "time_server %q is not a host name or address", s.TimeServer) {
 		s.TimeServer = d.TimeServer

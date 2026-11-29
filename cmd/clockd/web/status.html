@@ -3,6 +3,7 @@
 <table>
 {{range .Rows}}<tr><th>{{.Label}}</th><td id="{{.ID}}">{{.Value}}</td></tr>
 {{end}}</table>
+<p><small>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>, weather warnings by <a href="https://meteoalarm.org/">MeteoAlarm</a>, both under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></p>
 {{if .Invalid}}
 <form method="post" action="/set-time" onsubmit="this.unix_ms.value = Date.now()">
 <input type="hidden" name="unix_ms">

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
 	"smart-clock-cfw/internal/settings"
+	"smart-clock-cfw/internal/weather"
 )
 
 const maxAlarmSlots = 10
@@ -44,6 +46,8 @@ type status struct {
 	NightLight int
 	Ring       *ringing
 	Settings   settings.Settings
+	Weather    weather.Current
+	Alerts     weather.Alerts
 }
 
 // request is a change the main loop applies: either change or setTime. The
@@ -96,7 +100,7 @@ type row struct{ ID, Label, Value string }
 
 func (w *webUI) rows() []row {
 	st := w.status.Load()
-	now := time.Now().In(st.Settings.Location)
+	now := time.Now().In(st.Settings.Zone)
 	layout := "Mon 2 Jan 2006 15:04:05"
 	if st.Settings.TimeFormat == "12h" {
 		layout = "Mon 2 Jan 2006 3:04:05 PM"
@@ -107,15 +111,17 @@ func (w *webUI) rows() []row {
 	}
 	lastSync := "none since clockd started"
 	if !st.LastSync.IsZero() {
-		lastSync = st.LastSync.In(st.Settings.Location).Format("Mon 2 Jan 15:04:05")
+		lastSync = st.LastSync.In(st.Settings.Zone).Format("Mon 2 Jan 15:04:05")
 	}
 	zone := st.Settings.TimeZone
-	if zone == "" {
+	if zone == "" && st.Settings.Place.TimeZone != "" {
+		zone = st.Settings.Place.TimeZone + ", from the location"
+	} else if zone == "" {
 		zone = "system zone"
 	}
 	ring := "none"
 	if r := st.Ring; r != nil && r.snoozed() {
-		ring = fmt.Sprintf("alarm %d snoozed until %s", r.slot+1, r.snoozedUntil.In(st.Settings.Location).Format("15:04"))
+		ring = fmt.Sprintf("alarm %d snoozed until %s", r.slot+1, r.snoozedUntil.In(st.Settings.Zone).Format("15:04"))
 	} else if r != nil {
 		ring = fmt.Sprintf("alarm %d ringing", r.slot+1)
 	}
@@ -136,6 +142,9 @@ func (w *webUI) rows() []row {
 		{"mute", "Mute switch", onOff(st.Muted)},
 		{"nightlight", "Night light", light},
 		{"alarm", "Alarm", ring},
+		{"location", "Location", locationText(st.Settings)},
+		{"weather", "Weather", weatherText(st, time.Now())},
+		{"alerts", "Weather alerts", alertsText(st, time.Now())},
 	}
 }
 
@@ -176,8 +185,11 @@ type field struct {
 
 var settingFields = []field{
 	{"time_format", "Time format", "select", "", []string{"24h", "12h"}},
-	{"time_zone", "Time zone", "text", "IANA name such as Europe/Amsterdam; empty uses the system zone", nil},
+	{"time_zone", "Time zone", "text", "IANA name such as Europe/Amsterdam; empty uses the location's zone, or the system zone", nil},
 	{"time_server", "Time server", "text", "host name or address; empty uses the one from DHCP, or pool.ntp.org", nil},
+	{"location", "Location", "text", "", nil},
+	{"temperature_unit", "Temperature unit", "select", "", []string{"C", "F"}},
+	{"weather_alerts", "Weather alerts", "select", "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", []string{"auto", "on", "off"}},
 	{"brightness_offset", "Brightness offset", "number", "-9 to 9 steps", nil},
 	{"display_off_below_lux", "Display off below", "decimal", "lux; 0 keeps the display on", nil},
 	{"volume", "Volume", "number", "1 to 10", nil},
@@ -194,17 +206,25 @@ func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
 	saved := false
 	if r.Method == http.MethodPost {
 		r.ParseForm()
+		changes := map[string]string{}
 		for _, f := range settingFields {
-			values[f.Key] = r.PostForm.Get(f.Key)
+			changes[f.Key] = r.PostForm.Get(f.Key)
 		}
-		problems = w.apply(request{change: func(s settings.Settings) (settings.Settings, []string) { return settings.Apply(s, values) }})
+		problems = w.apply(request{change: func(s settings.Settings) (settings.Settings, []string) { return settings.Apply(s, changes) }})
 		if problems != nil {
+			maps.Copy(values, changes)
 			rw.WriteHeader(http.StatusBadRequest)
 		} else {
 			values, saved = settings.Values(w.status.Load().Settings), true
 		}
 	}
-	render(rw, "settings", map[string]any{"Fields": settingFields, "Values": values, "Errors": problems, "Saved": saved})
+	fields := slices.Clone(settingFields)
+	for i := range fields {
+		if fields[i].Key == "location" {
+			fields[i].Hint = "place name, optionally with a country code: Utrecht, NL. " + locationText(w.status.Load().Settings)
+		}
+	}
+	render(rw, "settings", map[string]any{"Fields": fields, "Values": values, "Errors": problems, "Saved": saved})
 }
 
 type slotView struct {
@@ -324,4 +344,39 @@ func readSysfs(dir, name string) string {
 		return "unknown"
 	}
 	return strings.TrimSpace(string(data))
+}
+
+func locationText(s settings.Settings) string {
+	switch {
+	case s.Location == "":
+		return "Not set: no weather."
+	case s.Place.Name == "":
+		return "Being looked up, or not found."
+	}
+	found := fmt.Sprintf("%s (%.4f, %.4f), time zone %s.", s.Place.Name, s.Latitude, s.Longitude, s.Place.TimeZone)
+	if s.Place.Query != s.Location {
+		return fmt.Sprintf("%q is being looked up, or was not found. Still in use: %s", s.Location, found)
+	}
+	return "Found: " + found
+}
+
+func weatherText(st *status, now time.Time) string {
+	w := st.Weather
+	if w.Received.IsZero() {
+		return "no data"
+	}
+	return fmt.Sprintf("%s (%s)", describeWeather(w, st.Settings.TemperatureUnit), age(w.Source, w.Received, now))
+}
+
+func alertsText(st *status, now time.Time) string {
+	a := st.Alerts
+	switch {
+	case !st.Settings.AlertsOn():
+		return "off"
+	case st.Settings.Country != "" && !weather.HasFeed(st.Settings.Country):
+		return "no MeteoAlarm feed for " + st.Settings.Country
+	case a.Received.IsZero():
+		return "no data"
+	}
+	return fmt.Sprintf("%s (%s)", describeAlerts(a, st.Settings.Zone), age(a.Source, a.Received, now))
 }

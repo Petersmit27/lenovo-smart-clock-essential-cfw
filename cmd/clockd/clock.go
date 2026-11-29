@@ -11,6 +11,7 @@ import (
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
 	"smart-clock-cfw/internal/settings"
+	"smart-clock-cfw/internal/weather"
 )
 
 const (
@@ -37,6 +38,8 @@ type alarmClock struct {
 	messageUntil time.Time
 	lightOn      bool
 	lightLevel   int
+	weather      weather.Current
+	alerts       weather.Alerts
 }
 
 type ringing struct {
@@ -58,7 +61,7 @@ func (c *alarmClock) tick(now time.Time, valid bool) {
 		if c.s.LastAlarm.After(from) {
 			from = c.s.LastAlarm
 		}
-		if slot, at, ok := dueAlarm(c.s.Alarms, from, now, c.s.Location); ok {
+		if slot, at, ok := dueAlarm(c.s.Alarms, from, now, c.s.Zone); ok {
 			c.startRinging(slot, at, now)
 		}
 		c.checkedUntil = now
@@ -171,13 +174,16 @@ func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
 	if c.ring != nil {
 		alarmIcon = now.Nanosecond() < 500_000_000
 	}
-	f := face(now.In(c.s.Location), valid, c.hour12(), muted, alarmIcon)
+	f := face(now.In(c.s.Zone), valid, c.hour12(), muted, alarmIcon)
 	if c.set != nil {
-		f = c.set.frame(now, c.s.Location, c.hour12())
+		f = c.set.frame(now, c.s.Zone, c.hour12())
 	} else if now.Before(c.messageUntil) {
 		f = c.message
 	}
 	f.SetIcon("mic_muted", muted)
+	if valid {
+		showWeather(&f, c.weather, c.alerts, c.s.AlertsOn(), c.s.TemperatureUnit, now)
+	}
 	return f
 }
 
@@ -190,7 +196,7 @@ func (c *alarmClock) updateNightLight(now time.Time, valid bool) {
 		level = c.s.NightLightLevel
 	}
 	if c.s.WakeLight && valid {
-		level = max(level, wakeLight(c.s.Alarms, now, c.s.Location, time.Duration(c.s.WakeLightMinutes)*time.Minute))
+		level = max(level, wakeLight(c.s.Alarms, now, c.s.Zone, time.Duration(c.s.WakeLightMinutes)*time.Minute))
 		if c.ring != nil {
 			level = 255
 		}

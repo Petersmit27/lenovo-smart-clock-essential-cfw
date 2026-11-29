@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) is a replacement for the stock clock face and alarm clock. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client, dims the display with the light sensor, rings alarms through the speaker, and handles the buttons, the night light and tapping the clock to snooze. A web UI on the clock shows its status and edits the settings and alarms. It works without Cast, Google's setup or an internet connection beyond a time server.
+`clockd` (`cmd/clockd`) is a replacement for the stock clock face and alarm clock. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client, dims the display with the light sensor, rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI on the clock shows its status and edits the settings and alarms. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
 It does not start at boot. It runs when started by hand over adb, and a reboot brings back every stock service.
 
@@ -24,7 +24,7 @@ adb shell 'cd /data/cfw && setsid nohup ./clockd >>clockd.log 2>&1 </dev/null & 
 
 The build date is used to recognise a clock that lost its time (see [Time](#time)). Without `-X main.buildDate` it is 2026-01-01.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, plus a line per button press, tap, alarm and amplifier switch; with `-debug` about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm and amplifier switch; with `-debug` about three lines per second. `killall clockd` stops it.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
@@ -36,12 +36,12 @@ Its memory and CPU use are in [Resource use](#resource-use).
 
 `/data/cfw/settings.json` is a JSON object with the settings and the alarms. When the file does not exist, `clockd` writes it with the defaults, so every key is there to edit. Keys missing from the file keep their default; an invalid value is logged and replaced by its default. A value of the wrong JSON type (for example `"1"` for `brightness_offset`), or an alarm with a time or repeat rule that cannot be read, rejects the whole file, and the previous settings stay in use. Unknown keys are ignored.
 
-`clockd` also writes the file itself when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes or an alarm rings (`last_alarm`). It then writes every key, so a file that lacked some keys has all of them afterwards.
+`clockd` also writes the file itself when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes, an alarm rings (`last_alarm`), or `location` is resolved (the `location_` keys). It then writes every key, so a file that lacked some keys has all of them afterwards.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
 | `time_format` | string | `"24h"` | `"24h"`, or `"12h"` with AM/PM |
-| `time_zone` | string | `""` | IANA zone name, for example `"Europe/Amsterdam"`. Empty uses the system zone, `/etc/localtime` |
+| `time_zone` | string | `""` | IANA zone name, for example `"Europe/Amsterdam"`. Empty uses the zone of the location, and without a location the system zone, `/etc/localtime` |
 | `time_server` | string | `""` | host name or address of an NTP server. Empty uses the server from DHCP if there is one, otherwise `pool.ntp.org` |
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
 | `display_off_below_lux` | number | `0` | turns the display off below this light level in lux; 0 never does |
@@ -53,6 +53,10 @@ Its memory and CPU use are in [Resource use](#resource-use).
 | `wake_light_minutes` | integer | `15` | how long the wake-up light fades in, 1 to 120 |
 | `alarms` | list | 3 slots, `07:00`, `once`, off | the alarm slots, see [Alarms](#alarms) |
 | `last_alarm` | string | absent | written by `clockd`: the time of the last alarm that rang, so that a restart does not ring it again |
+| `location` | string | `""` | place name for the weather, for example `"Utrecht"`, or with a country code, `"Utrecht, NL"`. Empty: no weather and no weather warnings. See [Location](#location) |
+| `location_query`, `location_place`, `location_latitude`, `location_longitude`, `location_country`, `location_time_zone` | string, number | `""`, `0` | written by `clockd`: the `location` text that was resolved, the place it was resolved to, its coordinates, ISO country code and time zone |
+| `temperature_unit` | string | `"C"` | `"C"` or `"F"` |
+| `weather_alerts` | string | `"auto"` | the warning icon for MeteoAlarm warnings: `"on"`, `"off"`, or `"auto"`, which is on for a location in the Netherlands and off elsewhere |
 
 Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
@@ -64,7 +68,7 @@ adb push settings.json /data/cfw/settings.json
 
 `clockd` checks the file's modification time and size every second and reloads it when either changes; no restart is needed. A file that is not valid JSON is logged and the previous settings stay in use. `clockd` writes the file atomically (a temporary file in the same directory, `fsync`, rename).
 
-The system zone is what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). A named zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when it is there, and from the time zone database embedded in `clockd` otherwise, so any IANA name works.
+With `time_zone` empty, the zone is the location's (`location_time_zone`) when a location is set. The system zone is what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). A named zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when it is there, and from the time zone database embedded in `clockd` otherwise, so any IANA name works.
 
 ## Web UI
 
@@ -77,7 +81,7 @@ The pages are plain HTML with one stylesheet, all embedded in `clockd`, and noth
 | Page | Path | Shows and sets |
 |------|------|----------------|
 | Status | `/` | the values below, refreshed every 2 s |
-| Settings | `/settings` | every key of the settings file except the alarms and `last_alarm` |
+| Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
 
 The status page shows:
@@ -86,7 +90,7 @@ The status page shows:
 |-----|--------|
 | Time | the system time in the set time zone, marked "not valid" until the time is [valid](#validity) |
 | Last sync | the time of the last successful sync since `clockd` started |
-| Time zone | the `time_zone` setting, or "system zone", with its abbreviation and UTC offset |
+| Time zone | the `time_zone` setting, the location's zone, or "system zone", with its abbreviation and UTC offset |
 | Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm |
 | Home Assistant | "not set up" |
 | Light | the light level, the brightness step before the offset, and the brightness |
@@ -96,8 +100,11 @@ The status page shows:
 | Mute switch | on or off |
 | Night light | its level, or off |
 | Alarm | the slot that is ringing or snoozed, and until when |
+| Location | the place that `location` was resolved to, with its coordinates and time zone, "not found yet", or "not set" |
+| Weather | the temperature, WMO weather code and wind speed, the provider and the age of the data |
+| Weather alerts | the warnings for the location that have not expired, with their start and end, the provider and the age of the data; "off" when `weather_alerts` is off |
 
-`/status.json` gives the same values as a JSON object of strings, keyed by row (`time`, `sync`, `zone`, `wifi`, `ha`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`).
+`/status.json` gives the same values as a JSON object of strings, keyed by row (`time`, `sync`, `zone`, `wifi`, `ha`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`). Below the table the page names Open-Meteo and MeteoAlarm as the sources of the weather and the warnings, with their licence, CC BY 4.0.
 
 A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. The settings page keeps what was entered; the alarms page shows the saved alarms again. A value that is not a number is reported before the range checks run. A form that is accepted is saved to the settings file and applied at once, without a restart, like a change to the file. The settings page changes only the keys it shows and the alarms page only the alarms; `last_alarm` is kept. Each form sends every field it shows, so a change made with the buttons after the page was loaded (the volume, the button alarm) is overwritten when the form is saved. On the alarms page an alarm with no weekday ticked rings once; the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Slots added by raising the number of alarms start at 07:00, off.
 
@@ -134,9 +141,11 @@ The display is driven through the two TM1652 chips on `/dev/ttyS2` and `/dev/tty
 | weekday | the icon of the current day |
 | mic muted | while the mute switch is on |
 | alarm | while any alarm is enabled; blinking while an alarm rings or is snoozed |
-| temperature, weather | blank |
+| temperature digits, °C or °F, minus, hundreds | the current temperature at the location, see [Weather](#weather) |
+| weather icons | sun, cloudy, fog, rain, snow, thunderstorm and wind, see [Weather](#weather) |
+| warning | while a weather warning is in force, see [Weather warnings](#weather-warnings) |
 
-Until the time is valid, the digits show `--:--` with a steady colon, and no weekday or AM/PM.
+Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons.
 
 Both chips are written at least once per second, like the stock firmware, and at once when anything on the display or the brightness changes; with the blinking colon that is every half second. A write is a data frame to each chip, then the brightness byte to each chip, with 5 ms of silence on the line after each, because the TM1652 takes a frame after more than 3 ms of silence.
 
@@ -210,6 +219,114 @@ Each change of brightness is logged:
 ```
 brightness duty 4/16 current 4/8 (light 6.7 lux, step 4, offset 0)
 ```
+
+## Weather
+
+With `location` set, `clockd` shows the current temperature and weather at that place, and lights the warning icon while an official weather warning is in force there. Without a location there is no weather and no warnings, and the temperature and weather icons stay blank.
+
+### Location
+
+`location` is a place name. `clockd` looks it up with Open-Meteo's [geocoding API](https://open-meteo.com/en/docs/geocoding-api) (`https://geocoding-api.open-meteo.com/v1/search`, English names) and takes the first result. A name followed by a comma and a two-letter country code, such as `Bergen, NL`, only searches that country. The result is stored in the settings file, so `clockd` does not look it up again at the next start:
+
+| Key | Example |
+|-----|---------|
+| `location_query` | `Rotterdam`: the `location` text this place was found for |
+| `location_place` | `Rotterdam, Rotterdam Municipality, South Holland, The Netherlands`: the place, the administrative areas it lies in from small to large, and the country |
+| `location_latitude`, `location_longitude` | `51.9225`, `4.47917` |
+| `location_country` | `NL` (ISO 3166-1 code) |
+| `location_time_zone` | `Europe/Amsterdam` |
+
+- The settings page shows the place under the `location` field, and the status page in its Location row, so a wrong match can be seen and corrected with a more precise name or a country code.
+- The place counts as found only while `location_query` equals `location`. When they differ, because `location` was changed in the web UI or in the file, also while `clockd` was not running, `clockd` drops the weather and warnings and looks up the new name at once. A name that is not found is logged (`location "Xyz": no place named "Xyz"`) and looked up again every 15 minutes.
+- Until the new name is found, the previous place and its time zone stay in use, so a misspelled name or a lookup without internet does not move the clock to another time zone; the settings and status pages then say that the new name is being looked up or was not found, and which place is still in use.
+- While `time_zone` is empty, the clock uses `location_time_zone`. A `time_zone` set by hand takes precedence.
+
+The lookup is logged:
+
+```
+GET https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language=en&name=Rotterdam: 200 OK, 839 bytes in 198ms
+location "Rotterdam" is Rotterdam, Rotterdam Municipality, South Holland, The Netherlands (51.9225, 4.4792, NL, Europe/Amsterdam)
+```
+
+### Current weather
+
+The weather comes from [Open-Meteo](https://open-meteo.com/), which needs no account or API key: the forecast API with `current=temperature_2m,weather_code,wind_speed_10m` for the location's coordinates and Open-Meteo's default choice of weather models. It gives the temperature at 2 m in °C, a WMO weather code and the wind speed at 10 m in km/h.
+
+`clockd` asks every 15 minutes, and at once when the time becomes valid, when the location is resolved, and when `location` or `weather_alerts` change. Each request and its result are logged:
+
+```
+GET https://api.open-meteo.com/v1/forecast?latitude=51.9225&longitude=4.4792&current=temperature_2m,weather_code,wind_speed_10m: 200 OK, 406 bytes in 426ms
+weather: 4.5 °C, WMO code 45, icons fog, wind 13 km/h
+```
+
+The weather code selects the icons:
+
+| WMO codes | Icons |
+|-----------|-------|
+| 0 | sun |
+| 1, 2 | sun and cloudy |
+| 3 | cloudy |
+| 45, 48 | fog |
+| 51 to 67, 80 to 82 | rain |
+| 71 to 77, 85, 86 | snow |
+| 95 to 99 | thunderstorm |
+| others | none |
+
+The wind icon is lit as well when the wind speed is 39 km/h or more: force 6 on the Beaufort scale, "strong breeze" (39 to 49 km/h), the first force the scale calls strong.
+
+The temperature:
+
+- is rounded to whole degrees, and converted to °F when `temperature_unit` is `"F"`, with the °C or °F icon lit;
+- uses the minus sign below zero and the two halves of the hundreds "1" from 100 up (see [hardware.md](hardware.md#clock-display-tm1652)), so the digits show -199 to 199; a value outside that range leaves the digits and the unit blank, while the weather icons are still shown;
+- is blank, with the weather icons, when there is no data, and when the last answer is an hour old or older, so three missed updates in a row blank it. The age is measured on the monotonic clock, so setting the system time does not change it.
+
+Tested on the clock with `-debug`: for Rotterdam at 4.5 °C and code 45, the second chip got `00 6d 0c 70 00 01` (ones digit `5`, byte 3 = °C, fog and warning), and for Höxter in °F at 1.9 °C (35.4 °F) and code 61, `4f 6d .. 48 10 01` (`35`, °F and warning, rain).
+
+### Weather warnings
+
+The warnings come from [MeteoAlarm](https://meteoalarm.org/), which collects the warnings of the European national weather services, KNMI's among them. Its Atom feeds need no API key; the data is licensed under CC BY 4.0, and the status page names MeteoAlarm as its source.
+
+`weather_alerts` switches them: `"on"`, `"off"`, or `"auto"` (the default), which is on when `location_country` is `NL` and off elsewhere. While it is on, `clockd` fetches the feed of the location's country together with the weather, every 15 minutes:
+
+```
+https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-<country>
+```
+
+with the country names that [feeds.meteoalarm.org](https://feeds.meteoalarm.org/) lists (`netherlands`, `germany`, `united-kingdom`, `republic-of-north-macedonia`, ...; 39 countries). For a location in a country without a feed, `clockd` makes no request and the status page says `no MeteoAlarm feed for <country code>`.
+
+The feed has one entry per warning and area, with the CAP fields of the warning as `cap:` elements: area description, onset, expiry, message type, and either one or more `cap:polygon` (latitude,longitude pairs) or a `cap:geocode` with an `EMMA_ID` code. `clockd` keeps an entry when:
+
+- its level is yellow, orange or red. The level is the first word of the entry's title (`Yellow Fog Warning issued for The Netherlands - ...`), because the Atom feed carries MeteoAlarm's awareness level nowhere else. `cap:severity` does not follow it: in the German feed, entries titled Orange had severity Moderate, and entries titled Yellow had Minor or Moderate. Green entries, which mean no warning, are skipped;
+- its message type is not `Cancel`, and it has not expired;
+- its area contains the location, see below.
+
+The warning icon is lit while one of the kept warnings has started and not expired, as long as the last answer from the feed is less than an hour old. The status page lists the kept warnings with their start and end, including those that start later.
+
+#### Matching the location to the feed's areas
+
+| Entry has | Match | Countries whose feeds carried it when checked |
+|-----------|-------|------------------------|
+| `cap:polygon` | the location's coordinates lie inside one of the polygons (ray casting, latitude and longitude taken as plane coordinates) | Estonia, Israel, Netherlands, Norway, Slovenia, Sweden, Ukraine, United Kingdom, and some entries of Iceland |
+| `cap:geocode` only | the area description is, ignoring case, one of the names in `location_place` | the other feeds that had entries, among them Germany, Belgium, France, Austria, Spain, Italy, Poland and the other entries of Iceland |
+
+The polygons of the `EMMA_ID` codes would allow a point test for every country, but MeteoAlarm only gives them out through its metadata API, which needs an API key (`https://api.meteoalarm.org/metadata/v1/regions` answers 401 without one). So for entries without polygons the names are compared. This only works where the feed's area name is exactly one of the names that Open-Meteo's geocoding (GeoNames, in English) gives for the place; where the names differ, no warning is shown, without any error or log line.
+
+- Matched: Höxter, tested on the clock (`Höxter, Kreis Höxter, Regierungsbezirk Detmold, North Rhine-Westphalia, Germany`) matched the three warnings for `Kreis Höxter` in the German feed (3.4 MB, 2225 entries), and nothing else; Strasbourg matched the French feed's `Bas-Rhin`.
+- Tested misses: Traunstein (geocoded `Landkreis Traunstein`, feed `Kreis Traunstein`), Ulm (`Stadtkreis Ulm`, feed `Alb-Donau-Kreis und Stadt Ulm`), Hamburg (`Hamburg, Freie und Hansestadt`, feed `Hansestadt Hamburg`), Nancy (`Meurthe et Moselle`, feed `Meurthe-et-Moselle`).
+- Spain, Poland and Italy: the names checked differ, so no warnings match. Spain uses forecast zones (`La Mancha toledana`), Poland names such as `Dolnośląskie Province Jaworski County`, Italy Italian region names (`Emilia e Romagna`, where GeoNames has `Emilia-Romagna`).
+- Belgium (provinces such as `Liège`), Austria (districts such as `Imst`) and the other countries were not checked.
+
+In the Netherlands the warnings are given for groups of provinces (`Western Netherlands and parts of: North Brabant`) with polygons, and the polygon test decides. Tested with a sample of the Dutch feed (`internal/weather/testdata/meteoalarm.atom`, used by the unit test): Rotterdam and Utrecht lie inside the polygon of a yellow fog warning for the west, Groningen does not. On the clock, Rotterdam matched that warning in the live feed.
+
+The polygon test treats coordinates as flat, which is exact enough for areas the size of provinces.
+
+### HTTPS
+
+The weather, the warnings and the geocoding are fetched over HTTPS, so `clockd` makes these requests only while the time is [valid](#validity): without a valid time, certificates cannot be checked. When the time becomes valid, it fetches at once. Tested: with `time_server` set to an unreachable address and the system time set to 2015, `clockd` started and made no request for 60 s; one second after the time was synced again, it fetched the weather and the warnings. The same held while running: after `date -s` to 2015, no request was made until the time was synced again.
+
+The clock's root certificates (`/etc/ssl/certs/ca-certificates.crt`) are from 2022 and are not updated. `clockd` uses its own instead: it embeds Mozilla's root certificates from the Go module `golang.org/x/crypto/x509roots/fallback`, and the line `//go:debug x509usefallbackroots=1` in `cmd/clockd/main.go` makes Go use them in place of the system's. They are as new as the module version in `go.mod`; `go get golang.org/x/crypto/x509roots/fallback@latest` and a new build update them. Tested on the clock, with the system roots replaced by one unrelated certificate (`SSL_CERT_FILE` pointing at a file with that certificate and `SSL_CERT_DIR` at an empty directory): the requests worked, and with `GODEBUG=x509usefallbackroots=0` added they failed with `x509: certificate signed by unknown authority`. `SSL_CERT_FILE` alone does not show this, because Go then still reads `/etc/ssl/certs/`. The clock's own bundle also verified Open-Meteo and MeteoAlarm when checked.
+
+Every request has a timeout of 30 s for the whole exchange and the `User-Agent` `smart-clock-cfw clockd`. It sends nothing but the place name or the coordinates. The weather and the warnings are fetched one after the other, so a request that times out delays the next one by up to 30 s (the timeout was not tested on the clock). A failed request is logged, the data of the other provider is still used, and the request is made again at the next 15-minute poll.
 
 ## Alarms
 
@@ -387,11 +504,13 @@ Measured over 600 s without `-debug`, with all the services above stopped, no al
 | CPU time | 13.2 s (user 5.6 s, system 7.6 s), 2.2 % of one core |
 | memory (`VmRSS`) | 9.4 to 10.0 MB a few seconds after start, 12.6 MB after 10 minutes |
 | threads | 9 to 10 |
-| binary size | 9.6 MB |
+| binary size | 10.4 MB |
 
 Most of the CPU time goes to reading the accelerometer's ~120 reports per second: in an earlier run of 620 s, `clockd` without the web UI used 1.9 % of one core, and 0.4 % with the sensor switched off through its `enable` file. During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
 
 With the web UI polled for 601 s (`/status.json` every 2 s and the status page every 10 s, 291 requests from another computer on the Wi-Fi, none failed), `clockd` used 13.8 s of CPU time (user 5.9 s, system 8.0 s), 2.3 % of one core, and `VmRSS` went from 9.0 MB to 12.7 MB. The median response time measured with `curl -w '%{time_total}'` was 27 ms, 95 % were below 130 ms, and the slowest took 0.98 s. A single page load took 10 to 40 ms.
+
+With a location in the Netherlands, so that the weather and the warnings are fetched every 15 minutes, `clockd` used 42.0 s of CPU time over 1926 s (2.2 % of one core), and `VmRSS` stayed between 14.6 and 15.3 MB from the first minute to the 32nd, with a peak (`VmHWM`) of 15.5 MB. The polls were 15 minutes apart in the log. The Dutch feed is about 70 kB. The German feed is 3.4 MB and is read into memory whole: after fetching it, `VmRSS` was 17.9 MB, with a peak of 21.1 MB.
 
 ## Code
 
@@ -399,6 +518,7 @@ With the web UI polled for 601 s (`/status.json` every 2 s and the status page e
 |------|---------|
 | `cmd/clockd` | the daemon: main loop, clock face, alarms, set mode, chime, stopping the stock services |
 | `cmd/clockd/web.go`, `cmd/clockd/web/` | the web UI: handlers and HTML templates |
+| `cmd/clockd/weather.go` | polling the weather and the warnings, and showing them on the display |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |
@@ -406,4 +526,5 @@ With the web UI polled for 601 s (`/status.json` every 2 s and the status page e
 | `internal/brightness` | light sensor and brightness curve |
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |
 | `internal/settings` | settings file and the alarm model |
+| `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching |
 | `scripts/clockd_push.sh` | build, install and restart |
