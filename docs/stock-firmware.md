@@ -21,10 +21,10 @@ The scan also showed 21/tcp as open, but that came from the scanning network, no
 
 `sshd` is Dropbear 2020.80 (`/usr/bin/sshd` -> `dropbearmulti`), started from `init.rc` as `/usr/bin/sshd -G -r /etc/rsa_host_key -F`. This build has a non-standard `-G` option; its `-h` output describes it as "Allow blank password logins".
 
-- With `factory_mode=1` it accepts TCP connections and closes them before sending a banner (`kex_exchange_identification: read: Connection reset by peer`). Confirmed again after relocking the clock with `luna-unlock.py --lock`.
+- With `factory_mode=1` it accepts TCP connections and closes them before sending a banner (`kex_exchange_identification: read: Connection reset by peer`). Confirmed again after relocking the clock.
 - With `factory_mode=0` it completes the handshake and logs in as `root` without any password: OpenSSH reports `Authenticated ... using "none"` and `id` returns `uid=0(root)`.
 
-How Dropbear decides between the two is not known (?).
+How Dropbear decides between the two is not known (?). Dropbear itself has no such check in the source that Lenovo published, but that source is version 2016.74, older than the binary. The binary reads the Android property `ro.product.release.track`, which the published source does not do.
 
 ## System
 
@@ -132,7 +132,7 @@ The RTC is `aml_vrtc`, a virtual clock without a battery. At boot the kernel set
 
 So after a power cut the clock shows a wrong time until it is online, which matters if there is no network.
 
-The time zone comes from `/etc/localtime`, a symlink to `/data/share/chrome/localtime`, which Cast's setup flow points at a zone in `/usr/share/zoneinfo`.
+The time zone comes from `/etc/localtime`, a symlink to `/data/share/chrome/localtime`, which Cast's setup flow points at a zone in `/usr/share/zoneinfo`. `init.rc` creates it pointing at `America/Los_Angeles`, which is what a factory reset leaves.
 
 The clock's `date` uses its own format to set the time: `date -s YYYYMMDD.hhmmss`.
 
@@ -145,7 +145,41 @@ A factory reset is handled entirely in userspace, by several services together (
 - `panel_service` sends `{"params":"fdr"}` and logs `trigger FDR reboot`.
 - `fdr_notify` creates the `kFdrTrigger` input device, counts resets in `persist.chrome.fdr_count` and `/factory/persist_fdr_count`, and then either asks Cast to reset or sets the U-Boot variable `upgrade_step` to 3 and writes `--wipe_cache` to `/cache/recovery/command`. With `upgrade_step` 3, U-Boot's `update` command runs at the next boot.
 
-Which buttons have to be pressed, and for how long, was not determined. Once these services are replaced, no button sequence can start a reset.
+Lenovo's [user manual](https://www.manualslib.com/manual/2036663/Lenovo-Smart-Clock-Essential.html) gives the button sequence: hold the alarm button and the minus button together for 12 seconds. (Holding the alarm button and the plus button for 3 seconds starts Bluetooth pairing.)
+
+This was checked without completing a reset: with `fdr_notify` and Cast stopped, alarm and minus were held for about 5 seconds. As soon as both were down, `input_service` logged `kEventCodeFDR DOWN_EVENT`, then a `REPEATE_EVENT` every second, and `UP_EVENT` on release. `panel_service` timed the press (`button press down`, then `total duration 4400 ms`). Nothing else happened, as expected for a press shorter than 12 seconds.
+
+A full reset was then done with all stock services running, by holding alarm and minus for about 14 seconds. From the log:
+
+1. `input_service` reports `kEventCodeFDR DOWN_EVENT`, then a `REPEATE_EVENT` every second.
+2. Cast runs the `FDR_COUNTDOWN` animation on the status LEDs.
+3. After exactly 12 seconds `panel_service` logs `total duration 12000 ms` and `trigger FDR reboot`, and sends `EnterRecovery` to `fdr_notify`.
+4. `fdr_notify` raises the reset count (`save fdr_count 6`); Cast runs the `FDR` animation and unregisters the clock from Google's cloud (`reason=REBOOT_FDR`).
+5. The watchdog's reboot service reboots with the recovery command `FDR`.
+6. Early in the next boot the kernel logs `FDR format data`, and the `data` partition is formatted.
+
+The whole reset, including the reboot, took less than a minute. Afterwards:
+
+- `/data` and `/cache` were empty (44 KB used). Everything there was gone, including the Wi-Fi settings, Cast's setup and `/data/cfw`.
+- `/system` and `/factory` were untouched, and so was U-Boot's environment: `factory_mode=0` stayed set, and adb still ran as root.
+- `/data/wifi/wpa_supplicant.conf` was the empty template from `/etc/wpa_supplicant.conf.in` (`country=WW`, no network).
+- The time zone had fallen back to `America/Los_Angeles`; the time itself was still correct.
+- The clock was in setup mode: `hostapd` and `dnsmasq` ran a hotspot on `uap0`, presumably for the Google Home app (?).
+- The display showed only `--:--`, even after Wi-Fi was set up over USB and the time was synced. See [Clock face and weather](#clock-face-and-weather).
+
+Setting up Wi-Fi over USB with `scripts/setup_wifi.sh` then worked: the clock connected while the setup hotspot kept running, `sntpd` synced the time as soon as the network was up, and after a reboot the clock reconnected and the setup hotspot no longer started.
+
+Once these services are replaced, no button sequence can start a reset. The reset count is kept in `/factory/persist_fdr_count`, which survives a reset.
+
+## Clock face and weather
+
+`lenovo_alarm` draws the clock face, but it depends on Cast for part of its information:
+
+- `lenovo_gva_status` connects to Cast (`/tmp/cast-control`, through `libcastcontrol.so`) and passes Cast's setup status and the 12/24-hour setting (`status.setup_status.time_in_12_hour_format`) on to `lenovo_alarm`.
+- `lenovo_alarm` has a "not set up" state (`AML_NET_NOSETUP`). Its strings show that it then ignores the alarm button (`no net setup ,no response to short alarm key`).
+- The weather comes from the Google Assistant: only `cast_shell` and `libassistant.so` contain weather code. `lenovo_alarm` receives the values as JSON (`weather_current_temp`, `weather_high_temp`, `weather_low_temp`, `weather_unit`, `weather_icon`) and maps the condition to an icon with `/system/etc/gva_weather_icon_map.xls`.
+
+After a factory reset, with Wi-Fi set up over USB but Cast never set up with the Google Home app, the display showed only `--:--`, with no weather. Most likely this is the "not set up" state (?). A clock that is not set up with Google therefore needs its own software to show the time; the display protocol is in [hardware.md](hardware.md#clock-display-tm1652).
 
 ## Updates
 
