@@ -1,0 +1,5 @@
+.venv/
+tools/
+dumps/
+.idea/
+__pycache__/
