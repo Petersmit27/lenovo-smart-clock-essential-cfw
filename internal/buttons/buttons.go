@@ -5,8 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -41,18 +39,10 @@ func (k Key) String() string {
 type Event struct {
 	Key  Key
 	Down bool
-	Time time.Time
-}
-
-// Open finds the gpio_keypad event device.
-func Open() (*os.File, error) {
-	names, _ := filepath.Glob("/sys/class/input/event*/device/name")
-	for _, p := range names {
-		if name, _ := os.ReadFile(p); strings.TrimSpace(string(name)) == "gpio_keypad" {
-			return os.Open("/dev/input/" + filepath.Base(filepath.Dir(filepath.Dir(p))))
-		}
-	}
-	return nil, fmt.Errorf("no input device named gpio_keypad")
+	// Received is time.Now() when the event was read, so press lengths are
+	// measured on the monotonic clock. The kernel's timestamps are
+	// CLOCK_REALTIME, which jumps when the time is set.
+	Received time.Time
 }
 
 // IsDown reads the current key state with EVIOCGKEY. The mute switch is a key
@@ -90,6 +80,7 @@ func Read(f *os.File, events chan<- Event) error {
 		}
 		for off := 0; off+eventSize <= n; off += eventSize {
 			if ev, ok := parse(buf[off : off+eventSize]); ok {
+				ev.Received = time.Now()
 				events <- ev
 			}
 		}
@@ -98,13 +89,11 @@ func Read(f *os.File, events chan<- Event) error {
 
 // parse skips everything but key down and up, including auto-repeat.
 func parse(b []byte) (Event, bool) {
-	sec := int32(binary.LittleEndian.Uint32(b[0:]))
-	usec := int32(binary.LittleEndian.Uint32(b[4:]))
 	typ := binary.LittleEndian.Uint16(b[8:])
 	code := binary.LittleEndian.Uint16(b[10:])
 	value := int32(binary.LittleEndian.Uint32(b[12:]))
 	if typ != 1 || value > 1 {
 		return Event{}, false
 	}
-	return Event{Key: Key(code), Down: value == 1, Time: time.Unix(int64(sec), int64(usec)*1000)}, true
+	return Event{Key: Key(code), Down: value == 1}, true
 }

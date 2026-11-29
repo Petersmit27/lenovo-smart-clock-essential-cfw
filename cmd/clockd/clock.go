@@ -1,0 +1,216 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strconv"
+	"time"
+
+	"smart-clock-cfw/internal/audio"
+	"smart-clock-cfw/internal/buttons"
+	"smart-clock-cfw/internal/display"
+	"smart-clock-cfw/internal/settings"
+)
+
+const (
+	nightLightPath = "/sys/class/leds/night_light/brightness"
+	messageTime    = 3 * time.Second
+	rampUp         = 30 * time.Second
+)
+
+// alarmClock is the behaviour on top of the hardware: alarms, ringing, the
+// buttons, the volume and the night light.
+type alarmClock struct {
+	s      settings.Settings
+	save   func()
+	player *audio.Player
+	chime  []float32
+	beep   []float32
+
+	// checkedUntil is the end of the last search for due alarms; zero while
+	// the time is not valid.
+	checkedUntil time.Time
+	ring         *ringing
+	set          *setMode
+	message      display.Frame
+	messageUntil time.Time
+	lightOn      bool
+	lightLevel   int
+}
+
+type ringing struct {
+	slot         int
+	started      time.Time
+	snoozedUntil time.Time
+}
+
+func (r *ringing) snoozed() bool { return !r.snoozedUntil.IsZero() }
+
+func (c *alarmClock) tick(now time.Time, valid bool) {
+	if !valid {
+		c.checkedUntil = time.Time{}
+	} else {
+		if c.checkedUntil.IsZero() {
+			c.checkedUntil = now
+		}
+		from := c.checkedUntil
+		if c.s.LastAlarm.After(from) {
+			from = c.s.LastAlarm
+		}
+		if slot, at, ok := dueAlarm(c.s.Alarms, from, now, c.s.Location); ok {
+			c.startRinging(slot, at, now)
+		}
+		c.checkedUntil = now
+	}
+	if r := c.ring; r != nil && r.snoozed() && now.After(r.snoozedUntil) {
+		log.Printf("alarm %d: snooze over", r.slot+1)
+		r.started, r.snoozedUntil = now, time.Time{}
+		c.playAlarm()
+	}
+	if r := c.ring; r != nil && !r.snoozed() && now.Sub(r.started) >= time.Duration(c.s.RingTimeoutMinutes)*time.Minute {
+		log.Printf("alarm %d: stopped after %d minutes", r.slot+1, c.s.RingTimeoutMinutes)
+		c.stopRinging()
+	}
+	if c.set != nil && c.set.expired(now) {
+		log.Printf("set mode: left without saving")
+		c.set = nil
+	}
+	c.updateNightLight(now, valid)
+}
+
+func (c *alarmClock) startRinging(slot int, at, now time.Time) {
+	a := &c.s.Alarms[slot]
+	log.Printf("alarm %d: ringing for %s", slot+1, at.Format("Mon 15:04 MST"))
+	if a.Repeat == settings.Once {
+		a.Enabled = false
+	}
+	c.s.LastAlarm = at
+	c.save()
+	c.ring = &ringing{slot: slot, started: now}
+	c.set = nil
+	c.playAlarm()
+}
+
+func (c *alarmClock) playAlarm() {
+	c.player.Play(audio.Sound{Clip: c.chime, Gain: volumeGain(c.s.Volume), Loop: true, RampUp: rampUp})
+}
+
+func (c *alarmClock) stopRinging() {
+	c.player.Stop()
+	c.ring = nil
+}
+
+func (c *alarmClock) tap(now time.Time) {
+	r := c.ring
+	if r == nil || r.snoozed() {
+		return
+	}
+	r.snoozedUntil = now.Add(time.Duration(c.s.SnoozeMinutes) * time.Minute)
+	log.Printf("alarm %d: snoozed for %d minutes", r.slot+1, c.s.SnoozeMinutes)
+	c.player.Stop()
+}
+
+func (c *alarmClock) press(p buttons.Press, now time.Time) {
+	switch {
+	case p.Kind == buttons.Reset:
+		log.Printf("buttons: alarm and minus held for %s (reset is not implemented)", buttons.ResetHold)
+	case c.ring != nil && p.Key == buttons.Alarm:
+		log.Printf("alarm %d: dismissed", c.ring.slot+1)
+		c.stopRinging()
+	case c.ring != nil && !c.ring.snoozed():
+	case c.set != nil:
+		if done, save := c.set.press(p, now); done {
+			if save {
+				c.s.Alarms[0] = settings.Alarm{Time: c.set.time, Repeat: c.set.repeat, Enabled: true}
+				c.save()
+				log.Printf("set mode: alarm 1 set to %s", describe(c.s.Alarms[0]))
+			} else {
+				log.Printf("set mode: left without saving")
+			}
+			c.set = nil
+		}
+	case p.Key == buttons.Alarm && p.Kind == buttons.Long:
+		a := c.s.Alarms[0]
+		c.set = &setMode{time: a.Time, repeat: a.Repeat, lastPress: now}
+		log.Printf("set mode: alarm 1")
+	case p.Key == buttons.Alarm:
+		a := &c.s.Alarms[0]
+		a.Enabled = !a.Enabled
+		c.save()
+		log.Printf("alarm 1: %s", describe(*a))
+		c.show(clockFrame(clockText(a.Time.Hour(), a.Time.Minute(), c.hour12()), a.Time.Hour(), c.hour12()), now)
+		c.message.SetIcon("alarm", a.Enabled)
+	case p.Key == buttons.Plus || p.Key == buttons.Minus:
+		c.s.Volume = min(max(c.s.Volume+plusMinus(p.Key), 1), 10)
+		c.save()
+		log.Printf("volume %d", c.s.Volume)
+		var f display.Frame
+		f.SetTime(fmt.Sprintf("%4d", c.s.Volume))
+		c.show(f, now)
+		c.player.Play(audio.Sound{Clip: c.beep, Gain: volumeGain(c.s.Volume)})
+	case p.Key == buttons.Play:
+		c.lightOn = !c.lightOn
+		log.Printf("night light %s", onOff(c.lightOn))
+	}
+}
+
+func (c *alarmClock) show(f display.Frame, now time.Time) {
+	c.message, c.messageUntil = f, now.Add(messageTime)
+}
+
+func (c *alarmClock) hour12() bool { return c.s.TimeFormat == "12h" }
+
+// frame is the clock face, or set mode, or a message. The alarm icon blinks
+// while an alarm rings or is snoozed.
+func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
+	alarmIcon := false
+	for _, a := range c.s.Alarms {
+		alarmIcon = alarmIcon || a.Enabled
+	}
+	if c.ring != nil {
+		alarmIcon = now.Nanosecond() < 500_000_000
+	}
+	f := face(now.In(c.s.Location), valid, c.hour12(), muted, alarmIcon)
+	if c.set != nil {
+		f = c.set.frame(now, c.s.Location, c.hour12())
+	} else if now.Before(c.messageUntil) {
+		f = c.message
+	}
+	f.SetIcon("mic_muted", muted)
+	return f
+}
+
+// updateNightLight writes the night light when its level changes: the level
+// set with the play button, or the wake-up light before and while an alarm
+// rings, whichever is brighter.
+func (c *alarmClock) updateNightLight(now time.Time, valid bool) {
+	level := 0
+	if c.lightOn {
+		level = c.s.NightLightLevel
+	}
+	if c.s.WakeLight && valid {
+		level = max(level, wakeLight(c.s.Alarms, now, c.s.Location, time.Duration(c.s.WakeLightMinutes)*time.Minute))
+		if c.ring != nil {
+			level = 255
+		}
+	}
+	if level == c.lightLevel {
+		return
+	}
+	if err := os.WriteFile(nightLightPath, []byte(strconv.Itoa(level)), 0); err != nil {
+		log.Printf("night light: %v", err)
+		return
+	}
+	if (level == 0) != (c.lightLevel <= 0) {
+		log.Printf("night light %d", level)
+	} else {
+		debugf("night light %d", level)
+	}
+	c.lightLevel = level
+}
+
+func describe(a settings.Alarm) string {
+	repeat, _ := a.Repeat.MarshalText()
+	return fmt.Sprintf("%02d:%02d %s, %s", a.Time.Hour(), a.Time.Minute(), repeat, onOff(a.Enabled))
+}

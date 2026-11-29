@@ -3,7 +3,6 @@ package buttons
 import (
 	"encoding/binary"
 	"testing"
-	"time"
 )
 
 func rawEvent(sec, usec uint32, typ, code uint16, value int32) []byte {
@@ -18,7 +17,7 @@ func rawEvent(sec, usec uint32, typ, code uint16, value int32) []byte {
 
 func TestParse(t *testing.T) {
 	ev, ok := parse(rawEvent(1795957074, 250000, 1, 116, 1))
-	if !ok || ev.Key != Mute || !ev.Down || !ev.Time.Equal(time.Unix(1795957074, 250000000)) {
+	if !ok || ev.Key != Mute || !ev.Down {
 		t.Errorf("mute down parsed as %+v %t", ev, ok)
 	}
 	if ev, ok := parse(rawEvent(1, 0, 1, 141, 0)); !ok || ev.Key != Alarm || ev.Down {

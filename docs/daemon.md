@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) is a replacement for the stock clock face. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client and dims the display with the light sensor. It works without Cast, Google's setup or an internet connection beyond a time server.
+`clockd` (`cmd/clockd`) is a replacement for the stock clock face and alarm clock. It stops the stock services that drive the display, then shows the time and weekday, keeps the time synced with its own SNTP client, dims the display with the light sensor, rings alarms through the speaker, and handles the buttons, the night light and tapping the clock to snooze. It works without Cast, Google's setup or an internet connection beyond a time server.
 
 It does not start at boot. It runs when started by hand over adb, and a reboot brings back every stock service.
 
@@ -10,7 +10,7 @@ It does not start at boot. It runs when started by hand over adb, and a reboot b
 
 ```
 scripts/clockd_push.sh            # normal logging
-scripts/clockd_push.sh -debug     # also log every display write, light reading and key event
+scripts/clockd_push.sh -debug     # also log every display write, light reading, key event and night light level
 ```
 
 By hand, the same steps are:
@@ -24,17 +24,19 @@ adb shell 'cd /data/cfw && setsid nohup ./clockd >>clockd.log 2>&1 </dev/null & 
 
 The build date is used to recognise a clock that lost its time (see [Time](#time)). Without `-X main.buildDate` it is 2026-01-01.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour; with `-debug` about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, plus a line per button press, tap, alarm and amplifier switch; with `-debug` about three lines per second. `killall clockd` stops it.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `-debug` | off | log every display write, light reading and key event |
+| `-debug` | off | log every display write, light reading, key event, press and night light level |
 
-It uses about 8 MB of memory and less than 1 % of one CPU core, see [Resource use](#resource-use).
+Its memory and CPU use are in [Resource use](#resource-use).
 
 ## Settings
 
-`/data/cfw/settings.json` is a flat JSON object. When the file does not exist, `clockd` writes it with the defaults, so every key is there to edit. Keys missing from the file keep their default; an invalid value is logged and replaced by its default. A value of the wrong JSON type (for example `"1"` for `brightness_offset`) rejects the whole file, and the previous settings stay in use. Unknown keys are ignored.
+`/data/cfw/settings.json` is a JSON object with the settings and the alarms. When the file does not exist, `clockd` writes it with the defaults, so every key is there to edit. Keys missing from the file keep their default; an invalid value is logged and replaced by its default. A value of the wrong JSON type (for example `"1"` for `brightness_offset`), or an alarm with a time or repeat rule that cannot be read, rejects the whole file, and the previous settings stay in use. Unknown keys are ignored.
+
+`clockd` also writes the file itself when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes or an alarm rings (`last_alarm`). It then writes every key, so a file that lacked some keys has all of them afterwards.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -43,6 +45,14 @@ It uses about 8 MB of memory and less than 1 % of one CPU core, see [Resource us
 | `time_server` | string | `""` | host name or address of an NTP server. Empty uses the server from DHCP if there is one, otherwise `pool.ntp.org` |
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
 | `display_off_below_lux` | number | `0` | turns the display off below this light level in lux; 0 never does |
+| `volume` | integer | `5` | alarm and button sound volume, 1 to 10, see [Volume](#volume) |
+| `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
+| `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
+| `night_light_level` | integer | `64` | night light brightness when switched on with the play button, 1 to 255 |
+| `wake_light` | boolean | `false` | fade the night light in before each alarm |
+| `wake_light_minutes` | integer | `15` | how long the wake-up light fades in, 1 to 120 |
+| `alarms` | list | 3 slots, `07:00`, `once`, off | the alarm slots, see [Alarms](#alarms) |
+| `last_alarm` | string | absent | written by `clockd`: the time of the last alarm that rang, so that a restart does not ring it again |
 
 To change a setting:
 
@@ -67,11 +77,14 @@ The display is driven through the two TM1652 chips on `/dev/ttyS2` and `/dev/tty
 | AM, PM | in 12-hour format |
 | weekday | the icon of the current day |
 | mic muted | while the mute switch is on |
-| temperature, weather, alarm | blank |
+| alarm | while any alarm is enabled; blinking while an alarm rings or is snoozed |
+| temperature, weather | blank |
 
 Until the time is valid, the digits show `--:--` with a steady colon, and no weekday or AM/PM.
 
 Both chips are written at least once per second, like the stock firmware, and at once when anything on the display or the brightness changes; with the blinking colon that is every half second. A write is a data frame to each chip, then the brightness byte to each chip, with 5 ms of silence on the line after each, because the TM1652 takes a frame after more than 3 ms of silence.
+
+The digits also show the button alarm while it is being set (see [Set mode](#set-mode)), and for 3 s after a button press: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -.
 
 The `internal/display` package can set every icon of the bit map by name, digits, spaces and dashes on the time digits, the temperature digits (-199 to 199) and the brightness, independently of the clock face.
 
@@ -142,6 +155,158 @@ Each change of brightness is logged:
 brightness duty 4/16 current 4/8 (light 6.7 lux, step 4, offset 0)
 ```
 
+## Alarms
+
+An alarm has a time (`"HH:MM"`, 24-hour), a repeat rule and an enabled flag:
+
+```
+"alarms": [
+  {"time": "06:45", "repeat": "weekdays", "enabled": true},
+  {"time": "09:30", "repeat": "weekend", "enabled": false},
+  {"time": "07:00", "repeat": "mon,wed,fri", "enabled": false}
+]
+```
+
+| `repeat` | Rings |
+|----------|-------|
+| `once` | at the next time the clock reaches the alarm time, then the alarm disables itself |
+| `weekdays` | Monday to Friday |
+| `weekend` | Saturday and Sunday |
+| `daily` | every day |
+| a list such as `mon,wed,fri` | on those days (`sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`) |
+
+The list is a set of slots: 3 by default, as many as the file has, at least 1. Slot 1 is the button alarm, the one the buttons switch and set (see [Buttons](#buttons)); the others are only edited in the file.
+
+When alarms ring:
+
+- Only while the time is valid (see [Validity](#validity)). An alarm whose time passed while the time was not valid is not rung afterwards: the search for due alarms starts again at the moment the time becomes valid.
+- Every half second `clockd` looks for an enabled alarm whose time lies between the previous check and now, in the `time_zone` that is set at that moment. A change of time zone or of the alarms in the file takes effect at the next check. When the clock steps forward over an alarm time, for example after a sync, the alarm rings late; when it steps back, an alarm that already rang does not ring again, because the search never starts before `last_alarm`.
+- A change of time zone to the west can ring a daily alarm a second time on the same morning: a 07:00 alarm that rang in `Europe/Amsterdam` rings again at 07:00 after `time_zone` is changed to `Europe/London`, an hour later.
+- A settings reload that disables or removes the alarm that is ringing or snoozed does not stop the ringing or the snooze; the alarm button does.
+- After a start, the search begins at the start of the current minute, so an alarm is not missed when `clockd` restarts in its minute, but not before `last_alarm`, so an alarm that rang before the restart does not ring again. Tested on the clock: started 5 s before an alarm, it rang; restarted 21 s after the alarm had rung, it did not ring again.
+- When an alarm time does not exist on a day because of daylight saving time, the alarm rings at the same time one hour later; when it exists twice, at the first.
+- A "once" alarm is disabled in the file when it starts ringing.
+
+Tested on the clock: an alarm set for 2 minutes ahead rang at its minute, disabled itself in the file and set `last_alarm`. With the system time set to 2015 (not valid) and syncing blocked through `time_server`, an alarm passed; after syncing again, 25 s after the alarm time, it did not ring.
+
+## Buttons
+
+Short and long presses are told apart in software, because the kernel only reports key down and key up (see [hardware.md](hardware.md#buttons-and-mute-switch)). Press lengths are measured from the time `clockd` reads each event, on the monotonic clock: the kernel's event timestamps follow the system time, which jumps when it is set.
+
+- A short press is reported when the key comes up within 2 s.
+- A long press is reported when the key has been held for 2 s, while it is still down (checked every half second), and the key gives nothing when it comes up. A key released after 2 s but before that check gives the long press on release.
+- A key that is down together with another key gives neither.
+
+The long press length is chosen, not copied: `input_service` counts long presses in 50 ms steps (`delay50msCount`, `longPressCnt` in `strings`), but the count is not visible in its strings.
+
+### While no alarm rings
+
+| Button | Effect |
+|--------|--------|
+| alarm, short press | switches the button alarm (slot 1) on or off; its time is shown for 3 s, with the alarm icon showing the new state |
+| alarm, long press | [set mode](#set-mode) for the button alarm |
+| +, - | volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
+| play | night light on (at `night_light_level`) or off |
+| alarm and minus, held 12 s | logged (`buttons: alarm and minus held for 12s`); there is no reset yet |
+
+The volume tone comes from the speaker 3 s after the first press, because the amplifier only gives sound 3 s after it is switched on (see [Audio](#audio)); further presses within 30 s sound at once.
+
+### Set mode
+
+Set mode edits the button alarm:
+
+1. The hours blink. + and - change them by one, play confirms.
+2. The minutes blink. + and - change them by one, play confirms.
+3. The weekday icons blink and show the repeat rule: one day (once, the day the alarm will ring), Monday to Friday (weekdays), Saturday and Sunday (weekend), or all seven (daily). + and - cycle through these four, play confirms. An alarm with another set of days from the file keeps it unless + or - is pressed.
+
+After the third confirmation the alarm is saved and switched on. A short press on alarm, or 30 s without a press, leaves set mode without saving. In 12-hour format the hours show with AM or PM. Holding a key does not repeat it.
+
+### While an alarm rings
+
+| Action | Effect |
+|--------|--------|
+| alarm, short or long press | dismiss |
+| tapping the clock | snooze for `snooze_minutes` |
+| other buttons | nothing |
+
+While an alarm is snoozed, the alarm button dismisses it and the other buttons work as usual.
+
+## Ringing
+
+The alarm sound is a chime generated by `clockd` itself (no sound files): a rising A major arpeggio (880, 1109 and 1319 Hz, a quarter of a second apart, each a bell-like note with a 250 ms decay), repeated every 2 seconds. The volume tone is the 1319 Hz note alone, 0.3 s long.
+
+- The sound starts 3 s after the alarm time, when the amplifier is ready, and its level rises from 30 dB below the set volume to the set volume over the first 30 s, evenly in decibels.
+- A tap snoozes: the sound stops, and after `snooze_minutes` it rings again, starting again from the low level. Snoozing can be repeated.
+- The alarm button dismisses it.
+- Ringing stops by itself after `ring_timeout_minutes`, counted from the start of each ringing (so also after a snooze).
+- A snooze is not kept across a restart of `clockd`.
+
+Measured with the microphones at volume 2: the chime rose from below the noise floor to its full level (~-80 dBFS at the microphones, 2.5 s averages) in the first 30 s and then stayed level; with `ring_timeout_minutes` 1 it stopped 60 s after the alarm time. A tap 10 s into the ringing stopped the sound at once, the alarm rang again 60 s later with `snooze_minutes` 1, and the alarm button dismissed it.
+
+### Tap detection
+
+Taps are read from the `accelerometer` input device (`/dev/input/event1`, ~120 reports per second, see [hardware.md](hardware.md#accelerometer-mir3da)). For each report `clockd` takes the length of the acceleration vector and its deviation from a running average (an exponential average over 32 reports, ~0.27 s, which follows the slightly different lengths of 499 to 526 counts in different positions).
+
+| Threshold | Value |
+|-----------|-------|
+| a spike starts | deviation of 25 counts (~0.05 g) or more |
+| it ends | after 30 reports (~0.25 s) below 25 counts |
+| it is a tap when | its peak is above 80 counts (~0.16 g) and it lasted at most 36 reports (~0.3 s) |
+
+Moving the clock gives deviations that last longer, or several deviations without a quiet gap between them, which make one long spike; short movements stay below the peak threshold. A tap is reported ~0.25 s after it, at the end of the quiet period.
+
+`clockd` writes `1` to the accelerometer's `enable` file (`/sys/class/input/event1/device/enable`) when it starts, in case it was left switched off.
+
+The thresholds come from a recording on the clock (`internal/tap/testdata/phases.txt`, used by the unit test): at rest, held tilted in a hand, laid on each side, tapped on top 3 times and knocked on the table next to it 3 times. The spikes in it, as the detector measures them:
+
+| Spike | Length, reports | Peak deviation, counts |
+|-------|-----------------|------------------------|
+| tap on top | 6 to 13 | 102 to 199 |
+| knock on the table | 22 to 31 | 422 to 581 |
+| short movements while holding or laying down the clock, and the table settling after a knock | 1 to 32 | 27 to 67 |
+| longer movements: holding, laying down, setting upright (90 reports) | 57 to 215 | 63 to 318 |
+
+The peak threshold is what rejects the short movements, with a margin of 13 counts; the length limit rejects the longer ones. The detector finds all six taps and knocks and nothing else in that recording. The knocks look longer and stronger here than in [hardware.md](hardware.md#accelerometer-mir3da) (~0.14 s, up to ~400 counts), because the detector measures the deviation from the running average, including the ringing until 25 counts, while the earlier analysis measured the deviation from the 1 g baseline in 0.1 s bins.
+
+The stock `lenovo_alarm` reads the Android properties `vendor.gsensor.tap.mintime`, `vendor.gsensor.tap.maxtime`, `vendor.gsensor.peakthreshold` and `vendor.gsensor.duty.threshold` as well as `vendor.gsensor.filter.threshold` and `vendor.gsensor.dumpdata` (names from `strings /bin/lenovo_alarm`). Its log strings (`aml_process_single_tap`, `aml_process_double_tap`, `snooze moment ,ignore single tap`) show that the stock firmware handles single and double taps for snoozing. `getprop` shows none of the properties on the clock and their defaults are not in the binary's strings, so the values above are chosen from the recording, not taken from the stock firmware.
+
+## Audio
+
+`clockd` drives the speaker through the ALSA kernel interface directly, without `libasound`: it opens `/dev/snd/pcmC0D2p` (`hw:AMLAUGESOUND,2`) and sets it up with ioctls, see [hardware.md](hardware.md#alsa-from-a-static-program). The stream is 2 channels, 48 kHz, `S32_LE`, with periods of 1024 frames (21 ms) and a buffer of 4096 frames (85 ms). Both channels carry the same samples.
+
+`internal/audio` plays one sound at a time: a mono clip with a gain, optionally looped and with a rising level at the start. A new sound replaces the one that is playing. On a write error to the device it closes the device, switches the amplifier off and drops the sound.
+
+### Amplifier
+
+The amplifier is switched with the `Dummy Power` mixer control, through `/dev/snd/controlC0`. It gives sound only 2 to 3 s after it is switched on (see [hardware.md](hardware.md#speaker)), so:
+
+- When a sound starts and the amplifier is off, `clockd` switches it on, opens the PCM device and writes 3 s of silence before the sound.
+- After the last sound ends, it keeps the amplifier on and the device open for 30 s, so that a following sound (the next volume tone, a snooze ending soon) does not wait again, then closes the device and switches the amplifier off.
+- When it switches the amplifier off less than 3 s after switching it on (only when `clockd` exits right after a sound started), it switches it off again after the 3 s, because of the driver bug that otherwise leaves gpio-453 high.
+- At start (in the background, with the same second write after 3 s) and at exit it switches the amplifier off.
+
+Tested: a 1 kHz tone at -40 dBFS on both channels came out of the speaker 3 s after the amplifier was switched on, at -62 dBFS at the microphones; switching `Dummy Power` off with `amixer` while the tone kept playing removed it (-62 dBFS to below -96 dBFS). Eight start-play-close cycles of 1 s each, which all switched off within the delay, left gpio-453 `lo`.
+
+### Volume
+
+The speaker has no hardware volume, so `clockd` multiplies the samples. The clips are normalised to full scale and `volume` sets their peak level:
+
+| `volume` | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|----------|---|---|---|---|---|---|---|---|---|----|
+| peak level, dBFS | -45 | -41 | -37 | -33 | -29 | -25 | -21 | -17 | -13 | -9 |
+
+Steps of 4 dB. Only volumes 1 and 2 were played on the clock (the higher levels are uncomfortably loud close by), so how loud the upper levels are in a bedroom is not tested.
+
+## Night light
+
+The night light is set through `/sys/class/leds/night_light/brightness` (0 to 255, see [hardware.md](hardware.md#night-light)). `clockd` sets it to 0 at start and at exit.
+
+- The play button switches it between off and `night_light_level`.
+- Wake-up light: with `wake_light` on, the light fades in over `wake_light_minutes` before each enabled alarm, from 1 to 255, along a square curve (a quarter of full brightness halfway), because low levels look brighter than they are. It stays at 255 while the alarm rings or is snoozed, and goes back to the play button's state when the alarm is dismissed or stops by itself.
+- When both apply, the brighter one wins.
+
+Tested with `wake_light_minutes` 1: the log showed level 1 at 60 s before the alarm, 64 at 30 s, 255 at the alarm time, and 0 after dismissing; reading `brightness` gave the same values.
+
 ## Stock services
 
 At startup `clockd` stops:
@@ -155,28 +320,30 @@ The services stay stopped after `clockd` exits. `start <name>` brings one back, 
 
 ## Exit
 
-On `SIGTERM` or `SIGINT`, `clockd` blanks both chips and sets the brightness byte to `01` (display off), so a stopped `clockd` does not leave a time on the display that no longer advances. After `kill -9` the last frame stays. The status LEDs and the night light are not touched.
+On `SIGTERM` or `SIGINT`, `clockd` blanks both chips and sets the brightness byte to `01` (display off), so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound, switches the amplifier off and the night light off. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. The status LEDs are not touched.
 
 ## Resource use
 
-Measured over 640 s with `-debug` and all the services above stopped:
+Measured over 620 s without `-debug`, with all the services above stopped, no alarm ringing and the amplifier off:
 
 | Measure | Value |
 |---------|-------|
-| CPU time | 3.7 s (user 1.6 s, system 2.1 s), 0.6 % of one core |
-| memory (`VmRSS`) | 8.3 MB |
+| CPU time | 11.9 s (user 5.5 s, system 6.4 s), 1.9 % of one core |
+| memory (`VmRSS`) | 6.2 MB |
 | threads | 10 |
 
-During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
+Most of the CPU time goes to reading the accelerometer's ~120 reports per second: with the sensor switched off through its `enable` file, the same run used 0.4 %. During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
 
 ## Code
 
 | Path | Content |
 |------|---------|
-| `cmd/clockd` | the daemon: main loop, clock face, stopping the stock services |
+| `cmd/clockd` | the daemon: main loop, clock face, alarms, set mode, chime, stopping the stock services |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
-| `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`) and key down/up events with timestamps for the four buttons and the mute switch |
+| `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
+| `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |
+| `internal/tap` | accelerometer events and the tap detector |
 | `internal/brightness` | light sensor and brightness curve |
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |
-| `internal/settings` | settings file |
+| `internal/settings` | settings file and the alarm model |
 | `scripts/clockd_push.sh` | build, install and restart |

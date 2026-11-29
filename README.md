@@ -6,7 +6,7 @@ I wanted to connect my Smart Clock Essential to Home Assistant without Google As
 
 As you may notice from the repo, this work is almost all done by a clanker, with me as a meat proxy to verify the leds/sensors. My aim is still to make this a useful resource for humans, and to be as thorough as possible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
 
-This is a work in progress. `clockd`, a small daemon, replaces the stock clock face when started by hand over adb. It does not start at boot, so a reboot brings back the stock firmware.
+This is a work in progress. `clockd`, a small daemon, replaces the stock clock face and alarm clock when started by hand over adb. It does not start at boot, so a reboot brings back the stock firmware.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ If you have one of these clocks lying around:
 2. [Back up the flash](#getting-root) before changing anything.
 3. [Set up Wi-Fi](#wi-fi-without-the-google-home-app) over USB, if the clock has none (for example after a factory reset).
 4. Read [docs/hardware.md](docs/hardware.md) to drive the display, LEDs, buttons, sensors, speaker and microphones from a root shell.
-5. Run [clockd](#clock-daemon) for a clock face without Google.
+5. Run [clockd](#clock-daemon) for a clock face and alarm clock without Google.
 
 ## Documentation
 
@@ -25,7 +25,7 @@ If you have one of these clocks lying around:
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 - [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
-- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face: settings, display, time sync, brightness, stock services
+- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: settings, display, time sync, brightness, alarms, buttons, audio, night light, stock services
 
 ## Getting root
 
@@ -86,13 +86,15 @@ The daemon goes to `/data/cfw/clockd`: `scripts/clockd_push.sh` builds it, insta
 
 ## Clock daemon
 
-`clockd` replaces the stock clock face. Started by hand over adb, it:
+`clockd` replaces the stock clock face and alarm clock. Started by hand over adb, it:
 
 - stops Cast, Google Assistant and the Lenovo services around them, and keeps Wi-Fi, the watchdog, adb and SSH;
-- shows the time in 12- or 24-hour format, the weekday and the mic muted icon, and `--:--` while the time is not known;
+- shows the time in 12- or 24-hour format, the weekday, the alarm icon and the mic muted icon, and `--:--` while the time is not known;
 - syncs the time with its own SNTP client, from the time server set in its settings, the one announced by DHCP, or `pool.ntp.org`, in the time zone set in its settings;
 - dims the display along a fixed curve from the light sensor, with an offset and an optional light level below which the display turns off;
-- reads its settings from `/data/cfw/settings.json`, edited with `adb pull` and `adb push`, and picks up changes without a restart.
+- rings alarms (once, weekdays, weekend, daily or chosen days) with a generated chime through the speaker, rising in volume over 30 s; tapping the clock snoozes, the alarm button dismisses;
+- lets the buttons switch and set the button alarm, change the volume and switch the night light, and can fade the night light in before an alarm as a wake-up light;
+- reads its settings and alarms from `/data/cfw/settings.json`, edited with `adb pull` and `adb push`, and picks up changes without a restart.
 
 It does not start at boot. See [docs/daemon.md](docs/daemon.md).
 
@@ -114,7 +116,7 @@ What follows is what the research makes possible beyond `clockd`. Which parts ge
 ### Clock
 
 - Show the weather and the outside temperature from Home Assistant instead of the Google Assistant. The display has icons for sun, clouds, rain, snow, wind, thunderstorms and fog, and digits for -199 to 199 degrees.
-- Alarms set on the clock with its buttons, or from Home Assistant, played through the speaker and optionally with the night light as a wake-up light.
+- Alarms set from Home Assistant or a web page on the clock.
 
 ### Home Assistant
 
@@ -152,7 +154,7 @@ The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to us
 | `scripts/setup_wifi.sh` | set up Wi-Fi over adb |
 | `scripts/clockd_push.sh` | build `clockd`, install it in `/data/cfw` and restart it |
 | `cmd/clockd` | the clock daemon, see [docs/daemon.md](docs/daemon.md) |
-| `internal/` | packages used by `clockd`: display, buttons, light sensor and brightness, time sync, settings |
+| `internal/` | packages used by `clockd`: display, buttons, light sensor and brightness, time sync, settings, audio, tap detection |
 | `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode, and read RAM while the clock is parked there |
 | `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |
 | `cmd/hciscan` | LE scan through the HCI user channel, prints raw advertising reports |

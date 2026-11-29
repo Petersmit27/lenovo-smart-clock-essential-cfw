@@ -32,22 +32,22 @@ func TestFace(t *testing.T) {
 		if tc.icon != "" {
 			w.SetIcon(tc.icon, true)
 		}
-		if got := face(tc.now, true, tc.hour12, false); got != w {
+		if got := face(tc.now, true, tc.hour12, false, false); got != w {
 			t.Errorf("%s 12h=%t: % x, want % x", tc.now.Format("15:04"), tc.hour12, got, w)
 		}
 	}
 
-	if got := face(at(7, 5, 600), true, false, false); got[1][2]&0x0c != 0 {
+	if got := face(at(7, 5, 600), true, false, false, false); got[1][2]&0x0c != 0 {
 		t.Error("colon lit in the second half of the second")
 	}
-	if got := face(at(7, 5, 0), true, false, true); got[1][2]&0x02 == 0 {
+	if got := face(at(7, 5, 0), true, false, true, false); got[1][2]&0x02 == 0 {
 		t.Error("mic muted icon off")
 	}
 }
 
 func TestFaceWithoutValidTime(t *testing.T) {
 	want := display.Frame{{0x40, 0x40, 0x40, 0x40, 0, 0}, {0, 0, 0x0e, 0, 0, 0}}
-	if got := face(time.Date(2015, 1, 1, 0, 0, 9, 7e8, time.UTC), false, true, true); got != want {
+	if got := face(time.Date(2015, 1, 1, 0, 0, 9, 7e8, time.UTC), false, true, true, false); got != want {
 		t.Errorf("% x, want % x", got, want)
 	}
 }

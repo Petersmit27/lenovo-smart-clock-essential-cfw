@@ -9,25 +9,43 @@ import (
 )
 
 // face shows HH:MM with the colon lit in the first half of each second, or
-// --:-- while the time is not valid. Temperature, weather and alarm stay blank.
-func face(now time.Time, valid, hour12, muted bool) display.Frame {
+// --:-- while the time is not valid. Temperature and weather stay blank.
+func face(now time.Time, valid, hour12, muted, alarmIcon bool) display.Frame {
 	var f display.Frame
-	f.SetIcon("mic_muted", muted)
 	if !valid {
 		f.SetTime("----")
 		f.SetColon(true)
-		return f
+	} else {
+		f = clockFrame(clockText(now.Hour(), now.Minute(), hour12), now.Hour(), hour12)
+		f.SetColon(now.Nanosecond() < 500_000_000)
+		f.SetIcon(weekdayIcon(now.Weekday()), true)
 	}
-	text := now.Format("1504")
-	if hour12 {
-		text = fmt.Sprintf("%2d%02d", (now.Hour()+11)%12+1, now.Minute())
-		f.SetIcon("am", now.Hour() < 12)
-		f.SetIcon("pm", now.Hour() >= 12)
-	}
-	f.SetTime(text)
-	f.SetColon(now.Nanosecond() < 500_000_000)
-	f.SetIcon(strings.ToLower(now.Weekday().String()), true)
+	f.SetIcon("mic_muted", muted)
+	f.SetIcon("alarm", alarmIcon)
 	return f
+}
+
+// clockText is four characters for the time digits: with a leading zero in
+// 24-hour format, without in 12-hour format.
+func clockText(hour, minute int, hour12 bool) string {
+	if hour12 {
+		return fmt.Sprintf("%2d%02d", (hour+11)%12+1, minute)
+	}
+	return fmt.Sprintf("%02d%02d", hour, minute)
+}
+
+// clockFrame shows text with a steady colon, and AM or PM in 12-hour format.
+func clockFrame(text string, hour int, hour12 bool) display.Frame {
+	var f display.Frame
+	f.SetTime(text)
+	f.SetColon(true)
+	f.SetIcon("am", hour12 && hour < 12)
+	f.SetIcon("pm", hour12 && hour >= 12)
+	return f
+}
+
+func weekdayIcon(d time.Weekday) string {
+	return strings.ToLower(d.String())
 }
 
 // timeValid: a time before the build date is never valid (a power cut resets

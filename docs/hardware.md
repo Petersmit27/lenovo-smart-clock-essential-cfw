@@ -169,7 +169,13 @@ Taps are visible as short spikes in the vector length:
 | tapping the top of the case 3 times | 3 spikes about 1 s apart, after a longer one from setting the clock upright (?) |
 | knocking on the table next to the clock 3 times | 3 spikes, ~0.14 s each, up to ~400 counts (~0.8 g) from the 1 g baseline |
 
-Picking up or moving the clock gives longer and larger deviations, so a tap detector should look for short spikes only.
+Picking up or moving the clock gives longer and larger deviations, so a tap detector should look for short spikes only. The detector in `clockd` and its thresholds are in [daemon.md](daemon.md#tap-detection). At rest the vector length differs a little with the position, from ~499 counts on the left side to ~526 on the right side.
+
+The driver only reports the axes that changed since the previous report. Values written to `/dev/input/event1` reach programs that read it, but an `ABS_X` value written with `sendevent` is usually merged into the driver's next report, which overwrites it before the `SYN_REPORT`. Writing the value and `SYN_REPORT` in a single `write()` (with `cmd/rawwrite`, 32 bytes) makes it a report of its own, which is enough to simulate a tap:
+
+```
+rawwrite /dev/input/event1 0000000000000000030000002003000000000000000000000000000000000000
+```
 
 ## Audio
 
@@ -211,6 +217,14 @@ The amplifier is switched with the `Dummy Power` mixer control:
 - `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle.
 
 In the first listening test a tone right after switching `on` seemed audible. Given the recording above, the likeliest explanation is that gpio-453 was already `hi` at that moment, for example left behind by the driver bug (?).
+
+### ALSA from a static program
+
+A static Go program without `libasound` can play through the kernel's ALSA interface. Checked with `clockd`:
+
+- The kernel is arm64 with a 32-bit userspace, so ioctls go through the kernel's compat layer and take the 32-bit ARM layouts of `include/uapi/sound/asound.h` (from Lenovo's GPL archive, kernel 4.9.113). Compiled for 32-bit ARM, the sizes are: `snd_pcm_hw_params` 604 bytes (`SNDRV_PCM_IOCTL_HW_PARAMS` = `0xc25c4111`), `snd_pcm_sw_params` 104 (`SW_PARAMS` = `0xc0684113`), `snd_ctl_elem_value` 712 (`SNDRV_CTL_IOCTL_ELEM_WRITE` = `0xc2c85513`, the value union starts at offset 72 because of the 8-byte alignment of its 64-bit member).
+- `hw:AMLAUGESOUND,2` (`/dev/snd/pcmC0D2p`) accepts `RW_INTERLEAVED` access, `S32_LE`, 2 channels and 48000 Hz, and took a period of 1024 frames with 4 periods (buffer 4096 frames). Plain `write()` on the device file plays interleaved frames; no `WRITEI_FRAMES` ioctl is needed. After an underrun or a drain, `write()` fails with `EPIPE` or `EBADFD` until `SNDRV_PCM_IOCTL_PREPARE`.
+- `Dummy Power` can be written with `SNDRV_CTL_IOCTL_ELEM_WRITE` on `/dev/snd/controlC0` with the element id given by interface (mixer, 2) and name, without listing the elements first.
 
 ### Microphones
 
