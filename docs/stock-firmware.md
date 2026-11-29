@@ -8,7 +8,8 @@ Scanned from the LAN with `factory_mode=1`:
 
 | Port | Notes |
 |------|-------|
-| 21/tcp, 22/tcp | Accept TCP, then reset before sending a banner (`kex_exchange_identification: read: Connection reset by peer`). `sshd` runs but only accepts allow-listed peers. |
+| 21/tcp | Accepts TCP and resets without a banner, but no process listens on port 21 (`netstat`). The kernel has netfilter tables loaded, so this is probably a redirect to another port (?). |
+| 22/tcp | `sshd` listens and starts a child process per connection, then closes it before sending a banner (`kex_exchange_identification: read: Connection reset by peer`). Reason unknown. |
 | 8008/tcp | Cast HTTP API, `/setup/eureka_info` answers unauthenticated |
 | 8009/tcp | Cast v2 (TLS) |
 | 8443/tcp | Cast HTTPS |
@@ -21,7 +22,8 @@ Scanned from the LAN with `factory_mode=1`:
 - Userspace is 32-bit ARM (EABI5); our own code targets static `armv7`.
 - Android-style boot image with a ramfs root (`rootfstype=ramfs init=/init`). `/init.rc` lives in the ramdisk.
 - A/B slots for `boot` and `system`, booted from `_a`.
-- `/system` is UBIFS mounted read-write without dm-verity, so changes persist. An OTA writes the inactive slot and switches to it, so updates must be blocked before changing `/system`.
+- `/system` is UBIFS mounted read-write. UBIFS cannot use dm-verity. Whether changes survive a reboot is not tested yet.
+- With A/B slots, an update probably writes the inactive slot and switches to it, which would undo changes to `/system` (?).
 - `strace`, `gdbserver` and `tcpdump` are installed. There is no `python`, `stty` or `file`; busybox `dd` has no `conv=`.
 - About 300 MB of the 480 MB RAM is free with the stock services running.
 
@@ -51,7 +53,7 @@ From `/init.rc`:
 
 | Service | Binary | Role |
 |---------|--------|------|
-| `cast_receiver` | `/system/chrome/cast_cli` -> `cast_shell` | Cast and Google Assistant; about 290 MB RSS with its renderer processes. Runs as user `chrome` with groups `chrome graphics wifi net_mgr watchdog log panel metrics mdns audio inet root net_bt_stack led`. On writable `/system`. |
+| `cast_receiver` | `/system/chrome/cast_cli` -> `cast_shell` | Cast and Google Assistant; the largest memory user (its five processes add up to ~290 MB RSS, which overcounts shared memory). Runs as user `chrome` with groups `chrome graphics wifi net_mgr watchdog log panel metrics mdns audio inet root net_bt_stack led`. On writable `/system`. |
 | `ota_service` | `/bin/ota` | updates |
 | - | `/system/chrome/update_engine` | updates; not started from `init.rc` |
 | `lenovo_alarm` | `/bin/lenovo_alarm` | clock face, alarms, night light, accelerometer, weather icon |
@@ -63,10 +65,10 @@ From `/init.rc`:
 | `audio_source` | `/bin/audio_source` | |
 | `lenovo_status` | `/bin/lenovo_gva_status` | Assistant status (inferred from the name) |
 | `external_control` | `/bin/external_control` | |
-| `bt_a2dp`, `bluetoothtbd` | | Bluetooth speaker |
+| `bt_a2dp`, `bluetoothtbd` | | Bluetooth (A2DP is the Bluetooth audio profile) |
 | `adbd` | `/sbin/adbd` | in the ramdisk, survives any change to `/system` |
-| `sshd` | `/usr/bin/sshd` | allow-listed, see above |
-| `collectd`, `crash_uploader` | | telemetry |
+| `sshd` | `/usr/bin/sshd` | closes every connection, see above |
+| `collectd`, `crash_uploader` | | statistics and crash reports (from the names) |
 
 `init.rc` also contains a commented-out `autostartscript` service that would run `/data/autostart.sh`.
 

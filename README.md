@@ -12,7 +12,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 
 | Area | State |
 |------|-------|
-| Root access | done: adb as root, no soldering, reversible |
+| Root access | done: adb as root, no soldering |
 | Flash backup | done, all partitions except the bootloader |
 | Clock display | done: protocol and every segment and icon mapped |
 | Night light | done |

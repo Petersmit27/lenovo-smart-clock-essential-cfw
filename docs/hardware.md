@@ -93,7 +93,7 @@ For example, `0000ff 00ff00 ffff00 ff0000` shows blue, red, yellow, green.
 Quirks of the driver:
 
 - `write()` returns 0 even though the data is applied. Tools that retry short writes (`printf`, `dd`, `echo`) loop forever, so use `cmd/rawwrite`.
-- Reading the file returns nothing, but turns all four LEDs on white.
+- Reading the file returns a single `00` byte and turns all four LEDs on white. Reproduced with `panel_service` stopped and the LEDs off.
 
 `panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left. Mapped with `scripts/led_walk.py` and confirmed with the colour pattern above.
 

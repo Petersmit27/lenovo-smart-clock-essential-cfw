@@ -15,7 +15,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1b8e", ATTR{idProduct}=="c003", MODE="0666"
 
 ## USB burn mode
 
-On a cold boot (power plugged in) U-Boot waits about 750 ms for an Amlogic USB burning tool (`try_auto_burn=update 700 750`) before it boots Linux:
+On a cold boot (power plugged in) U-Boot waits for an Amlogic USB burning tool (`try_auto_burn=update 700 750`) before it boots Linux. The device was visible on USB for about 2 seconds:
 
 ```
 usb 6-1: New USB device found, idVendor=1b8e, idProduct=c003, bcdDevice= 0.07
@@ -29,7 +29,7 @@ This is U-Boot's burn server, not the bootROM. Through [pyamlboot](https://githu
 
 Once a tool has connected, the clock stays parked in U-Boot until it is reset or power-cycled. Tools must poll for the device and connect immediately; `scripts/dump_mem.py` does this and dumps a RAM range.
 
-The eFuses do not disable this mode. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X.
+The bootROM has its own, separate USB mode. According to [haxx.in](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) the eFuses on this clock leave it enabled. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X. Neither is needed for anything here.
 
 ## U-Boot environment
 
@@ -42,7 +42,7 @@ U-Boot 2015.01. The environment can be read from RAM while parked; a copy was fo
 | `preboot` | `run bcb_cmd; run factory_reset_poweroff_protect;run upgrade_check;run storeargs;run adb_setting;run switch_bootmode;` |
 | `adb_setting` | `factory_mode == 1` appends `androidboot.debuggable=0 androidboot.secure=1`; otherwise `androidboot.debuggable=1 androidboot.secure=0` and a serial console on `ttyS0,115200` |
 | `switch_bootmode` | on `cold_boot` runs `try_auto_burn` (the burn window above) |
-| `factory_mode_key` | holding the button on `GPIOZ_0` for 8 s clears `factory_mode`. Defined, but not called from `preboot` |
+| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, clears `factory_mode`. Defined, but not called from `preboot`. Which button (if any) is on that pin is unknown |
 | `recovery_from_udisk` | loads and runs `aml_autoscript` from a USB stick when the update path runs |
 | `initargs` | `rootfstype=ramfs init=/init ...` |
 
@@ -60,7 +60,7 @@ python3 luna-unlock.py --unlock    # factory_mode 0, then reset
 python3 luna-unlock.py --lock      # factory_mode 1, then reset
 ```
 
-Run the command, then unplug and replug the clock's power; the script catches the window by itself. `--unlock` only resets the clock after `setenv`, `saveenv` and a readback of the value all succeed. Retail units ship with `factory_mode=1`.
+Run the command, then unplug and replug the clock's power; the script catches the window by itself. `--unlock` only resets the clock after `setenv`, `saveenv` and a readback of the value all succeed. The clock used for this research had `factory_mode=1`. `--lock` has not been tested yet.
 
 With `factory_mode=0` the clock boots with:
 
