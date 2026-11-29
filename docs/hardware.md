@@ -51,6 +51,32 @@ A data frame is `08` followed by six bytes. Digits use standard 7-segment codes,
 
 `lenovo_alarm` configures the serial ports. After `stop lenovo_alarm` the settings remain, and writing frames with `printf` works.
 
+Every bit was mapped with `scripts/display_walk.py`. Bits not listed are unconnected, verified by lighting all of them at once.
+
+`/dev/ttyS2`, clock digits:
+
+| Byte | Bits 0-6 |
+|------|----------|
+| 0 | hours tens digit |
+| 1 | hours ones digit |
+| 2 | minutes tens digit |
+| 3 | minutes ones digit |
+
+`/dev/ttyS3`, everything else:
+
+| Byte | Bit 0 | Bit 1 | Bit 2 | Bit 3 | Bit 4 | Bit 5 | Bit 6 |
+|------|-------|-------|-------|-------|-------|-------|-------|
+| 0 | temperature tens digit, segments a-g |||||||
+| 1 | temperature ones digit, segments a-g |||||||
+| 2 | alarm icon | mic muted icon | colon top dot | colon bottom dot | AM | PM | - |
+| 3 | minus | hundreds "1" top half | hundreds "1" bottom half | °F | °C | fog | warning |
+| 4 | sun | cloudy | wind | snow | rain | thunderstorm | - |
+| 5 | Sun | Mon | Tue | Wed | Thu | Fri | Sat |
+
+The temperature area shows -199 to 199. The two halves of the hundreds "1" have separate bits.
+
+The colon dots share a light guide, so lighting one makes the other glow faintly. Stock firmware toggles byte 2 between `0c` and `00` for the blinking colon.
+
 ## Status LEDs (SN3112)
 
 Four RGB LEDs in a row above the clock face. Stock firmware shows them white while booting and in the four Google colours while the Assistant is active.

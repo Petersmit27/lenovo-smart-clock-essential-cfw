@@ -14,7 +14,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 |------|-------|
 | Root access | done: adb as root, no soldering, reversible |
 | Flash backup | done, all partitions except the bootloader |
-| Clock display | protocol decoded |
+| Clock display | done: protocol and every segment and icon mapped |
 | Status LEDs, night light | interfaces found, not decoded |
 | Buttons, sensors, audio | interfaces found, not mapped |
 | Disabling Google Assistant / Cast and updates | not started |
@@ -24,7 +24,7 @@ This is a work in progress. Nothing here replaces the firmware yet.
 
 - [docs/access.md](docs/access.md): USB burn mode, U-Boot, getting root, adb quirks
 - [docs/stock-firmware.md](docs/stock-firmware.md): network services, partitions, boot, stock services, flash backup
-- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display protocol, LEDs
+- [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, LEDs
 
 ## Getting root
 
@@ -54,6 +54,7 @@ scripts/backup_flash.sh dumps/flash-stock
 | `docs/` | research notes and hardware documentation |
 | `scripts/backup_flash.sh` | dump and verify every flash partition over adb |
 | `scripts/dump_mem.py` | read a RAM range while the clock is parked in USB burn mode |
+| `scripts/display_walk.py` | light one display bit at a time with a label, used to map the display |
 | `dumps/` | local dumps, photos and firmware (gitignored, never published) |
 | `tools/` | local clones of third-party tools (gitignored) |
 
