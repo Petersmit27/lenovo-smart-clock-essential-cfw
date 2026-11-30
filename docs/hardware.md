@@ -59,7 +59,7 @@ The byte after `18` sets brightness and mode. Its bits are stored in reverse ord
 | B3-B1 | segment current, 1/8 to 8/8. The datasheet says 1/8 is too weak for normal LEDs |
 | B0 | mode: 1 = 7 segments x 6 positions, 0 = 8 segments x 5 positions |
 
-Stock firmware sends `5d`: duty 10/16, current 4/8, 7 x 6 mode. The 7 x 6 mode is why bit 7 of every data byte is unused. Tested on the clock: `ff` (15/16, 8/8) is clearly brighter, `89` (1/16, 2/8) is very dim and `01` turns the display off.
+Stock firmware sends `5d`: duty 10/16, current 4/8, 7 x 6 mode. The 7 x 6 mode is why bit 7 of every data byte is unused. On the clock, `ff` (15/16, 8/8) is clearly brighter, `89` (1/16, 2/8) is very dim and `01` turns the display off.
 
 `lenovo_alarm` configures the serial ports. After `stop lenovo_alarm` the settings remain, and writing frames with `printf` works.
 
@@ -93,7 +93,7 @@ The colon dots share a light guide, so lighting one makes the other glow faintly
 
 Four RGB LEDs in a row above the clock face. Stock firmware shows them white while booting and in the four Google colours while the Assistant is active.
 
-The LEDs are set by writing 12 bytes to `/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva` in a single `write()`, one brightness value (0-255) per channel. Each LED takes three bytes in the order green, red, blue, from left to right:
+The LEDs are set by writing 12 bytes to `/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva` in a single `write()`, one brightness value (0-255) per channel. Each LED takes three bytes in the order green, red, blue, from left to right (mapped with `scripts/led_walk.py`, confirmed with the colour pattern below):
 
 | Byte | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 |------|---|---|---|---|---|---|---|---|---|---|----|----|
@@ -105,9 +105,9 @@ For example, `0000ff 00ff00 ffff00 ff0000` shows blue, red, yellow, green.
 Quirks of the driver:
 
 - `write()` returns 0 even though the data is applied. Tools that retry short writes (`printf`, `dd`, `echo`) loop forever, so use `cmd/rawwrite`.
-- Reading the file returns a single `00` byte and turns all four LEDs on white. Reproduced with `panel_service` stopped and the LEDs off.
+- Reading the file returns a single `00` byte and turns all four LEDs on white, also with `panel_service` stopped and the LEDs off.
 
-`panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left. Mapped with `scripts/led_walk.py` and confirmed with the colour pattern above.
+`panel_service` plays its startup animation through the same file: the LEDs light up one by one in the Google colours (`90 1e ff`, `1e ff 00`, `ff ff 00`, `96 00 00`), fade, and go out from the left.
 
 ## Light and proximity sensor (STK3311)
 
@@ -169,7 +169,7 @@ Taps are visible as short spikes in the vector length:
 | tapping the top of the case 3 times | 3 spikes about 1 s apart, after a longer one from setting the clock upright (?) |
 | knocking on the table next to the clock 3 times | 3 spikes, ~0.14 s each, up to ~400 counts (~0.8 g) from the 1 g baseline |
 
-Picking up or moving the clock gives longer and larger deviations, so a tap detector should look for short spikes only. The detector in `clockd` and its thresholds are in [daemon.md](daemon.md#tap-detection). At rest the vector length differs a little with the position, from ~499 counts on the left side to ~526 on the right side.
+Picking up or moving the clock gives longer and larger deviations, so a tap detector should look for short spikes only. The detector in `clockd` and its thresholds are in [daemon-internals.md](daemon-internals.md#tap-detection). At rest the vector length differs a little with the position, from ~499 counts on the left side to ~526 on the right side.
 
 The driver only reports the axes that changed since the previous report. Values written to `/dev/input/event1` reach programs that read it, but an `ABS_X` value written with `sendevent` is usually merged into the driver's next report, which overwrites it before the `SYN_REPORT`. Writing the value and `SYN_REPORT` in a single `write()` (with `cmd/rawwrite`, 32 bytes) makes it a report of its own, which is enough to simulate a tap:
 
@@ -197,9 +197,7 @@ arecord -D master -f S32_LE -c 2 -r 16000 -d 6 mic.wav
 
 ### Speaker
 
-Tested with `aplay -D spkr_raw` and 2 second 1 kHz tones at -20 dBFS, with Cast stopped. -20 dBFS is already loud.
-
-The levels below were measured by recording the speaker with the clock's own microphones (`arecord -D master` running while `aplay` plays), which is more reliable than listening:
+Tested with `aplay -D spkr_raw` and 2 second 1 kHz tones at -20 dBFS, with Cast stopped; -20 dBFS is already loud. Their levels, recorded with the clock's own microphones (`arecord -D master` running while `aplay` plays):
 
 | Tone | 1 kHz level at the microphones |
 |------|--------------------------------|
@@ -207,20 +205,18 @@ The levels below were measured by recording the speaker with the clock's own mic
 | right channel only | -45 dBFS |
 | both channels | -39 dBFS |
 
-Both channels reach the single speaker at the same level, and together they add up to +6 dB, as two identical signals summed. `spkr_raw` passes both channels to the hardware unchanged (no `ttable`), so the summing happens after ALSA, in the TDM output or the amplifier (?). An earlier listening test concluded that only the left channel was audible; the recording shows that was wrong.
+Both channels reach the single speaker at the same level, and together they add up to +6 dB, as two identical signals summed. `spkr_raw` passes both channels to the hardware unchanged (no `ttable`), so the summing happens after ALSA, in the TDM output or the amplifier (?).
 
 The amplifier is switched with the `Dummy Power` mixer control:
 
 - Setting it `off` sets gpio-453 `lo` immediately.
-- Setting it `on` sets gpio-453 `hi` only 2 to 3 s later. Sound comes out from that moment: a tone played right after switching `on` is not picked up by the microphones, and the same tone played after gpio-453 went `hi` is (recorded after a fresh reboot).
+- Setting it `on` sets gpio-453 `hi` only 2 to 3 s later. Sound comes out from that moment: after a fresh reboot, the microphones do not pick up a tone played right after switching `on`, and do pick up the same tone once gpio-453 is `hi`. By ear, a tone right after switching `on` has seemed audible; most likely gpio-453 was already `hi` then, for example left behind by the driver bug below (?).
 - Driver bug: setting `on` and then `off` within that delay still sets gpio-453 `hi` once the delay ends, while the control reads `off`. Setting `off` again fixes it.
 - `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle.
 
-In the first listening test a tone right after switching `on` seemed audible. Given the recording above, the likeliest explanation is that gpio-453 was already `hi` at that moment, for example left behind by the driver bug (?).
-
 ### ALSA from a static program
 
-A static Go program without `libasound` can play through the kernel's ALSA interface. Checked with `clockd`:
+A static Go program without `libasound` can play through the kernel's ALSA interface, as `clockd` does:
 
 - The kernel is arm64 with a 32-bit userspace, so ioctls go through the kernel's compat layer and take the 32-bit ARM layouts of `include/uapi/sound/asound.h` (from Lenovo's GPL archive, kernel 4.9.113). Compiled for 32-bit ARM, the sizes are: `snd_pcm_hw_params` 604 bytes (`SNDRV_PCM_IOCTL_HW_PARAMS` = `0xc25c4111`), `snd_pcm_sw_params` 104 (`SW_PARAMS` = `0xc0684113`), `snd_ctl_elem_value` 712 (`SNDRV_CTL_IOCTL_ELEM_WRITE` = `0xc2c85513`, the value union starts at offset 72 because of the 8-byte alignment of its 64-bit member).
 - `hw:AMLAUGESOUND,2` (`/dev/snd/pcmC0D2p`) accepts `RW_INTERLEAVED` access, `S32_LE`, 2 channels and 48000 Hz, and took a period of 1024 frames with 4 periods (buffer 4096 frames). Plain `write()` on the device file plays interleaved frames; no `WRITEI_FRAMES` ioctl is needed. After an underrun or a drain, `write()` fails with `EPIPE` or `EBADFD` until `SNDRV_PCM_IOCTL_PREPARE`.
@@ -230,7 +226,7 @@ A static Go program without `libasound` can play through the kernel's ALSA inter
 
 The two channels carry independent signals. In a quiet room the level is ~-85 dBFS. Talking near the clock gave ~-72 dBFS RMS, and talking louder gave ~-48 to -63 dBFS. 
 
-The PDM mixer controls were compared by recording the same speaker tone with each setting:
+Effect of the PDM mixer controls on a recording of the same speaker tone:
 
 | Setting | Effect |
 |---------|--------|
@@ -243,7 +239,7 @@ The shift raises the signal and the noise equally, so it does not improve the si
 
 The switch is on gpio-500 (AO bank pin 3): `lo` when unmuted, `hi` when muted. The kernel's `gpio_keypad` driver reports it as `KEY_POWER`, see [Buttons and mute switch](#buttons-and-mute-switch).
 
-The switch silences the microphones without help from software. With `cast_shell`, `iot_audio_capture`, `mute_service` and `lenovo_alarm` all stopped, a soft 1 kHz tone from the speaker was recorded three times while the switch was flipped between recordings:
+The switch silences the microphones without help from software. A soft 1 kHz tone from the speaker, recorded with `cast_shell`, `iot_audio_capture`, `mute_service` and `lenovo_alarm` all stopped:
 
 | Switch | 1 kHz level |
 |--------|-------------|
@@ -301,4 +297,4 @@ It is a single channel, so brightness only, no colour. The device tree has one `
 
 ## Real-time clock
 
-There is no battery-backed RTC. The only RTC is `rtc0`, Amlogic's virtual RTC `aml_vrtc` (device tree `init_date = 2015/01/01`), and no RTC chip sits on either I2C bus. It keeps the time across a reboot but not across a power cut; see [stock-firmware.md](stock-firmware.md#time) for the tests.
+There is no battery-backed RTC. The only RTC is `rtc0`, Amlogic's virtual RTC `aml_vrtc` (device tree `init_date = 2015/01/01`), and no RTC chip sits on either I2C bus. It keeps the time across a reboot but not across a power cut; see [stock-firmware.md](stock-firmware.md#time) for the measurements.

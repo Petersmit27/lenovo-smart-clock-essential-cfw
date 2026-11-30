@@ -15,7 +15,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1b8e", ATTR{idProduct}=="c003", MODE="0666"
 
 ## USB burn mode
 
-On a cold boot (power plugged in) U-Boot waits for an Amlogic USB burning tool (`try_auto_burn=update 700 750`) before it boots Linux. The device was visible on USB for about 2 seconds:
+On a cold boot (power plugged in) U-Boot waits for an Amlogic USB burning tool (`try_auto_burn=update 700 750`) before it boots Linux. The device is visible on USB for about 2 seconds:
 
 ```
 usb 6-1: New USB device found, idVendor=1b8e, idProduct=c003, bcdDevice= 0.07
@@ -39,13 +39,13 @@ The device has one interface with two bulk endpoints, `0x81` (in) and `0x02` (ou
 | read memory | `0xc0` (in) | `0x02` | address bits 31-16 / bits 15-0 | up to 64 bytes back |
 | U-Boot command | `0x40` (out) | `0x34` | 0 / 2 | the command line, zero-terminated, shorter than 128 bytes |
 
-After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. Waiting ~1.5 s before reading made the replies reliable. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/unlock` checks values by searching U-Boot's environment in RAM.
+After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. The replies are reliable when read ~1.5 s after the command. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/unlock` checks values by searching U-Boot's environment in RAM.
 
 The bootROM has its own, separate USB mode. According to [haxx.in](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) the eFuses on this clock leave it enabled. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X. Neither is needed for anything here.
 
 ## U-Boot environment
 
-U-Boot 2015.01. The environment can be read from RAM while parked; a copy was found around `0x1ec9e000`-`0x1eca0500`. Relevant variables:
+U-Boot 2015.01. The environment can be read from RAM while parked; a copy lies around `0x1ec9e000`-`0x1eca0500`. Relevant variables:
 
 | Variable | Value / meaning |
 |----------|-----------------|
@@ -74,9 +74,9 @@ build/unlock lock      # factory_mode 1, then reset
 
 Run the command, then unplug and replug the clock's power; the tool catches the window by itself. It runs `setenv factory_mode N` and `saveenv`, and checks that both replied `success`. It then looks for `factory_mode=N` in U-Boot's environment in RAM (around `0x1ec9e000` on this clock) and only then sends `reset`. If any step fails, the clock is left parked and nothing is reset. The RAM check confirms `setenv`, not the copy in flash; the reboot shows whether `saveenv` worked.
 
-The clock used for this research had `factory_mode=1`. Locking and unlocking were tested in both directions with luna-unlock: after locking, adb was gone over USB and TCP and Cast worked normally; after unlocking, adb ran as root again. `cmd/unlock` was tested with `status`, `dump` and `unlock` in one burn-mode session; after `unlock` the clock rebooted with adb as root.
+The clock used for this research came with `factory_mode=1`. Locked (`factory_mode=1`), adb is gone over USB and TCP and Cast works normally; unlocked, adb runs as root. Both directions were verified with luna-unlock. `cmd/unlock` was verified with `status`, `dump` and `unlock`: after `unlock` the clock reboots with adb as root.
 
-The tool retries for 1.5 s when opening the device fails with a permission error, because udev applies the rule's permissions a moment after the device appears; without that, the tool missed the window.
+The tool retries for 1.5 s when opening the device fails with a permission error, because udev applies the rule's permissions a moment after the device appears; without the retry it misses the window.
 
 With `factory_mode=0` the clock boots with:
 

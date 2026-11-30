@@ -15,13 +15,13 @@ Scanned from the LAN with `factory_mode=1`:
 | 8012, 9000, 10001, 10007, 10101/tcp | Cast / Assistant services, not investigated |
 | 5555/tcp | adb, only with `factory_mode=0` |
 
-The scan also showed 21/tcp as open, but that came from the scanning network, not the clock: the same port shows as open on every address, including hosts on the internet. `tcpdump` on the clock shows it answering a connection to port 21 with a reset, the same as for the closed port 23.
+21/tcp can show as open in such a scan, but that comes from the scanning network, not the clock: the same port shows as open on every address, including hosts on the internet. `tcpdump` on the clock shows it answering a connection to port 21 with a reset, the same as for the closed port 23.
 
 ### SSH
 
 `sshd` is Dropbear 2020.80 (`/usr/bin/sshd` -> `dropbearmulti`), started from `init.rc` as `/usr/bin/sshd -G -r /etc/rsa_host_key -F`. This build has a non-standard `-G` option; its `-h` output describes it as "Allow blank password logins".
 
-- With `factory_mode=1` it accepts TCP connections and closes them before sending a banner (`kex_exchange_identification: read: Connection reset by peer`). Confirmed again after relocking the clock.
+- With `factory_mode=1` it accepts TCP connections and closes them before sending a banner (`kex_exchange_identification: read: Connection reset by peer`), also after relocking the clock.
 - With `factory_mode=0` it completes the handshake and logs in as `root` without any password: OpenSSH reports `Authenticated ... using "none"` and `id` returns `uid=0(root)`.
 
 How Dropbear decides between the two is not known (?). Dropbear itself has no such check in the source that Lenovo published, but that source is version 2016.74, older than the binary. The binary reads the Android property `ro.product.release.track`, which the published source does not do.
@@ -58,7 +58,7 @@ MTD device nodes are in `/dev/mtd/` (`mtdN` and read-only `mtdNro`).
 
 `scripts/backup_flash.sh [output dir]` reads every partition with `dd` from the read-only nodes, stages it in `/dev/shm`, pulls it and compares the on-device MD5 and the size. All partitions verify except `mtd0`: the kernel driver returns `read error: No such device` after 1044480 bytes. Read the bootloader through U-Boot if it is ever needed. The device's `nanddump` fails on every partition (`mtd_get_dev_info failed`).
 
-The MD5 comparison only proves the transfer. To check that reads are repeatable, the partitions that are not mounted were read again after a reboot: `tpl`, `misc`, `boot_a`, `boot_b` and `system_b` gave the same MD5 as the backup. `factory` differed, because it is mounted read-write. `system_a`, `factory` and `data` are mounted while they are dumped, so their dumps are not consistent snapshots.
+The MD5 comparison only proves the transfer. Reads are repeatable: read again after a reboot, `tpl`, `misc`, `boot_a`, `boot_b` and `system_b` give the same MD5 as the backup. `factory` differs, because it is mounted read-write. `system_a`, `factory` and `data` are mounted while they are dumped, so their dumps are not consistent snapshots.
 
 Restoring has not been tried. Writing a raw UBI image back needs `flash_erase` and `nandwrite` rather than `dd`, and does not handle bad blocks that have moved since the dump.
 
@@ -124,13 +124,13 @@ The network settings are a standard `wpa_supplicant` configuration in `/data/wif
 
 `sntpd` (started from `init.rc`, not by Cast) sets the clock from `time.google.com` and writes the time of its last sync to `/data/share/sntpd/last_sync`.
 
-- It syncs when it starts: it corrected the time right after boot, and with Cast stopped and the clock set to 2020, restarting it (`stop sntpd; start sntpd`) corrected the time within 2 s.
-- After that it did not correct a wrong time within 3 minutes, so it does not check often, if at all (?).
+- It syncs when it starts: right after boot, and within 2 s of a restart (`stop sntpd; start sntpd`), measured with Cast stopped and the clock set to 2020.
+- After that sync it does not correct a wrong time within 3 minutes, so it does not check often, if at all (?).
 
 The RTC is `aml_vrtc`, a virtual clock without a battery. At boot the kernel sets the system time from it (`aml_vrtc rtc: setting system clock to ...`). It follows the system time: after `settimeofday`, `/sys/class/rtc/rtc0/since_epoch` matched `date +%s`. It keeps the time across a reboot, but not across a power cut:
 
-- After the time was set to 2020 with `date -s` and the clock was rebooted, it booted with the 2020 time until `sntpd` corrected it.
-- After unplugging the power for 10 s, the kernel started at `2015-01-01 00:00:09 UTC`, and `sntpd` set the correct time about 13 s after boot.
+- A reboot keeps the system time, even a wrong one set with `date -s` (2020), until `sntpd` corrects it.
+- After the power is unplugged for 10 s, the kernel starts at `2015-01-01 00:00:09 UTC`, and `sntpd` sets the correct time about 13 s after boot.
 
 So after a power cut the clock shows a wrong time until it is online, which matters if there is no network.
 
@@ -140,7 +140,7 @@ The clock's `date` uses its own format to set the time: `date -s YYYYMMDD.hhmmss
 
 ## Factory reset
 
-A factory reset is handled entirely in userspace, by several services together (from their strings; not tried):
+A factory reset is handled entirely in userspace, by several services together (from their strings):
 
 - `input_service` turns a reset button sequence into `kEventCodeFDR` events (down, up, single click, double click, long press) and writes `/tmp/FDRButtonValue`.
 - `lenovo_alarm` has a handler for it (`aml_fdr_key_handler`, `fdr_alarmkey_flag`), which suggests the alarm button is involved (?).
@@ -149,27 +149,27 @@ A factory reset is handled entirely in userspace, by several services together (
 
 Lenovo's [user manual](https://www.manualslib.com/manual/2036663/Lenovo-Smart-Clock-Essential.html) gives the button sequence: hold the alarm button and the minus button together for 12 seconds. (Holding the alarm button and the plus button for 3 seconds starts Bluetooth pairing.)
 
-This was checked without completing a reset: with `fdr_notify` and Cast stopped, alarm and minus were held for about 5 seconds. As soon as both were down, `input_service` logged `kEventCodeFDR DOWN_EVENT`, then a `REPEATE_EVENT` every second, and `UP_EVENT` on release. `panel_service` timed the press (`button press down`, then `total duration 4400 ms`). Nothing else happened, as expected for a press shorter than 12 seconds.
+The reset, from the logs of a press of about 14 seconds with all stock services running:
 
-A full reset was then done with all stock services running, by holding alarm and minus for about 14 seconds. From the log:
-
-1. `input_service` reports `kEventCodeFDR DOWN_EVENT`, then a `REPEATE_EVENT` every second.
+1. As soon as both buttons are down, `input_service` reports `kEventCodeFDR DOWN_EVENT`, then a `REPEATE_EVENT` every second.
 2. Cast runs the `FDR_COUNTDOWN` animation on the status LEDs.
 3. After exactly 12 seconds `panel_service` logs `total duration 12000 ms` and `trigger FDR reboot`, and sends `EnterRecovery` to `fdr_notify`.
 4. `fdr_notify` raises the reset count (`save fdr_count 6`); Cast runs the `FDR` animation and unregisters the clock from Google's cloud (`reason=REBOOT_FDR`).
 5. The watchdog's reboot service reboots with the recovery command `FDR`.
 6. Early in the next boot the kernel logs `FDR format data`, and the `data` partition is formatted.
 
-The whole reset, including the reboot, took less than a minute. Afterwards:
+The whole reset, including the reboot, takes less than a minute. A shorter press only shows in the logs: with `fdr_notify` and Cast stopped, a press of about 5 seconds gives the `input_service` events of step 1 and `UP_EVENT` on release, and `panel_service` logs `button press down`, then `total duration 4400 ms`. Nothing else happens.
 
-- `/data` and `/cache` were empty (44 KB used). Everything there was gone, including the Wi-Fi settings, Cast's setup and `/data/cfw`.
-- `/system` and `/factory` were untouched, and so was U-Boot's environment: `factory_mode=0` stayed set, and adb still ran as root.
-- `/data/wifi/wpa_supplicant.conf` was the empty template from `/etc/wpa_supplicant.conf.in` (`country=WW`, no network).
-- The time zone had fallen back to `America/Los_Angeles`; the time itself was still correct.
-- The clock was in setup mode: `hostapd` and `dnsmasq` ran a hotspot on `uap0`, presumably for the Google Home app (?).
-- The display showed only `--:--`, even after Wi-Fi was set up over USB and the time was synced. See [Clock face and weather](#clock-face-and-weather).
+After a reset:
 
-Setting up Wi-Fi over USB with `scripts/setup_wifi.sh` then worked: the clock connected while the setup hotspot kept running, `sntpd` synced the time as soon as the network was up, and after a reboot the clock reconnected and the setup hotspot no longer started.
+- `/data` and `/cache` are empty (44 KB used). Everything there is gone, including the Wi-Fi settings, Cast's setup and `/data/cfw`.
+- `/system` and `/factory` are untouched, and so is U-Boot's environment: `factory_mode=0` stays set, and adb still runs as root.
+- `/data/wifi/wpa_supplicant.conf` is the empty template from `/etc/wpa_supplicant.conf.in` (`country=WW`, no network).
+- The time zone falls back to `America/Los_Angeles`; the time itself stays correct.
+- The clock is in setup mode: `hostapd` and `dnsmasq` run a hotspot on `uap0`, presumably for the Google Home app (?).
+- The display shows only `--:--`, even after Wi-Fi is set up over USB and the time is synced. See [Clock face and weather](#clock-face-and-weather).
+
+`scripts/setup_wifi.sh` sets up Wi-Fi over USB on a reset clock: it connects while the setup hotspot keeps running, `sntpd` syncs the time as soon as the network is up, and after a reboot the clock reconnects and the setup hotspot no longer starts.
 
 Once these services are replaced, no button sequence can start a reset. The reset count is kept in `/factory/persist_fdr_count`, which survives a reset.
 
@@ -181,7 +181,7 @@ Once these services are replaced, no button sequence can start a reset. The rese
 - `lenovo_alarm` has a "not set up" state (`AML_NET_NOSETUP`). Its strings show that it then ignores the alarm button (`no net setup ,no response to short alarm key`).
 - The weather comes from the Google Assistant: only `cast_shell` and `libassistant.so` contain weather code. `lenovo_alarm` receives the values as JSON (`weather_current_temp`, `weather_high_temp`, `weather_low_temp`, `weather_unit`, `weather_icon`) and maps the condition to an icon with `/system/etc/gva_weather_icon_map.xls`.
 
-After a factory reset, with Wi-Fi set up over USB but Cast never set up with the Google Home app, the display showed only `--:--`, with no weather. Most likely this is the "not set up" state (?). A clock that is not set up with Google therefore needs its own software to show the time; the display protocol is in [hardware.md](hardware.md#clock-display-tm1652).
+After a factory reset, with Wi-Fi set up over USB but Cast never set up with the Google Home app, the display shows only `--:--` and no weather. Most likely this is the "not set up" state (?). A clock that is not set up with Google therefore needs its own software to show the time; the display protocol is in [hardware.md](hardware.md#clock-display-tm1652).
 
 ## Updates
 
@@ -196,8 +196,8 @@ Replacing Cast stops Google's updates. `ota` has to be stopped or replaced as we
 
 `init.rc` is in the ramdisk, which is part of the encrypted boot image (see [kernel.md](kernel.md)), so it cannot be changed. It does run files from `/system`, though, and those can be changed:
 
-- `exec /usr/bin/wifi_monitor.sh` runs as root near the end of boot. A line added to it ran 11.75 s after boot as `uid=0(root)` (tested, then restored).
-- Services started from `/bin` (that is, `/system/bin`) run as root and are restarted by init when they exit. Killing `ota` started a new `ota` process within 6 s. Replacing `/bin/ota` with our own daemon would both stop Lenovo's updates and give a root daemon that init keeps running.
+- `exec /usr/bin/wifi_monitor.sh` runs as root near the end of boot. A line added to it runs 11.75 s after boot as `uid=0(root)`.
+- Services started from `/bin` (that is, `/system/bin`) run as root and are restarted by init when they exit. init starts a new `ota` process within 6 s of killing it. Replacing `/bin/ota` with our own daemon would both stop Lenovo's updates and give a root daemon that init keeps running.
 - `cast_receiver` runs `/system/chrome/cast_cli` as user `chrome`, not root, so it is not a good hook for a daemon that needs hardware access.
 
 `/system` has 26 MB free (81 % used).

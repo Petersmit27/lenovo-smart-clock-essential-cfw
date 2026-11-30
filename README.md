@@ -25,7 +25,14 @@ If you have one of these clocks lying around:
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 - [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
-- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: settings, web UI, display, time sync, brightness, weather and weather warnings, alarms, buttons, audio, night light, stock services
+- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: building, settings, web UI, display, buttons, alarms, weather, night light
+- [docs/daemon-internals.md](docs/daemon-internals.md): how `clockd` works and how it was verified: time sync, brightness curve, audio, tap detection, alarm scheduling, weather and warning providers, HTTPS, resource use, code map
+
+## Firmware version
+
+Everything here was tested on Cast firmware `1.56.310669` (beta channel, Lenovo build `1.56.3.0.3`, kernel built 2022-06-29). The clock had not received a newer update by 2026, and no newer version could be found online. This is assumed to be the last release. Firmware updates are delivered over the air by Google; Lenovo offers no firmware downloads. A clock with different firmware may behave differently, especially in how root access works.
+
+Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Source Code - Lenovo Smart Clock Essential](https://smartsupport.lenovo.com/us/en/products/smart/smart-home/lenovo-smart-clock-essential/downloads/ds546028) (`lenovo_cd-4n341y_cd-4n341y.1.46.0.0.2_luna_opensource.tar.gz`, 511 MB, SHA-256 `ec3a2e61261180b06748db6d273479722103b397a97674e41a690a6a7d86629f`).
 
 ## Getting root
 
@@ -60,17 +67,17 @@ With root, Wi-Fi can be set up over USB:
 scripts/setup_wifi.sh "<network name>" "<password>" [country code]
 ```
 
-This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It was tested on a factory-reset clock that had never been set up with the Google Home app; the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
+This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
 A factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset).
 
 Without Google's setup, the stock clock face only shows `--:--` and no weather: it waits for Cast to report that the clock is set up, and the weather comes from the Google Assistant. See [docs/stock-firmware.md](docs/stock-firmware.md#clock-face-and-weather).
 
-## Firmware version
+## Clock daemon
 
-Everything here was tested on Cast firmware `1.56.310669` (beta channel, Lenovo build `1.56.3.0.3`, kernel built 2022-06-29). The clock had not received a newer update by 2026, and no newer version could be found online. This is assumed to be the last release. Firmware updates are delivered over the air by Google; Lenovo offers no firmware downloads. A clock with different firmware may behave differently, especially in how root access works.
+`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80, without authentication, shows its status and edits its settings and alarms.
 
-Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Source Code - Lenovo Smart Clock Essential](https://smartsupport.lenovo.com/us/en/products/smart/smart-home/lenovo-smart-clock-essential/downloads/ds546028) (`lenovo_cd-4n341y_cd-4n341y.1.46.0.0.2_luna_opensource.tar.gz`, 511 MB, SHA-256 `ec3a2e61261180b06748db6d273479722103b397a97674e41a690a6a7d86629f`).
+See [docs/daemon.md](docs/daemon.md) to install and use it.
 
 ## Building
 
@@ -83,28 +90,6 @@ adb push build/rawwrite /data/cfw/bin/
 ```
 
 The daemon goes to `/data/cfw/clockd`: `scripts/clockd_push.sh` builds it, installs it and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running).
-
-## Clock daemon
-
-`clockd` replaces the stock clock face and alarm clock. Started by hand over adb, it:
-
-- stops Cast, Google Assistant and the Lenovo services around them, and keeps Wi-Fi, the watchdog, adb and SSH;
-- shows the time in 12- or 24-hour format, the weekday, the alarm icon and the mic muted icon, and `--:--` while the time is not known;
-- syncs the time with its own SNTP client, from the time server set in its settings, the one announced by DHCP, or `pool.ntp.org`, in the time zone set in its settings or the one of the weather location;
-- shows the outside temperature in °C or °F and a weather icon for a place set in its settings, from [Open-Meteo](https://open-meteo.com/), and lights the warning icon while [MeteoAlarm](https://meteoalarm.org/) has a yellow, orange or red weather warning for that place;
-- dims the display along a fixed curve from the light sensor, with an offset and an optional light level below which the display turns off;
-- rings alarms (once, weekdays, weekend, daily or chosen days) with a generated chime through the speaker, rising in volume over 30 s; tapping the clock snoozes, the alarm button dismisses;
-- lets the buttons switch and set the button alarm, change the volume and switch the night light, and can fade the night light in before an alarm as a wake-up light;
-- serves a web UI on port 80 with the time sync state, Wi-Fi signal, weather, weather warnings and live sensor values, a settings page and an alarms page, and offers to set the clock from the browser's time while it has no valid time;
-- keeps its settings and alarms in `/data/cfw/settings.json`, edited in the web UI or with `adb pull` and `adb push`, and picks up changes without a restart.
-
-The web UI is at `http://<address>/`, with the address the clock got from DHCP; the clock does not announce a host name yet. It has no authentication.
-
-It does not start at boot. See [docs/daemon.md](docs/daemon.md).
-
-### Time server
-
-The stock `sntpd` syncs with `time.google.com`, hard-coded. `clockd` stops it and uses the `time_server` setting, or the NTP server announced by DHCP, if any, otherwise `pool.ntp.org` (the [NTP Pool Project](https://www.ntppool.org/), run by volunteers). A local server (a router or Home Assistant) is the most private choice. The clock's `dhcpcd` does not ask for an NTP server, so `clockd` only finds one when the DHCP server sends it unasked; otherwise set `time_server`.
 
 ## Plans
 
@@ -144,7 +129,7 @@ The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to us
 
 ### Further research
 
-- Bluetooth: LE scanning works through the kernel's HCI user channel, without the stock stack, which is the basis for a Bluetooth proxy for Home Assistant. Connections, GATT and A2DP are not tested yet. See [docs/bluetooth.md](docs/bluetooth.md).
+- Bluetooth: LE connections, GATT and A2DP, for a Bluetooth proxy for Home Assistant on top of the LE scanning that already works. See [docs/bluetooth.md](docs/bluetooth.md).
 - Kernel modules for the stock kernel, built from Lenovo's GPL source, in case a driver is ever needed. See [docs/kernel.md](docs/kernel.md).
 
 ## Repository layout
@@ -152,18 +137,11 @@ The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to us
 | Path | Content |
 |------|---------|
 | `docs/` | research notes and hardware documentation |
-| `scripts/backup_flash.sh` | dump and verify every flash partition over adb |
-| `scripts/display_walk.py` | light one display bit at a time with a label, used to map the display |
-| `scripts/led_walk.py` | light one status LED channel at a time with a label |
-| `scripts/setup_wifi.sh` | set up Wi-Fi over adb |
-| `scripts/clockd_push.sh` | build `clockd`, install it in `/data/cfw` and restart it |
-| `cmd/clockd` | the clock daemon and its web UI, see [docs/daemon.md](docs/daemon.md) |
-| `internal/` | packages used by `clockd`: display, buttons, light sensor and brightness, time sync, settings, audio, tap detection, weather |
-| `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode, and read RAM while the clock is parked there |
-| `cmd/rawwrite` | write bytes in a single `write()` call, needed for the status LEDs |
-| `cmd/hciscan` | LE scan through the HCI user channel, prints raw advertising reports |
+| `cmd/clockd`, `internal/` | the clock daemon and its packages, see [docs/daemon-internals.md](docs/daemon-internals.md#code) |
+| `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode |
+| `cmd/rawwrite`, `cmd/hciscan` | small tools for the status LEDs and Bluetooth LE scanning, described in the docs |
+| `scripts/` | `backup_flash.sh` and `setup_wifi.sh` from the steps above; the others are described in the docs |
 | `dumps/` | local dumps, photos and firmware (gitignored, never published) |
-| `tools/` | local clones of third-party tools (gitignored) |
 | `build/` | cross-compiled binaries (gitignored) |
 
 ## Credits

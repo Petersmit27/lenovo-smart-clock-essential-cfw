@@ -53,7 +53,7 @@ The `bt_a2dp` service (`/bin/bt_a2dp SmartClock`) is defined in `init.rc` but no
 (echo register-ble; sleep 1; echo register-le-scanner; sleep 1; echo start-le-scan; sleep 10; echo stop-le-scan; sleep 1) | adb shell bluetooth-cli
 ```
 
-It printed `Scan result: [<address>] - RSSI: <dBm>` about 30 times in 12 s. `start-le-scan -d` adds the raw advertising data (`- Record: <hex>`). Without `register-ble` first, `start-le-scan` fails with `BLE not registered`. `help` lists the other commands (GATT client, advertising, bonding).
+In one room it printed `Scan result: [<address>] - RSSI: <dBm>` about 30 times in 12 s. `start-le-scan -d` adds the raw advertising data (`- Record: <hex>`). Without `register-ble` first, `start-le-scan` fails with `BLE not registered`. `help` lists the other commands (GATT client, advertising, bonding).
 
 Other tools on `/system/bin`: Google's examples `bt-example-a2dp`, `bt-example-a2dp-source`, `bt-example-hf-client`, `bt-example-hf-server`, `bt-example-hid-host`, `bt-example-hr-server` and `bluetooth_stack_test` (not tried).
 
@@ -80,7 +80,7 @@ Cast does not have to be stopped for this, but it uses Bluetooth, so stop it too
 
 `init.rc` defines the same command as the service `brcm_test`, but with `--baudrate 115200`. `start brcm_test` works as well, at the lower speed.
 
-To give the controller back to the stock stack, end `brcm_patchram_plus` and start `bluetoothtbd` again. It loads the firmware itself; no rfkill toggle or reboot is needed. Tested: `bluetooth-cli` reported `ADAPTER_STATE_ON` afterwards.
+To give the controller back to the stock stack, end `brcm_patchram_plus` and start `bluetoothtbd` again. It loads the firmware itself; no rfkill toggle or reboot is needed (`bluetooth-cli` then reports `ADAPTER_STATE_ON`).
 
 ### LE scanning
 
