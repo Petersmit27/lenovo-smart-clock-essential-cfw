@@ -90,7 +90,8 @@ func (w *webUI) apply(r request) []string {
 	return <-r.done
 }
 
-func render(rw http.ResponseWriter, page string, data any) {
+func render(rw http.ResponseWriter, page string, data map[string]any) {
+	data["Page"] = page
 	if err := pages[page].Execute(rw, data); err != nil {
 		log.Printf("web UI: %s: %v", page, err)
 	}
@@ -98,7 +99,12 @@ func render(rw http.ResponseWriter, page string, data any) {
 
 type row struct{ ID, Label, Value string }
 
-func (w *webUI) rows() []row {
+type statusCard struct {
+	Title, Icon string
+	Rows        []row
+}
+
+func (w *webUI) statusCards() []statusCard {
 	st := w.status.Load()
 	now := time.Now().In(st.Settings.Zone)
 	layout := "Mon 2 Jan 2006 15:04:05"
@@ -129,22 +135,32 @@ func (w *webUI) rows() []row {
 	if st.NightLight > 0 {
 		light = strconv.Itoa(st.NightLight)
 	}
-	return []row{
-		{"time", "Time", clock},
-		{"sync", "Last sync", lastSync},
-		{"zone", "Time zone", zone + now.Format(" (MST, UTC-07:00)")},
-		{"wifi", "Wi-Fi signal", wifiSignal()},
-		{"ha", "Home Assistant", "not set up"},
-		{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
-		{"proximity", "Proximity", readSysfs(w.sensor, "in_proximity_raw")},
-		{"accel", "Accelerometer", strings.NewReplacer("= ", " ", "=", " ", ";", ", ").Replace(readSysfs(w.accel, "axis_data"))},
-		{"buttons", "Buttons down", w.buttonsDown()},
-		{"mute", "Mute switch", onOff(st.Muted)},
-		{"nightlight", "Night light", light},
-		{"alarm", "Alarm", ring},
-		{"location", "Location", locationText(st.Settings)},
-		{"weather", "Weather", weatherText(st, time.Now())},
-		{"alerts", "Weather alerts", alertsText(st, time.Now())},
+	return []statusCard{
+		{"Clock", "clock", []row{
+			{"time", "Time", clock},
+			{"sync", "Last sync", lastSync},
+			{"zone", "Time zone", zone + now.Format(" (MST, UTC-07:00)")},
+		}},
+		{"Network", "wifi", []row{
+			{"wifi", "Wi-Fi signal", wifiSignal()},
+			{"ha", "Home Assistant", "not set up"},
+		}},
+		{"Sensors", "sensors", []row{
+			{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
+			{"proximity", "Proximity", readSysfs(w.sensor, "in_proximity_raw")},
+			{"accel", "Accelerometer", strings.NewReplacer("= ", " ", "=", " ", ";", ", ").Replace(readSysfs(w.accel, "axis_data"))},
+			{"buttons", "Buttons down", w.buttonsDown()},
+			{"mute", "Mute switch", onOff(st.Muted)},
+		}},
+		{"Alarm and light", "bell", []row{
+			{"nightlight", "Night light", light},
+			{"alarm", "Alarm", ring},
+		}},
+		{"Weather", "cloud", []row{
+			{"location", "Location", locationText(st.Settings)},
+			{"weather", "Weather", weatherText(st, time.Now())},
+			{"alerts", "Weather alerts", alertsText(st, time.Now())},
+		}},
 	}
 }
 
@@ -153,13 +169,15 @@ func (w *webUI) statusPage(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *webUI) renderStatus(rw http.ResponseWriter, problems []string) {
-	render(rw, "status", map[string]any{"Rows": w.rows(), "Invalid": !w.status.Load().Valid, "Errors": problems})
+	render(rw, "status", map[string]any{"Cards": w.statusCards(), "Invalid": !w.status.Load().Valid, "Errors": problems})
 }
 
 func (w *webUI) statusJSON(rw http.ResponseWriter, r *http.Request) {
 	values := map[string]string{}
-	for _, row := range w.rows() {
-		values[row.ID] = row.Value
+	for _, c := range w.statusCards() {
+		for _, row := range c.Rows {
+			values[row.ID] = row.Value
+		}
 	}
 	rw.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(rw).Encode(values)
@@ -178,26 +196,44 @@ func (w *webUI) setTime(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, "/", http.StatusSeeOther)
 }
 
+// A read-only card or field is shown disabled and left out of the change.
+type card struct {
+	Title, Icon string
+	ReadOnly    bool
+	Fields      []field
+}
+
 type field struct {
 	Key, Label, Type, Hint string
 	Options                []string
+	ReadOnly               bool
 }
 
-var settingFields = []field{
-	{"time_format", "Time format", "select", "", []string{"24h", "12h"}},
-	{"time_zone", "Time zone", "text", "IANA name such as Europe/Amsterdam; empty uses the location's zone, or the system zone", nil},
-	{"time_server", "Time server", "text", "host name or address; empty uses the one from DHCP, or pool.ntp.org", nil},
-	{"location", "Location", "text", "", nil},
-	{"temperature_unit", "Temperature unit", "select", "", []string{"C", "F"}},
-	{"weather_alerts", "Weather alerts", "select", "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", []string{"auto", "on", "off"}},
-	{"brightness_offset", "Brightness offset", "number", "-9 to 9 steps", nil},
-	{"display_off_below_lux", "Display off below", "decimal", "lux; 0 keeps the display on", nil},
-	{"volume", "Volume", "number", "1 to 10", nil},
-	{"snooze_minutes", "Snooze", "number", "minutes, 1 to 60", nil},
-	{"ring_timeout_minutes", "Stop ringing after", "number", "minutes, 1 to 120", nil},
-	{"night_light_level", "Night light level", "number", "1 to 255, for the play button", nil},
-	{"wake_light", "Wake-up light", "checkbox", "fade the night light in before each alarm", nil},
-	{"wake_light_minutes", "Wake-up light fade", "number", "minutes, 1 to 120", nil},
+var settingCards = []card{
+	{Title: "Clock", Icon: "clock", Fields: []field{
+		{Key: "time_format", Label: "Time format", Type: "select", Options: []string{"24h", "12h"}},
+		{Key: "time_zone", Label: "Time zone", Type: "text", Hint: "IANA name such as Europe/Amsterdam; empty uses the location's zone, or the system zone"},
+		{Key: "time_server", Label: "Time server", Type: "text", Hint: "host name or address; empty uses the one from DHCP, or pool.ntp.org"},
+	}},
+	{Title: "Display", Icon: "display", Fields: []field{
+		{Key: "brightness_offset", Label: "Brightness offset", Type: "number", Hint: "-9 to 9 steps"},
+		{Key: "display_off_below_lux", Label: "Display off below", Type: "decimal", Hint: "lux; 0 keeps the display on"},
+	}},
+	{Title: "Alarm sound", Icon: "bell", Fields: []field{
+		{Key: "volume", Label: "Volume", Type: "number", Hint: "1 to 10"},
+		{Key: "snooze_minutes", Label: "Snooze", Type: "number", Hint: "minutes, 1 to 60"},
+		{Key: "ring_timeout_minutes", Label: "Stop ringing after", Type: "number", Hint: "minutes, 1 to 120"},
+	}},
+	{Title: "Night light", Icon: "lamp", Fields: []field{
+		{Key: "night_light_level", Label: "Night light level", Type: "number", Hint: "1 to 255, for the play button"},
+		{Key: "wake_light", Label: "Wake-up light", Type: "checkbox", Hint: "fade the night light in before each alarm"},
+		{Key: "wake_light_minutes", Label: "Wake-up light fade", Type: "number", Hint: "minutes, 1 to 120"},
+	}},
+	{Title: "Weather", Icon: "cloud", Fields: []field{
+		{Key: "location", Label: "Location", Type: "text", Hint: "place name, optionally with a country code: Utrecht, NL"},
+		{Key: "temperature_unit", Label: "Temperature unit", Type: "select", Options: []string{"C", "F"}},
+		{Key: "weather_alerts", Label: "Weather alerts", Type: "select", Hint: "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", Options: []string{"auto", "on", "off"}},
+	}},
 }
 
 func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
@@ -207,8 +243,12 @@ func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		r.ParseForm()
 		changes := map[string]string{}
-		for _, f := range settingFields {
-			changes[f.Key] = r.PostForm.Get(f.Key)
+		for _, c := range settingCards {
+			for _, f := range c.Fields {
+				if !c.ReadOnly && !f.ReadOnly {
+					changes[f.Key] = r.PostForm.Get(f.Key)
+				}
+			}
 		}
 		problems = w.apply(request{change: func(s settings.Settings) (settings.Settings, []string) { return settings.Apply(s, changes) }})
 		if problems != nil {
@@ -218,13 +258,8 @@ func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
 			values, saved = settings.Values(w.status.Load().Settings), true
 		}
 	}
-	fields := slices.Clone(settingFields)
-	for i := range fields {
-		if fields[i].Key == "location" {
-			fields[i].Hint = "place name, optionally with a country code: Utrecht, NL. " + locationText(w.status.Load().Settings)
-		}
-	}
-	render(rw, "settings", map[string]any{"Fields": fields, "Values": values, "Errors": problems, "Saved": saved})
+	notes := map[string]string{"location": locationText(w.status.Load().Settings)}
+	render(rw, "settings", map[string]any{"Cards": settingCards, "Values": values, "Notes": notes, "Errors": problems, "Saved": saved})
 }
 
 type slotView struct {

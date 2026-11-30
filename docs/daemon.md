@@ -76,7 +76,19 @@ There is no authentication: anyone on the network can change the settings and al
 | Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
 
-The status page shows the time and whether it is valid, the last sync, the time zone, the Wi-Fi signal, the light level and brightness, the proximity and accelerometer readings, the buttons held, the mute switch, the night light, the ringing or snoozed alarm, the location, the weather and the weather warnings. `/status.json` gives the same values as JSON. Where each value comes from is in [Web UI](daemon-internals.md#web-ui). Below the values the page names Open-Meteo and MeteoAlarm as the sources of the weather and the warnings, with their licence, CC BY 4.0.
+Each page groups its values into cards, in one column on a phone and two on a wide screen. The settings page has one form with one Save button below the cards:
+
+| Card | Settings |
+|------|----------|
+| Clock | `time_format`, `time_zone`, `time_server` |
+| Display | `brightness_offset`, `display_off_below_lux` |
+| Alarm sound | `volume`, `snooze_minutes`, `ring_timeout_minutes` |
+| Night light | `night_light_level`, `wake_light`, `wake_light_minutes` |
+| Weather | `location`, `temperature_unit`, `weather_alerts` |
+
+On the alarms page each slot is a card with its time, a switch for on or off, and one chip per weekday that is filled while it is ticked; the number of slots and the Save button are below the cards. The `wake_light` setting is a switch. A saved form shows "Saved." at the bottom of the screen for a few seconds. The colours follow the browser's light or dark mode, and the animations other than that message are left out when the browser asks for reduced motion.
+
+The status page shows, in the cards Clock, Network, Sensors, Alarm and light, and Weather: the time and whether it is valid, the last sync, the time zone; the Wi-Fi signal and Home Assistant; the light level and brightness, the proximity and accelerometer readings, the buttons held, the mute switch; the night light, the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. `/status.json` gives the same values as JSON. Where each value comes from is in [Web UI](daemon-internals.md#web-ui). Below the values the page names Open-Meteo and MeteoAlarm as the sources of the weather and the warnings, with their licence, CC BY 4.0.
 
 A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. The settings page keeps what was entered; the alarms page shows the saved alarms again. An accepted form is saved to the settings file, applied at once and [logged](daemon-internals.md#web-ui). The settings page changes only the keys it shows and the alarms page only the alarms. Each form sends every field it shows, so a change made with the buttons after the page was loaded (the volume, the button alarm) is overwritten when the form is saved. On the alarms page an alarm with no weekday ticked rings once; slots added by raising the number of alarms start at 07:00, off.
 

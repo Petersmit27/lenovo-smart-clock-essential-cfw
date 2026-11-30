@@ -1,21 +1,29 @@
 {{define "title"}}Status{{end}}
 {{define "content"}}
-<table>
-{{range .Rows}}<tr><th>{{.Label}}</th><td id="{{.ID}}">{{.Value}}</td></tr>
-{{end}}</table>
-<p><small>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>, weather warnings by <a href="https://meteoalarm.org/">MeteoAlarm</a>, both under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></p>
+<div class="cards">
 {{if .Invalid}}
-<form method="post" action="/set-time" onsubmit="this.unix_ms.value = Date.now()">
+<form class="card" method="post" action="/set-time" onsubmit="this.unix_ms.value = Date.now()">
 <input type="hidden" name="unix_ms">
 <p>The clock does not know the time. Without a time server it can take the time from this browser.</p>
 <button>Set the clock to this browser's time</button>
 </form>
 {{end}}
+{{range .Cards}}<section class="card">
+<h2>{{template "icon" .Icon}}{{.Title}}</h2>
+<dl>{{range .Rows}}<dt>{{.Label}}</dt><dd id="{{.ID}}">{{.Value}}</dd>{{end}}</dl>
+</section>
+{{end}}</div>
+<p><small>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>, weather warnings by <a href="https://meteoalarm.org/">MeteoAlarm</a>, both under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></p>
 <script>
 setInterval(async () => {
-  const response = await fetch("/status.json");
-  const values = await response.json();
-  for (const id in values) document.getElementById(id).textContent = values[id];
+  const values = await (await fetch("/status.json")).json();
+  for (const id in values) {
+    const value = document.getElementById(id);
+    if (value.textContent === values[id]) continue;
+    value.textContent = values[id];
+    value.classList.add("changed");
+    setTimeout(() => value.classList.remove("changed"), 400);
+  }
 }, 2000);
 </script>
 {{end}}

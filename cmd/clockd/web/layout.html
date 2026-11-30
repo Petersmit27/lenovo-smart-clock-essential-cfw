@@ -5,33 +5,84 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title"}} - clock</title>
 <style>
-body { font: 16px/1.4 system-ui, sans-serif; max-width: 40em; margin: 0 auto; padding: 0 1em 2em; color: #222; background: #fff; }
-nav { display: flex; gap: 1.2em; padding: .8em 0; border-bottom: 1px solid #ccc; margin-bottom: 1em; }
-nav a { color: #046; text-decoration: none; }
-th { text-align: left; font-weight: normal; color: #555; padding-right: 1em; vertical-align: top; }
-td, th { padding-bottom: .3em; }
-label { display: block; margin-top: .8em; }
-input[type=text], input[type=number], select { font: inherit; width: 100%; max-width: 20em; box-sizing: border-box; padding: .2em; }
-input[type=time] { font: inherit; }
-small { display: block; color: #666; }
-fieldset { border: 1px solid #ccc; margin: 0 0 1em; }
-fieldset label { display: inline-block; margin: .3em .8em 0 0; }
-button { font: inherit; margin-top: 1em; padding: .3em 1em; }
-.error { color: #a00; }
-.saved { color: #060; }
-@media (prefers-color-scheme: dark) {
-  body { color: #ddd; background: #111; }
-  nav a { color: #8bf; }
-  th, small { color: #999; }
-  .error { color: #f77; }
-  .saved { color: #7d7; }
+:root {
+  color-scheme: light dark;
+  --bg: #f3f4f6; --card: #e3e5e8; --text: #1b1c1e; --muted: #5a5f65;
+  --primary: #4a5056; --on-primary: #fff; --line: #868b91; --error: #b3261e;
 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121315; --card: #212326; --text: #e3e4e6; --muted: #a3a8ae;
+    --primary: #c4c9cf; --on-primary: #24282c; --line: #747a80; --error: #f2b8b5;
+  }
+}
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
+nav { display: flex; gap: 4px; padding: 8px; background: var(--card); position: sticky; top: 0; z-index: 1; }
+nav a { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 500; transition: background-color .2s, color .2s; }
+nav a[aria-current] { background: var(--primary); color: var(--on-primary); }
+main { max-width: 60em; margin: 0 auto; padding: 8px 16px 96px; }
+h1 { font-size: 2.25rem; font-weight: 400; margin: 16px 0 20px; }
+h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 500; margin: 0 0 8px; }
+.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cards { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 46em) { .cards { grid-template-columns: 1fr 1fr; } }
+.card { background: var(--card); border: 0; border-radius: 20px; padding: 20px; margin: 0; min-width: 0; animation: fade .4s both; }
+.card:nth-child(n+2) { animation-delay: 60ms; }
+.card:nth-child(n+3) { animation-delay: 120ms; }
+.card:nth-child(n+4) { animation-delay: 180ms; }
+.card:nth-child(n+5) { animation-delay: 240ms; }
+@keyframes fade { from { opacity: 0; } }
+label { display: block; margin: 16px 0 6px; font-weight: 500; }
+input:not([type=checkbox]), select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
+input:focus-visible, select:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+small { display: block; margin-top: 4px; color: var(--muted); font-size: .875rem; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 16px 0 0; }
+.row label { margin: 0; }
+.row input:not([type=checkbox]) { width: auto; }
+.switch { appearance: none; position: relative; flex: none; width: 52px; height: 32px; margin: 0; border: 2px solid var(--line); border-radius: 16px; background: var(--bg); cursor: pointer; transition: background-color .2s, border-color .2s; }
+.switch::before { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--line); transition: transform .2s, background-color .2s; }
+.switch:checked { background: var(--primary); border-color: var(--primary); }
+.switch:checked::before { transform: translateX(20px) scale(1.5); background: var(--on-primary); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chip { position: relative; margin: 0; font-weight: 500; }
+.chip input { position: absolute; opacity: 0; }
+.chip span { display: block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; transition: background-color .2s, color .2s, border-color .2s; }
+.chip input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.chip input:focus-visible + span, .switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+button { font: inherit; font-weight: 500; margin-top: 24px; padding: 12px 32px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); cursor: pointer; transition: transform .1s; }
+button:active { transform: scale(.95); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: background-color .4s; }
+.changed { background: color-mix(in srgb, var(--primary) 30%, transparent); }
+.error { color: var(--error); font-weight: 500; }
+.snack { position: fixed; left: 50%; bottom: 24px; margin: 0; padding: 14px 24px; border-radius: 8px; background: var(--text); color: var(--bg); transform: translateX(-50%); animation: snack 4s forwards; }
+@keyframes snack { from { opacity: 0; } 8%, 85% { opacity: 1; } to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { :not(.snack), ::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<nav><a href="/">Status</a><a href="/settings">Settings</a><a href="/alarms">Alarms</a></nav>
+<svg hidden>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-display" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 22h4"/></symbol>
+<symbol id="i-lamp" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M9 15c0-2-3-3-3-7a6 6 0 0 1 12 0c0 4-3 5-3 7z"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 19h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 19z"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h0"/></symbol>
+<symbol id="i-sensors" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+<symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+</svg>
+<nav>
+<a href="/"{{if eq .Page "status"}} aria-current="page"{{end}}>{{template "icon" "sensors"}}Status</a>
+<a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{template "icon" "tune"}}Settings</a>
+<a href="/alarms"{{if eq .Page "alarms"}} aria-current="page"{{end}}>{{template "icon" "bell"}}Alarms</a>
+</nav>
+<main>
+<h1>{{template "title"}}</h1>
 {{range .Errors}}<p class="error">{{.}}</p>{{end}}
-{{if .Saved}}<p class="saved">Saved.</p>{{end}}
+{{if .Saved}}<p class="snack" role="status">Saved.</p>{{end}}
 {{template "content" .}}
+</main>
 </body>
 </html>
+{{define "icon"}}<svg class="i" aria-hidden="true"><use href="#i-{{.}}"/></svg>{{end}}

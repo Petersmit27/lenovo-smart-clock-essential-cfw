@@ -1,15 +1,16 @@
 {{define "title"}}Alarms{{end}}
 {{define "content"}}
 <form method="post" action="/alarms">
-{{range .Slots}}
-<fieldset>
-<legend>Alarm {{.Number}}{{if eq .Number 1}} (the buttons set this one){{end}}</legend>
-<label>Time <input type="time" name="t{{.Number}}" value="{{.Time}}" required></label>
-<label><input type="checkbox" name="on{{.Number}}"{{if .Enabled}} checked{{end}}> On</label><br>
-{{$n := .Number}}{{range .Days}}<label><input type="checkbox" name="d{{$n}}" value="{{.Name}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>{{end}}
+<div class="cards">
+{{range .Slots}}<section class="card">
+<h2>{{template "icon" "bell"}}Alarm {{.Number}}</h2>
+{{if eq .Number 1}}<small>The buttons set this one.</small>{{end}}
+<label class="row">Time <input type="time" name="t{{.Number}}" value="{{.Time}}" required></label>
+<label class="row">On <input class="switch" type="checkbox" name="on{{.Number}}"{{if .Enabled}} checked{{end}}></label>
+<div class="chips">{{$n := .Number}}{{range .Days}}<label class="chip"><input type="checkbox" name="d{{$n}}" value="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div>
 <small>No day ticked: rings once, then switches off.</small>
-</fieldset>
-{{end}}
+</section>
+{{end}}</div>
 <label for="slots">Number of alarms</label>
 <input type="number" id="slots" name="slots" value="{{.Count}}" min="1" max="{{.Max}}">
 <small>1 to {{.Max}}. New alarms start at 07:00, off.</small>

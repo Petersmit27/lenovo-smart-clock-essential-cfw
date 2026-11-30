@@ -145,7 +145,7 @@ func TestStatusPage(t *testing.T) {
 	rw := httptest.NewRecorder()
 	ui.statusPage(rw, httptest.NewRequest("GET", "/", nil))
 	body := rw.Body.String()
-	if !strings.Contains(body, `<td id="time">not valid`) || !strings.Contains(body, `action="/set-time"`) {
+	if !strings.Contains(body, `<dd id="time">not valid`) || !strings.Contains(body, `action="/set-time"`) {
 		t.Errorf("%s", body)
 	}
 }
@@ -174,5 +174,43 @@ func TestCrossOriginAndMethods(t *testing.T) {
 		if rw.Code != c.want {
 			t.Errorf("%s %s from %q: %d, want %d", c.method, c.path, c.origin, rw.Code, c.want)
 		}
+	}
+}
+
+func TestCardTitles(t *testing.T) {
+	ui := testUI(t, true)
+	var settingTitles, statusTitles []string
+	for _, c := range settingCards {
+		settingTitles = append(settingTitles, c.Title)
+	}
+	for _, c := range ui.statusCards() {
+		statusTitles = append(statusTitles, c.Title)
+	}
+	for _, page := range []struct {
+		handler http.HandlerFunc
+		titles  []string
+	}{
+		{ui.statusPage, statusTitles},
+		{ui.settingsPage, settingTitles},
+		{ui.alarmsPage, []string{"Alarm 1"}},
+	} {
+		rw := httptest.NewRecorder()
+		page.handler(rw, httptest.NewRequest("GET", "/", nil))
+		for _, title := range page.titles {
+			if !strings.Contains(rw.Body.String(), `</svg>`+title+`</h2>`) {
+				t.Errorf("card %q missing", title)
+			}
+		}
+	}
+}
+
+func TestReadOnlyCard(t *testing.T) {
+	ui := testUI(t, true)
+	settingCards[0].ReadOnly = true
+	defer func() { settingCards[0].ReadOnly = false }()
+	rw := post(ui.settingsPage, "/settings", settingsForm(map[string]string{"time_format": "12h", "volume": "3"}))
+	s := ui.status.Load().Settings
+	if s.TimeFormat != "24h" || s.Volume != 3 || !strings.Contains(rw.Body.String(), `<fieldset class="card" disabled>`) {
+		t.Errorf("%+v\n%s", s, rw.Body)
 	}
 }

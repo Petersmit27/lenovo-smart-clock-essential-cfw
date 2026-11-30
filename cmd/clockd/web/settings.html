@@ -1,14 +1,19 @@
 {{define "title"}}Settings{{end}}
 {{define "content"}}
 <form method="post" action="/settings">
+<div class="cards">
+{{range .Cards}}<fieldset class="card"{{if .ReadOnly}} disabled{{end}}>
+<h2>{{template "icon" .Icon}}{{.Title}}</h2>
 {{range .Fields}}{{$value := index $.Values .Key}}
-{{if eq .Type "checkbox"}}<label><input type="checkbox" name="{{.Key}}"{{if eq $value "true"}} checked{{end}}> {{.Label}}</label>
+{{if eq .Type "checkbox"}}<div class="row"><label for="{{.Key}}">{{.Label}}</label><input class="switch" type="checkbox" {{template "attrs" .}}{{if eq $value "true"}} checked{{end}}></div>
 {{else}}<label for="{{.Key}}">{{.Label}}</label>
-{{if eq .Type "select"}}<select id="{{.Key}}" name="{{.Key}}">{{range .Options}}<option{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select>
-{{else if eq .Type "decimal"}}<input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{$value}}">
-{{else}}<input type="{{.Type}}" id="{{.Key}}" name="{{.Key}}" value="{{$value}}">
-{{end}}{{end}}<small>{{.Hint}}</small>
-{{end}}
+{{if eq .Type "select"}}<select {{template "attrs" .}}>{{range .Options}}<option{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select>
+{{else if eq .Type "decimal"}}<input type="number" step="any" {{template "attrs" .}} value="{{$value}}">
+{{else}}<input type="{{.Type}}" {{template "attrs" .}} value="{{$value}}">
+{{end}}{{end}}{{with .Hint}}<small>{{.}}</small>{{end}}{{with index $.Notes .Key}}<small>{{.}}</small>{{end}}
+{{end}}</fieldset>
+{{end}}</div>
 <button>Save</button>
 </form>
 {{end}}
+{{define "attrs"}}id="{{.Key}}" name="{{.Key}}"{{if .ReadOnly}} disabled{{end}}{{end}}

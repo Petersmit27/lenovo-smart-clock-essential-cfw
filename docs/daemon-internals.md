@@ -20,6 +20,8 @@ A named time zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when 
 
 Port 80 is free once Cast is stopped. With `clockd` running, `netstat -tlnp` on the clock shows `clockd` on port 80, SSH on 22 and adb on 5555 listening on the network.
 
+The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in the binary with the templates: about 55 lines of CSS with the colours as custom properties, and eight stroke icons as SVG `<symbol>`s, drawn for this project; the wifi, display and lamp icons follow [Lucide](https://lucide.dev/) (ISC licence). The cards and fields come from `settingCards` and `statusCards` in `cmd/clockd/web.go`; a card or field with `ReadOnly` set is shown disabled and left out of the change when the form is saved. The status page script compares each refreshed value with the one shown and adds the class `changed` for 400 ms when it differs, which a CSS transition turns into a short highlight.
+
 | Status row | Source |
 |------------|--------|
 | Time | the system time in the set time zone, marked "not valid" until the time is [valid](#time-validity) |
