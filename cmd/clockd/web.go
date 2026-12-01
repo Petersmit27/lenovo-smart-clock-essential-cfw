@@ -271,6 +271,7 @@ func (w *webUI) statusCards() []statusCard {
 			{"ha", "Home Assistant", "not set up"},
 			{"hotspot", "Setup hotspot", onOff(st.Setup)},
 			{"codes", "Wrong codes", wrongCodesText(w.login.wrongCount())},
+			{"access", "Developer access", developerAccessText(st.Settings.DeveloperAccess)},
 		}},
 		{"Sensors", "sensors", []row{
 			{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
@@ -364,6 +365,9 @@ var settingCards = []card{
 		{Key: "location", Label: "Location", Type: "text", Hint: "place name, optionally with a country code: Utrecht, NL"},
 		{Key: "temperature_unit", Label: "Temperature unit", Type: "select", Options: []string{"C", "F"}},
 		{Key: "weather_alerts", Label: "Weather alerts", Type: "select", Hint: "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", Options: []string{"auto", "on", "off"}},
+	}},
+	{Title: "Developer access", Icon: "terminal", Fields: []field{
+		{Key: "developer_access", Label: "Developer access", Type: "checkbox", Hint: "opens adb as root on port 5555 and a root shell over SSH on port 22 to everyone on the network, without a password; adb over USB stays on"},
 	}},
 }
 
@@ -495,6 +499,13 @@ func wrongCodesText(n int) string {
 		return "none since the last login"
 	}
 	return fmt.Sprintf("%d since the last login", n)
+}
+
+func developerAccessText(on bool) string {
+	if on {
+		return "on: adb and SSH open on the network"
+	}
+	return "off: adb over USB only"
 }
 
 func signalWord(dBm int) string {

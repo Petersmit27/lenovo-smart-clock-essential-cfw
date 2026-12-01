@@ -21,7 +21,7 @@ The script builds `clockd` and installs:
 | `/system/bin/ota` | the start script, `scripts/clockd_start.sh` |
 | `/system/bin/ota.orig` | Lenovo's updater, the original `/system/bin/ota` |
 
-`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). The script refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
+`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). The script refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed. Over adb on the network the script refuses to run while [developer access](#developer-access) is off on the clock, which it is before the first install: use USB for that.
 
 The stock services still start at every boot, and `clockd` stops them: for the first seconds after boot the stock clock face shows, then `clockd`'s.
 
@@ -45,9 +45,21 @@ The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two step
 
 Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
+## Developer access
+
+Root access (`factory_mode=0`, see [access.md](access.md)) opens two doors on the network: adb as root on port 5555, and a root shell over SSH on port 22. Both take anyone on the network, without a password. `clockd` keeps both closed unless the setting `developer_access` is on. It is off by default and after a [reset](#reset-and-setup-hotspot). adb over USB works either way (?, not tried: no USB cable). With the setting off, the ways in are the web UI and adb over USB.
+
+The switch is the Developer access card on the Settings page of the [web UI](#web-ui). The Network card of the Status page shows the state: "off: adb over USB only" or "on: adb and SSH open on the network". Switching it on opens adb over the network and SSH within about 2 seconds. Switching it off closes them within a second. Open adb and SSH sessions end, over USB too; adb over USB is back a few seconds later (?, not tried). While the setting is on, both doors are open on the setup hotspot as well, whenever it runs (?).
+
+- The first start of a `clockd` with this setting on a clock that ran an older build closes adb over the network, because the setting is not in the file yet and so off. To open it again: log in to the web UI, switch Developer access on under Settings and save. That takes about a minute and needs no cable.
+- While `clockd` is not running, adb over the network is open: the stock `adbd` takes port 5555 back within seconds, so during the restart after an [update](#updates), after a crash, and after `scripts/uninstall_clockd.sh`. SSH stays closed until the next reboot starts `sshd` again. When `clockd` starts with the setting off, it restarts `adbd`, which drops adb sessions over USB for a moment (?).
+- `scripts/clockd_push.sh` and `scripts/install_clockd.sh` refuse to run over adb on the network while the setting is off on the clock, because the `clockd` they start would cut that connection. Over USB they work in both states (?, not tried: no USB cable).
+
+How the port is kept from `adbd` is in [Developer access](daemon-internals.md#developer-access).
+
 ## Building and running
 
-`scripts/clockd_push.sh` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background:
+`scripts/clockd_push.sh` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background; over adb on the network this works only while [developer access](#developer-access) is on. With `clockd` installed, it stops `ota_service` before that start and starts it again after, so that the start script does not start the binary first, without the arguments:
 
 ```
 scripts/clockd_push.sh            # normal logging
@@ -92,6 +104,7 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `location_query`, `location_place`, `location_latitude`, `location_longitude`, `location_country`, `location_time_zone` | string, number | `""`, `0` | written by `clockd`: the `location` text that was resolved, the place it was resolved to, its coordinates, ISO country code and time zone |
 | `temperature_unit` | string | `"C"` | `"C"` or `"F"` |
 | `weather_alerts` | string | `"auto"` | the warning icon for MeteoAlarm warnings: `"on"`, `"off"`, or `"auto"`, which is on for a location in the Netherlands and off elsewhere |
+| `developer_access` | boolean | `false` | adb as root on port 5555 and a root shell over SSH on port 22, open to the network; see [Developer access](#developer-access) |
 
 Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
@@ -131,10 +144,11 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 | Alarm sound | `volume`, `snooze_minutes`, `ring_timeout_minutes` |
 | Night light | `night_light_level`, `wake_light`, `wake_light_minutes` |
 | Weather | `location`, `temperature_unit`, `weather_alerts` |
+| Developer access | `developer_access` |
 
 On the alarms page each slot is a card with a switch for on or off in the top right corner, the time, and a row of seven chips, one per weekday, that are filled while ticked; the number of slots and the Save button are below the cards. The `wake_light` setting is a switch. A saved form shows "Saved." at the bottom of the screen, above the cards, for a few seconds. The colours follow the browser's light or dark mode, and the animations other than that message are left out when the browser asks for reduced motion.
 
-The status page has the cards Clock, Network, Sensors, Alarm and light, and Weather. They show the time and whether it is valid, the last sync and the time zone; the Wi-Fi signal, Home Assistant, the setup hotspot and the count of wrong login codes since the last login; the light level and brightness, the proximity and accelerometer readings, the buttons held and the mute switch; the night light and the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. Three readings get a word after the number:
+The status page has the cards Clock, Network, Sensors, Alarm and light, and Weather. They show the time and whether it is valid, the last sync and the time zone; the Wi-Fi signal, Home Assistant, the setup hotspot, the count of wrong login codes since the last login and whether developer access is on; the light level and brightness, the proximity and accelerometer readings, the buttons held and the mute switch; the night light and the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. Three readings get a word after the number:
 
 | Row | Word |
 |-----|------|
@@ -157,7 +171,7 @@ The pages need a login, which proves that the person at the browser can see the 
 - Only a page load by a browser shows a code at once. Any other request, such as `curl`, a network scanner or an older browser without the `Sec-Fetch-Dest` header, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes; the limit of 10 codes per hour bounds that.
 - Logins survive a restart and an update: they are kept in `/data/cfw/sessions.json`, with the count of wrong codes. A [reset](#reset-and-setup-hotspot) logs every browser out.
 
-What the login does and does not cover: on the network, the only page reachable without a login is the Login page; everything else, the status values included, needs one. A form post that a browser sends from another web site is refused (HTTP 403), so a web page cannot change the clock through a visitor's browser. The pages are plain HTTP, so the code and the login cookie cross the Wi-Fi network without encryption of their own; someone who can read that network's traffic could take them. With root access enabled (`factory_mode=0`), adb as root on port 5555 and passwordless root over SSH are open on the network with no login at all (see [access.md](access.md)); the web UI login does not close them. While the [setup hotspot](#reset-and-setup-hotspot) runs, anyone in range can join it; on the hotspot the clock serves only the Login and Wi-Fi pages, with the code on the display the whole time, so whoever can join the hotspot and see the display can set the clock's network, which is what the hotspot is for.
+What the login does and does not cover: on the network, the only page reachable without a login is the Login page; everything else, the status values included, needs one. A form post that a browser sends from another web site is refused (HTTP 403), so a web page cannot change the clock through a visitor's browser. The pages are plain HTTP, so the code and the login cookie cross the Wi-Fi network without encryption of their own; someone who can read that network's traffic could take them. Root access (`factory_mode=0`) would open adb as root on port 5555 and passwordless root over SSH to the network, with no login at all (see [access.md](access.md)); `clockd` keeps both closed unless [developer access](#developer-access) is switched on, and while it is on they are open to everyone on the network. While the [setup hotspot](#reset-and-setup-hotspot) runs, anyone in range can join it; on the hotspot the clock serves only the Login and Wi-Fi pages, with the code on the display the whole time, so whoever can join the hotspot and see the display can set the clock's network, which is what the hotspot is for.
 
 ## Display
 
@@ -270,7 +284,7 @@ At startup `clockd` stops:
 - Cast and Google Assistant, with `/system/chrome/cast_cli stop cast`. This also stops `update_engine` and `crash_uploader`, which Cast's process manager starts. `clockd` checks every 10 s whether Cast runs and stops it again, because at boot Cast starts after `clockd`.
 - `lenovo_alarm`, `local_alarm`, `lenovo_status`, `panel_service`, `input_service`, `mute_service`, `iot_audio`, `audio_source`, `external_control`, `fdr_notify`, `sntpd` and `collectd`, with `stop`.
 
-It logs each one, skips those that are already stopped, and checks that `adbd`, `wpa_supplicant`, `dhcpcd`, `net_mgr`, `watchdog`, `process_monitor` and `sshd` still run. `bluetoothtbd` and `burning` are left alone, and so is `ota_service`, which is the start script once `clockd` is installed. The services stay stopped after `clockd` exits. `start <name>` brings one back. A reboot starts all of them again, and an installed `clockd` then stops them again.
+It logs each one, skips those that are already stopped, and checks that `adbd`, `wpa_supplicant`, `dhcpcd`, `net_mgr`, `watchdog` and `process_monitor` still run. `sshd` is stopped or started by [developer access](#developer-access). `bluetoothtbd` and `burning` are left alone, and so is `ota_service`, which is the start script once `clockd` is installed. The services stay stopped after `clockd` exits. `start <name>` brings one back. A reboot starts all of them again, and an installed `clockd` then stops them again.
 
 ## Wi-Fi
 
@@ -285,7 +299,7 @@ After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot
 Holding alarm and minus together for 12 s resets the clock. The digits count down while both buttons are held; releasing either one before the end cancels it. A reset:
 
 - writes the empty Wi-Fi configuration (no network) and removes `wpa_supplicant.conf.bak`, so the clock leaves its network;
-- resets the settings and alarms to the defaults;
+- resets the settings and alarms to the defaults, which switches [developer access](#developer-access) off;
 - logs every browser out of the web UI and clears the count of wrong login codes;
 - starts the setup hotspot.
 
@@ -295,4 +309,4 @@ The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts w
 
 ## Exit
 
-On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. It stops the setup hotspot if it runs. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. `clockd` switches the status LEDs off when it starts, because the stock boot animation leaves them on when `panel_service` is stopped; it does not touch them otherwise.
+On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. It stops the setup hotspot if it runs. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. After any exit, adb over the network is open within seconds until `clockd` runs again, see [Developer access](#developer-access). `clockd` switches the status LEDs off when it starts, because the stock boot animation leaves them on when `panel_service` is stopped; it does not touch them otherwise.

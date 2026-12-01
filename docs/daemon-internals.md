@@ -113,9 +113,9 @@ A named time zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when 
 
 ## Web UI
 
-Port 80 is free once Cast is stopped. With `clockd` running, `netstat -tlnp` on the clock shows `clockd` on port 80, SSH on 22 and adb on 5555 listening on the network.
+Port 80 is free once Cast is stopped. With `clockd` running, `netstat -tlnp` on the clock shows `clockd` on port 80, SSH on 22 and adb on `0.0.0.0:5555` only while [developer access](#developer-access) is on; while it is off, `clockd` itself holds `127.0.0.1:5555`.
 
-The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in the binary with the templates: about 55 lines of CSS with the colours as custom properties, and eight stroke icons as SVG `<symbol>`s, drawn for this project; the wifi, display and lamp icons follow [Lucide](https://lucide.dev/) (ISC licence). The cards and fields come from `settingCards` and `statusCards` in `cmd/clockd/web.go`; a card or field with `ReadOnly` set is shown disabled and left out of the change when the form is saved. The status page script compares each refreshed value with the one shown and adds the class `changed` for 400 ms when it differs, which a CSS transition turns into a short highlight.
+The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in the binary with the templates: about 55 lines of CSS with the colours as custom properties, and the stroke icons as SVG `<symbol>`s, drawn for this project; the wifi, display, lamp and terminal icons follow [Lucide](https://lucide.dev/) (ISC licence). The cards and fields come from `settingCards` and `statusCards` in `cmd/clockd/web.go`; a card or field with `ReadOnly` set is shown disabled and left out of the change when the form is saved. The status page script compares each refreshed value with the one shown and adds the class `changed` for 400 ms when it differs, which a CSS transition turns into a short highlight.
 
 | Status row | Source |
 |------------|--------|
@@ -126,6 +126,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Home Assistant | "not set up" |
 | Setup hotspot | on while the [setup hotspot](#setup-hotspot) runs |
 | Wrong codes | the count of wrong [login](#login) codes since the last login, from the login state |
+| Developer access | the `developer_access` setting: "off: adb over USB only" or "on: adb and SSH open on the network", see [Developer access](#developer-access) |
 | Light | the light level, the brightness step before the offset, and the brightness |
 | Proximity | `in_proximity_raw` of the light sensor, and "something near" from 20; room light reads about 12, a hand about 5 cm away about 21 and a hand on the glass up to 494 (see [hardware.md](hardware.md#light-and-proximity-sensor-stk3311)) |
 | Accelerometer | `axis_data` of the accelerometer, and the position from the first axis that reads at least 360 counts (0.7 g, so within about 45 degrees of the position) either way: a positive X (up) gives upright, a positive Y (right) on its left side, a positive Z (back) on its face, and the negative ones upside down, on its right side and on its back (axes in [hardware.md](hardware.md#accelerometer-mir3da)); "tilted" when no axis does |
@@ -137,7 +138,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Weather | the temperature, WMO weather code and wind speed, the provider and the age of the data |
 | Weather alerts | the warnings for the location that have not expired, with their start and end, the provider and the age of the data; "off" when `weather_alerts` is off |
 
-`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `codes`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
+`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `codes`, `access`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
 
 Forms: a value that is not a number is reported before the range checks run. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
 
@@ -198,6 +199,42 @@ Verified on the clock with `-debug`, which logs every display write (the first f
 | the log | `grep` for the codes used found none in `clockd.log` and `clockd.log.old` |
 
 Not tried on the clock, and covered by the unit tests instead: the brightness with the display off (the room was lit), the 5-minute expiry, the 3 wrong guesses limit through the handler, the hourly budget, the 7-day session expiry, the hotspot address rule, the reset. The code over the 3 s button messages and over a ringing alarm follows from where the loop applies it, after those are decided (not tried either).
+
+## Developer access
+
+`cmd/clockd/access.go` closes adb over the network and SSH while `developer_access` is off, and opens them while it is on. The main loop applies the setting at every wake-up when it differs from the one applied last: once at start, within about a second of a change through the file, and within half a second of a change through the web UI or a reset. Each change is logged in one line, plus the restart line below when `adbd` held the port:
+
+```
+developer access off: adb over USB only, SSH stopped
+developer access on: adb on port 5555 and SSH open to the network
+```
+
+SSH is `sshd`, Dropbear, an init service declared `oneshot` and `disabled` in `init.rc`. `stop sshd` closes port 22 within a second and ends the open SSH sessions; `start sshd` opens it again, and `init.svc.sshd` follows. `clockd` skips a stop or start that `getprop init.svc.sshd` shows is not needed, so a restart of `clockd` with the setting off leaves a stopped `sshd` alone.
+
+adb has no switch. `/sbin/adbd` reads `service.adb.tcp.port` and `persist.adb.tcp.port`, but only to move the port: `-1`, `0` and an empty value all give the default 5555, and `5556` moves the listener to 5556. The clock has no `iptables` or `tc`; the kernel has `IP_NF_FILTER` and `IP_NF_TARGET_REJECT`, but a 32-bit ARM build of iptables would need a cross compiler that Lenovo's archive does not have. What works, measured on the clock: while something listens on `127.0.0.1:5555`, `adbd` keeps running with the same pid, never binds `0.0.0.0:5555` (it retries every second), and binds it within seconds once the port is released. So `clockd` holds a listener on `127.0.0.1:5555` while the setting is off, accepting and closing each connection at once so that the backlog never fills, and closes it when the setting goes on; `adbd` then opens the port by itself, without a restart.
+
+The bind fails with `EADDRINUSE` when `adbd` holds the port:
+
+- at boot, because `adbd` starts before `clockd`;
+- at every other start of `clockd` with the setting off, because `adbd` takes the port back in the seconds between two runs (an update, a push, a crash);
+- when the setting goes from on to off.
+
+`clockd` then runs `stop adbd`, retries the bind every 100 ms for up to 5 s, and runs `start adbd` whether the bind worked or not, so that `adbd` is never left stopped. The log says `developer access: adbd restarted to take port 5555 from it`. The restart ends every adb session, over USB as well; that USB comes back with the new `adbd` was not tried (?, no USB cable this session). When the bind still fails after 5 s, or a `stop` or `start` fails, `clockd` logs that adb over the network or SSH may be open and tries again a minute later; the Status page shows the setting, not that state. The `stop` and `start` commands run in the main loop, like the stock services at start; only the accept loop runs in a goroutine of its own.
+
+Verified on the clock with the `-debug` build, a script started detached on the clock, and polls from another computer on the Wi-Fi. The script has to be detached with `setsid nohup`, because the restart of `adbd` cuts adb over the network, and needs a `sleep` after the `&`, or it dies with the adb shell:
+
+| Step | Result |
+|------|--------|
+| `developer_access` changed from `true` to `false` in the file | within a second: `netstat -tln` showed `127.0.0.1:5555` and no port 22, `adbd` had a new pid with `init.svc.adbd running`, `init.svc.sshd stopped`; the log had `developer access: adbd restarted to take port 5555 from it` and the off line; the adb connections from the network were cut (`FIN_WAIT1`), and an SSH session that was open got `Connection to ... closed by remote host` |
+| back to `true` in the file | `0.0.0.0:5555` and port 22 listening again, `sshd` running, `adbd` with the same pid, the on line in the log; the other computer could connect to 5555 two seconds after the change |
+| the settings form posted with the switch off, from the clock itself with `busybox wget` and a session cookie | `Saved.`, `settings changed in the web UI`, and the same state as in the first row one second after the post |
+| the form posted with the switch on | the same state as in the second row two seconds after the post |
+| `ssh` from the other computer while off | `Connection reset`, no SSH banner. A plain port scan was not usable for port 22 from that computer: something on that network answered port 22 for every address, existing or not, so only the clock's own `netstat` and the `ssh` attempt count |
+| `scripts/clockd_push.sh` over adb on the network | ran through with the key `true` on the clock. With a fake `adb` on the `PATH` that answered with a network serial, both scripts refused with the key absent, with `false` and with no settings file, and went on with the key `true` or with a USB serial |
+
+The `EADDRINUSE` path was exercised by the change from on to off, where `adbd` holds the port as it does at boot. Not tried: a boot and a start of `clockd` with the setting off (both cut adb over the network, the only access this session), and USB.
+
+The scripts look for `"developer_access"` followed by `true`, with any spacing, in `/data/cfw/settings.json` with `grep -E` on the clock, and only over a network serial (one with a `:` from `adb get-serialno`). They run the restart of `clockd` detached on the clock (`setsid nohup sh -c`) and wait for the device with `adb wait-for-device` before their last check, because a `clockd` that starts with the setting off restarts `adbd` and ends the adb session that runs the script. Verified over the network with the setting on, with `-debug` and without; the USB case with the setting off was not tried (?, no USB cable).
 
 ## Display
 
@@ -514,6 +551,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/setup.go` | the setup hotspot and the Wi-Fi page |
 | `cmd/clockd/update.go` | the Update page and the ELF check |
 | `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
+| `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |

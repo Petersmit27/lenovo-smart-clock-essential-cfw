@@ -89,6 +89,7 @@ func settingsForm(changes map[string]string) url.Values {
 		form.Set(k, v)
 	}
 	form.Del("wake_light")
+	form.Del("developer_access")
 	for k, v := range changes {
 		form.Set(k, v)
 	}
@@ -113,6 +114,30 @@ func TestSettingsPage(t *testing.T) {
 	post(ui.settingsPage, "/settings", settingsForm(nil))
 	if ui.status.Load().Settings.WakeLight {
 		t.Errorf("an unticked checkbox left wake_light on")
+	}
+}
+
+func TestDeveloperAccessForm(t *testing.T) {
+	ui := testUI(t, true)
+	h := ui.handler()
+	cookie := loginCookie(t, ui)
+	rw := serve(h, "GET", "/settings", nil, cookie)
+	if body := rw.Body.String(); !strings.Contains(body, `</svg>Developer access</h2>`) || !strings.Contains(body, `<input class="switch" type="checkbox" id="developer_access" name="developer_access">`) {
+		t.Errorf("the settings page:\n%s", body)
+	}
+	rw = serve(h, "POST", "/settings", settingsForm(map[string]string{"developer_access": "on"}), cookie)
+	if s := ui.status.Load().Settings; rw.Code != 200 || !s.DeveloperAccess || !strings.Contains(rw.Body.String(), `name="developer_access" checked>`) {
+		t.Errorf("switched on: %d %+v", rw.Code, s)
+	}
+	if rw := serve(h, "GET", "/", nil, cookie); !strings.Contains(rw.Body.String(), `<dd id="access">on: adb and SSH open on the network</dd>`) {
+		t.Errorf("the status page:\n%s", rw.Body)
+	}
+	rw = serve(h, "POST", "/settings", settingsForm(nil), cookie)
+	if s := ui.status.Load().Settings; rw.Code != 200 || s.DeveloperAccess {
+		t.Errorf("switched off: %d %+v", rw.Code, s)
+	}
+	if rw := serve(h, "GET", "/status.json", nil, cookie); !strings.Contains(rw.Body.String(), `"access":"off: adb over USB only"`) {
+		t.Errorf("status.json:\n%s", rw.Body)
 	}
 }
 

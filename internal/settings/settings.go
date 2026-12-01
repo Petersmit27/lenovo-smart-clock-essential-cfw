@@ -36,6 +36,7 @@ type Settings struct {
 	Place
 	TemperatureUnit string `json:"temperature_unit"`
 	WeatherAlerts   string `json:"weather_alerts"`
+	DeveloperAccess bool   `json:"developer_access"`
 	// Zone is loaded from TimeZone, else from the place, else the system zone.
 	Zone *time.Location `json:"-"`
 }

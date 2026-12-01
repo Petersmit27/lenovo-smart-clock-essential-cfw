@@ -13,7 +13,7 @@ import (
 var (
 	replacedServices = []string{"lenovo_alarm", "local_alarm", "lenovo_status", "panel_service", "input_service", "mute_service",
 		"iot_audio", "audio_source", "external_control", "fdr_notify", "sntpd", "collectd"}
-	keptServices = []string{"adbd", "wpa_supplicant", "dhcpcd", "net_mgr", "watchdog", "process_monitor", "sshd"}
+	keptServices = []string{"adbd", "wpa_supplicant", "dhcpcd", "net_mgr", "watchdog", "process_monitor"}
 )
 
 // keepCastStopped stops Cast whenever it runs. At boot, init starts it

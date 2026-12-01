@@ -5,7 +5,7 @@
 {{range .Cards}}<fieldset class="card"{{if .ReadOnly}} disabled{{end}}>
 <h2>{{template "icon" .Icon}}{{.Title}}</h2>
 {{range .Fields}}{{$value := index $.Values .Key}}
-{{if eq .Type "checkbox"}}<div class="row"><label for="{{.Key}}">{{.Label}}</label><input class="switch" type="checkbox" {{template "attrs" .}}{{if eq $value "true"}} checked{{end}}></div>
+{{if eq .Type "checkbox"}}<div class="row"><label for="{{.Key}}">{{.Label}}</label><input class="switch" type="checkbox" {{template "attrs" .}}{{if or (eq $value "true") (eq $value "on")}} checked{{end}}></div>
 {{else}}<label for="{{.Key}}">{{.Label}}</label>
 {{if eq .Type "select"}}<select {{template "attrs" .}}>{{range .Options}}<option{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select>
 {{else if eq .Type "decimal"}}<input type="number" step="any" {{template "attrs" .}} value="{{$value}}">

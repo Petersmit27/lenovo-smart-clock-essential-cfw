@@ -4,9 +4,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-mkdir -p build
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath \
-    -ldflags="-s -w -X main.buildDate=$(date -u +%F)" -o build/clockd ./cmd/clockd
 
 clock() {
     adb shell "$1" < /dev/null | tr -d '\r'
@@ -15,6 +12,15 @@ fail() {
     echo "$*" >&2
     exit 1
 }
+
+serial=$(adb get-serialno 2>/dev/null || true)
+if [[ $serial == *:* ]] && ! clock 'grep -Eq "\"developer_access\":[[:space:]]*true" /data/cfw/settings.json 2>/dev/null && echo yes' | grep -q yes; then
+    fail "adb is connected over the network and developer access is off on the clock, so this build would close adb over the network: use USB, or switch developer access on in the web UI (Settings) first"
+fi
+
+mkdir -p build
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath \
+    -ldflags="-s -w -X main.buildDate=$(date -u +%F)" -o build/clockd ./cmd/clockd
 
 need_kb=$(( $(stat -c %s build/clockd) / 1024 + 4096 ))
 free_kb=$(clock 'df /system' | awk 'NR == 2 { print $4 }')
@@ -43,9 +49,10 @@ clock 'mv /system/bin/clockd.new /system/bin/clockd
     mv /data/cfw/clockd.new /data/cfw/clockd
     mv /system/bin/ota.new /system/bin/ota
     killall clockd 2>/dev/null
-    for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done
-    stop ota_service
-    start ota_service
-    sleep 3
-    df /system'
+    for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done'
+# The new clockd restarts adbd when developer access is off, which ends this adb session, so the service restart runs detached on the clock.
+clock "setsid nohup sh -c 'stop ota_service; start ota_service' >/dev/null 2>&1 </dev/null & sleep 1"
+sleep 6
+adb wait-for-device
+clock 'df /system'
 clock 'pidof clockd >/dev/null && echo "clockd running, pid $(pidof clockd)" || { echo "clockd is not running"; tail -n 20 /data/cfw/clockd.log; exit 1; }'

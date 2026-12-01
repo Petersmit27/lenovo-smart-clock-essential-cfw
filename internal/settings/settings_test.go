@@ -26,9 +26,12 @@ func TestLoadWritesDefaults(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	s, problems, err := parse([]byte(`{"time_format": "12h", "time_zone": "Europe/Amsterdam", "volume": 3}`))
-	if err != nil || len(problems) > 0 || s.TimeFormat != "12h" || s.Zone.String() != "Europe/Amsterdam" || s.Volume != 3 {
+	s, problems, err := parse([]byte(`{"time_format": "12h", "time_zone": "Europe/Amsterdam", "volume": 3, "developer_access": true}`))
+	if err != nil || len(problems) > 0 || s.TimeFormat != "12h" || s.Zone.String() != "Europe/Amsterdam" || s.Volume != 3 || !s.DeveloperAccess {
 		t.Errorf("%+v %v %v", s, problems, err)
+	}
+	if s, _, _ := parse([]byte(`{}`)); s.DeveloperAccess {
+		t.Error("developer_access is on by default")
 	}
 
 	s, problems, _ = parse([]byte(`{"time_format": "13h", "time_zone": "Mars/Base", "brightness_offset": 12, "display_off_below_lux": -1,
@@ -68,7 +71,7 @@ func TestAlarms(t *testing.T) {
 		t.Errorf("saved and loaded: %+v %v %v", again.Alarms, again.LastAlarm, err)
 	}
 	data, _ := os.ReadFile(path)
-	for _, text := range []string{`"time": "09:05"`, `"repeat": "mon,sat"`, `"repeat": "weekdays"`} {
+	for _, text := range []string{`"time": "09:05"`, `"repeat": "mon,sat"`, `"repeat": "weekdays"`, `"developer_access": false`} {
 		if !strings.Contains(string(data), text) {
 			t.Errorf("saved file lacks %s", text)
 		}
@@ -79,14 +82,17 @@ func TestApply(t *testing.T) {
 	s := Defaults()
 	s.LastAlarm = time.Date(2026, 12, 2, 6, 45, 0, 0, time.UTC)
 	values := Values(s)
-	if values["volume"] != "5" || values["wake_light"] != "false" || values["time_zone"] != "" || values["last_alarm"] != "" {
+	if values["volume"] != "5" || values["wake_light"] != "false" || values["time_zone"] != "" || values["last_alarm"] != "" || values["developer_access"] != "false" {
 		t.Fatalf("%v", values)
 	}
-	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"] = " Europe/Amsterdam ", "3", "0.5", "on"
+	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"], values["developer_access"] = " Europe/Amsterdam ", "3", "0.5", "on", "on"
 	changed, problems := Apply(s, values)
 	if problems != nil || changed.Zone.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 0.5 ||
-		!changed.WakeLight || !changed.LastAlarm.Equal(s.LastAlarm) || len(changed.Alarms) != 3 {
+		!changed.WakeLight || !changed.DeveloperAccess || !changed.LastAlarm.Equal(s.LastAlarm) || len(changed.Alarms) != 3 {
 		t.Errorf("%+v %v", changed, problems)
+	}
+	if changed, _ := Apply(changed, map[string]string{"developer_access": "false"}); changed.DeveloperAccess {
+		t.Error("developer_access stayed on")
 	}
 
 	for want, values := range map[string]map[string]string{

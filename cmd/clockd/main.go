@@ -169,6 +169,7 @@ func main() {
 	var shown display.Frame
 	var shownLevel display.Brightness
 	var lightFailing, displayFailing bool
+	var access developerAccess
 	now := time.Now()
 	valid := timeValid(now, built, trusted)
 	log.Printf("time valid: %t", valid)
@@ -225,6 +226,7 @@ func main() {
 				}
 			}
 		}
+		access.apply(c.s.DeveloperAccess)
 
 		for _, p := range presses.Held(now) {
 			debugf("press %s %s", p.Key, p.Kind)
@@ -358,7 +360,8 @@ func logSettings(s settings.Settings) {
 		s.TimeFormat, s.TimeZone, s.Zone, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
 	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
 		s.Volume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
-	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s", s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts)
+	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t",
+		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess)
 	for i, a := range s.Alarms {
 		log.Printf("settings: alarm %d %s", i+1, describe(a))
 	}
