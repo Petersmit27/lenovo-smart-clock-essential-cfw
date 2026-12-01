@@ -11,7 +11,7 @@
 <label for="ssid">Network name</label>
 <input id="ssid" name="ssid" value="{{.SSID}}" required autocomplete="off">
 <small id="found">Looking for networks in range, about 4 seconds. For a hidden network, type its name.</small>
-<div id="networks" class="list"></div>
+<div id="networks" class="list"><div class="spinner" role="status" aria-label="Looking for networks"></div></div>
 <label for="password">Password</label>
 <input type="password" id="password" name="password" required>
 <small>8 to 63 characters, or a 64-digit hex key. Networks with WPA2 personal only.</small>
@@ -25,15 +25,17 @@
 <script>
 fetch("/wifi/networks").then(r => r.json()).then(networks => {
   const found = document.getElementById("found"), list = document.getElementById("networks");
+  list.replaceChildren();
   found.textContent = networks.length ? "Networks in range; tap one, or type the name of a hidden network." : "No networks in range were found; type the name.";
-  for (const n of networks) {
+  networks.forEach((n, i) => {
     const b = document.createElement("button");
+    b.style.animationDelay = `${i * 60}ms`;
     b.type = "button";
     b.className = "plain";
     b.textContent = `${n.ssid} (${n.word})`;
     b.onclick = () => { document.getElementById("ssid").value = n.ssid; document.getElementById("password").focus(); };
     list.append(b);
-  }
-}).catch(() => { document.getElementById("found").textContent = "Could not look for networks; type the name."; });
+  });
+}).catch(() => { document.getElementById("networks").replaceChildren(); document.getElementById("found").textContent = "Could not look for networks; type the name."; });
 </script>
 {{end}}
