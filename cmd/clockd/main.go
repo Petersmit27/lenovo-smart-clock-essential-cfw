@@ -70,6 +70,7 @@ func main() {
 
 	stopStockServices()
 	go keepCastStopped()
+	go keepFallbackDNS()
 
 	disp, err := display.Open()
 	if err != nil {

@@ -20,6 +20,8 @@ The script builds `clockd` and installs:
 | `/system/bin/clockd` | a fallback copy, used when the one on `/data` is missing (after a factory reset) or keeps failing |
 | `/system/bin/ota` | the start script, `scripts/clockd_start.sh` |
 | `/system/bin/ota.orig` | Lenovo's updater, the original `/system/bin/ota` |
+| `/system/etc/dnsmasq.conf` | the setup hotspot's DHCP and DNS configuration, `scripts/dnsmasq.conf`, see [Reset and setup hotspot](#reset-and-setup-hotspot) |
+| `/system/etc/dnsmasq.conf.orig` | the original, with DHCP only |
 
 `/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). The script refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed. Over adb on the network the script refuses to run while [developer access](#developer-access) is off on the clock, which it is before the first install: use USB for that.
 
@@ -35,7 +37,7 @@ The log is `/data/cfw/clockd.log`: `clockd`'s own lines, and a line from the sta
 scripts/uninstall_clockd.sh
 ```
 
-undoes the installation: it stops `clockd`, puts the original `ota` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings, the log and the web UI logins (`sessions.json`) stay. The stock services come back with the next reboot.
+undoes the installation: it stops `clockd`, puts the original `ota` and `dnsmasq.conf` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings, the log and the web UI logins (`sessions.json`) stay. The stock services come back with the next reboot.
 
 That is also the way back to Google: after uninstalling and rebooting, Cast and the Lenovo services run as before, with the Wi-Fi network kept. `clockd` and Cast cannot run together, because Cast and its services own the speaker, the microphones, the status LEDs and the clock face. Whether Google still lets a clock with this 2022 firmware through its setup was not tested (?).
 
@@ -294,6 +296,10 @@ Loading the page scans for networks, which takes about 4 s.
 
 After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well.
 
+## DNS
+
+The clock looks names up (the time server, Open-Meteo, MeteoAlarm) with the DNS server that the router announces over DHCP. When that server does not answer within a second, it falls back to [Quad9](https://quad9.net/) (`9.9.9.9`), a non-profit resolver that says it does not log the addresses of its users. The stock firmware asks Google's `8.8.8.8` first and `8.8.4.4` last; `clockd` takes those out, adds Quad9 instead and keeps it that way. Google's servers are still used for the first seconds after boot, until `clockd` starts, and after `scripts/uninstall_clockd.sh` plus a reboot. How the file, `/etc/resolv.conf`, is kept is in [DNS](daemon-internals.md#dns).
+
 ## Reset and setup hotspot
 
 Holding alarm and minus together for 12 s resets the clock. The digits count down while both buttons are held; releasing either one before the end cancels it. A reset:
@@ -305,7 +311,16 @@ Holding alarm and minus together for 12 s resets the clock. The digits count dow
 
 It does not format `/data`: `clockd`, its log and the rest of `/data` stay. Unlike the stock reset, it does not reboot and does not touch Cast's data.
 
-The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts when `clockd` starts and no Wi-Fi network is configured, for example after a stock factory reset. On it, the clock is at `http://192.168.255.249/`, which leads to the Login page, with the code on the display, and then to the Wi-Fi page. There is no DNS server on the hotspot, so the address has to be typed in. A phone warns that the network has no internet access and may keep using mobile data, so that the page does not load: switch mobile data off, or choose to stay on the network. Tested with one phone: the reset counted down on the digits, the phone reached the page once mobile data was off, and the clock connected to the entered network and stopped the hotspot. Once a network is entered and the clock is connected to it, the hotspot stops. While it runs, anyone in range can join the open hotspot; on it the clock serves only the Login and Wi-Fi pages, and the code stays on the display, so whoever can see the clock can set its network. The other pages, on the normal network, need the login as usual.
+The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts when `clockd` starts and no Wi-Fi network is configured, for example after a stock factory reset. On it, the clock is at `http://192.168.255.249/`, which leads to the Login page, with the code on the display, and then to the Wi-Fi page.
+
+A phone that joins the hotspot should treat it like a hotel network with a sign-in page: it shows a prompt to sign in to the network, and that prompt opens the clock's page by itself (?, not tested with a phone yet; what the clock answers was checked on the clock itself, see [Setup hotspot](daemon-internals.md#setup-hotspot)). The hotspot's DNS server answers every name with the clock's address, so any `http` address typed into the browser leads to the page as well. This needs the `dnsmasq.conf` that `scripts/install_clockd.sh` installs. A `clockd` run by hand on a stock clock, or a clock installed before the sign-in page and updated through the Update page or `scripts/clockd_push.sh`, has no DNS server on the hotspot: run `scripts/install_clockd.sh` once, or type the address.
+
+If no prompt appears, type the address. If the page does not load because the phone keeps using mobile data on a network without internet access, switch mobile data off, or choose to stay on the network.
+
+One phone was tried with an earlier build, before the sign-in page. The reset counted down on the digits, the phone reached the typed address once mobile data was off, and the clock connected to the entered network and stopped the hotspot.
+
+
+Once a network is entered and the clock is connected to it, the hotspot stops. While it runs, anyone in range can join the open hotspot; on it the clock serves only the Login and Wi-Fi pages, and the code stays on the display, so whoever can see the clock can set its network. The other pages, on the normal network, need the login as usual.
 
 ## Exit
 

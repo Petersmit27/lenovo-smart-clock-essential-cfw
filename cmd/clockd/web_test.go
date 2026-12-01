@@ -418,8 +418,9 @@ func TestHotspotAddress(t *testing.T) {
 	ui := testUI(t, true)
 	h := ui.handler()
 	cookie := loginCookie(t, ui)
-	at := func(ip net.IP, method, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	at := func(ip net.IP, host, method, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)
+		r.Host = host
 		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: ip, Port: 80}))
 		if cookie != nil {
 			r.AddCookie(cookie)
@@ -429,36 +430,45 @@ func TestHotspotAddress(t *testing.T) {
 		return rw
 	}
 	lan := net.IPv4(192, 168, 1, 20)
+	hotspot, portal := "192.168.255.249", "http://192.168.255.249/wifi"
 	for _, c := range []struct {
-		ip           net.IP
-		method, path string
-		cookie       *http.Cookie
-		want         int
-		location     string
+		ip                 net.IP
+		host, method, path string
+		cookie             *http.Cookie
+		want               int
+		location           string
 	}{
-		{wifi.HotspotAddr, "GET", "/", nil, http.StatusSeeOther, "/wifi"},
-		{wifi.HotspotAddr, "GET", "/alarms", cookie, http.StatusSeeOther, "/wifi"},
-		{wifi.HotspotAddr, "GET", "/update", cookie, http.StatusSeeOther, "/wifi"},
-		{wifi.HotspotAddr, "POST", "/update", cookie, http.StatusSeeOther, "/wifi"},
-		{wifi.HotspotAddr, "GET", "/status.json", cookie, http.StatusSeeOther, "/wifi"},
-		{wifi.HotspotAddr, "GET", "/wifi", nil, http.StatusSeeOther, "/login?next=%2Fwifi"},
-		{wifi.HotspotAddr, "GET", "/login", nil, http.StatusOK, ""},
-		{lan, "GET", "/alarms", cookie, http.StatusOK, ""},
-		{wifi.HotspotAddr, "POST", "/logout", cookie, http.StatusOK, ""},
-		{lan, "GET", "/alarms", cookie, http.StatusSeeOther, "/login?next=%2Falarms"},
+		{wifi.HotspotAddr, hotspot, "GET", "/", nil, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot + ":80", "GET", "/", nil, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/alarms", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/update", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot, "POST", "/update", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/status.json", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/wifi", nil, http.StatusSeeOther, "/login?next=%2Fwifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/login", nil, http.StatusOK, ""},
+		{wifi.HotspotAddr, "connectivitycheck.gstatic.com", "GET", "/generate_204", nil, http.StatusSeeOther, portal},
+		{wifi.HotspotAddr, "captive.apple.com", "GET", "/hotspot-detect.html", cookie, http.StatusSeeOther, portal},
+		{wifi.HotspotAddr, "www.msftconnecttest.com:80", "GET", "/connecttest.txt", nil, http.StatusSeeOther, portal},
+		{wifi.HotspotAddr, "detectportal.firefox.com", "GET", "/login", nil, http.StatusSeeOther, portal},
+		{wifi.HotspotAddr, "", "GET", "/", nil, http.StatusSeeOther, portal},
+		{lan, "connectivitycheck.gstatic.com", "GET", "/generate_204", cookie, http.StatusNotFound, ""},
+		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusOK, ""},
+		{wifi.HotspotAddr, hotspot, "POST", "/logout", cookie, http.StatusOK, ""},
+		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusSeeOther, "/login?next=%2Falarms"},
 	} {
-		rw := at(c.ip, c.method, c.path, c.cookie)
+		rw := at(c.ip, c.host, c.method, c.path, c.cookie)
 		if rw.Code != c.want || rw.Header().Get("Location") != c.location {
-			t.Errorf("%s %s at %s: %d %s, want %d %s", c.method, c.path, c.ip, rw.Code, rw.Header().Get("Location"), c.want, c.location)
+			t.Errorf("%s %s at %s with host %q: %d %s, want %d %s", c.method, c.path, c.ip, c.host, rw.Code, rw.Header().Get("Location"), c.want, c.location)
 		}
 	}
 	cookie = loginCookie(t, ui)
 	r := httptest.NewRequest("GET", "/alarms", nil)
+	r.Host = lan.String()
 	r.RemoteAddr = "192.168.255.250:1234"
 	r.AddCookie(cookie)
 	rw := httptest.NewRecorder()
 	h.ServeHTTP(rw, r)
-	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/wifi" {
+	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != portal {
 		t.Errorf("a hotspot client at the Wi-Fi address: %d %s", rw.Code, rw.Header().Get("Location"))
 	}
 }

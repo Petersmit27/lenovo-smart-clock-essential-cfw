@@ -69,13 +69,13 @@ scripts/setup_wifi.sh "<network name>" "<password>" <country code>
 
 The country code is the two-letter code for the radio rules, such as `NL`. This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
-With the stock software, a factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset). With `clockd` installed, the same buttons clear the Wi-Fi network and `clockd`'s settings and start a setup hotspot, on which a phone can choose a network; see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot).
+With the stock software, a factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset). With `clockd` installed, the same buttons clear the Wi-Fi network and `clockd`'s settings and start a setup hotspot with a sign-in page, on which a phone can choose a network; see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot).
 
 Without Google's setup, the stock clock face only shows `--:--` and no weather: it waits for Cast to report that the clock is set up, and the weather comes from the Google Assistant. See [docs/stock-firmware.md](docs/stock-firmware.md#clock-face-and-weather).
 
 ## Clock daemon
 
-`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80 shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates; it is unlocked with a 4-digit code that the clock shows on its display, so there is no password. It also closes adb and SSH on the network, which root access leaves open, unless developer access is switched on. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running, and falls back to the previous binary or a copy on `/system` when a new one keeps exiting.
+`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80 shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates; it is unlocked with a 4-digit code that the clock shows on its display, so there is no password. It also closes adb and SSH on the network, which root access leaves open, unless developer access is switched on. Names are looked up with the router's DNS server and [Quad9](https://quad9.net/) as the fallback, in place of the stock firmware's Google DNS. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running, and falls back to the previous binary or a copy on `/system` when a new one keeps exiting.
 
 See [docs/daemon.md](docs/daemon.md) to install and use it.
 
@@ -115,10 +115,6 @@ Most likely through MQTT with Home Assistant's discovery, so that the clock appe
 | Display | the clock face, plus short messages, numbers or icons sent from automations |
 | Speaker | media player for notifications, text-to-speech and alarms |
 | Microphones | a voice assistant satellite for Home Assistant's Assist, with the mute switch cutting the microphones |
-
-### DNS
-
-The stock `/etc/resolv.conf` falls back to Google's `8.8.8.8`; the plan is to use only the DNS server announced by DHCP, with [Quad9](https://quad9.net/) (`9.9.9.9`, a non-profit that does not log IP addresses) as the fallback.
 
 ### Further research
 

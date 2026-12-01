@@ -105,11 +105,17 @@ func (w *webUI) handler() http.Handler {
 	return http.NewCrossOriginProtection().Handler(w.gate(outer))
 }
 
-// gate lets the setup hotspot reach only the login and Wi-Fi pages, and
-// every other page only with a session.
+// gate sends a phone's connectivity probe on the setup hotspot to the Wi-Fi
+// page at the hotspot address, which makes the phone open it as the
+// network's sign-in page; lets the hotspot reach only the login and Wi-Fi
+// pages; and every other page only with a session.
 func (w *webUI) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if onHotspot(r) && !hotspotHost(r.Host) {
+			http.Redirect(rw, r, "http://"+wifi.HotspotAddr.String()+"/wifi", http.StatusSeeOther)
+			return
+		}
 		if onHotspot(r) && path != "/login" && path != "/logout" && path != "/wifi" {
 			http.Redirect(rw, r, "/wifi", http.StatusSeeOther)
 			return
@@ -142,6 +148,14 @@ func onHotspot(r *http.Request) bool {
 	local, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return local != nil && local.IP.Equal(wifi.HotspotAddr) || wifi.HotspotNet.Contains(net.ParseIP(host))
+}
+
+// hotspotHost: the Host header is the hotspot address, with or without a port.
+func hotspotHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return host == wifi.HotspotAddr.String()
 }
 
 func loginURL(next string) string {
