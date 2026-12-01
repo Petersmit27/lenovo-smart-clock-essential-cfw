@@ -25,8 +25,8 @@ If you have one of these clocks lying around:
 - [docs/hardware.md](docs/hardware.md): components, Linux interfaces, display bit map, status LEDs, buttons, sensors, night light
 - [docs/kernel.md](docs/kernel.md): stock kernel, secure boot, options for running kernel code
 - [docs/bluetooth.md](docs/bluetooth.md): Bluetooth controller, the stock stack, and LE scanning through the kernel's HCI user channel
-- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: installing, updates, settings, web UI, display, buttons, alarms, weather, night light, Wi-Fi, reset and setup hotspot
-- [docs/daemon-internals.md](docs/daemon-internals.md): how `clockd` works and how it was verified: start script, updates, Wi-Fi configuration, reset, setup hotspot, time sync, brightness curve, audio, tap detection, alarm scheduling, weather and warning providers, HTTPS, resource use, code map
+- [docs/daemon.md](docs/daemon.md): `clockd`, the replacement clock face and alarm clock: installing, updates, developer access, settings, web UI and its login, display, buttons, alarms, weather, night light, Wi-Fi, DNS, reset and setup hotspot
+- [docs/daemon-internals.md](docs/daemon-internals.md): how `clockd` works and how it was verified: start script, updates, Wi-Fi configuration, reset, setup hotspot and its sign-in page, DNS, web UI, login, developer access, time sync, brightness curve, audio, tap detection, alarm scheduling, weather and warning providers, HTTPS, resource use, code map
 
 ## Firmware version
 
@@ -69,13 +69,13 @@ scripts/setup_wifi.sh "<network name>" "<password>" <country code>
 
 The country code is the two-letter code for the radio rules, such as `NL`. This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
-With the stock software, a factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset). With `clockd` installed, the same buttons clear the Wi-Fi network and `clockd`'s settings and start a setup hotspot with a sign-in page, on which a phone can choose a network; see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot).
+With the stock software, a factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset). With `clockd` installed, the same buttons clear the Wi-Fi network and `clockd`'s settings and start a setup hotspot with a sign-in page. A phone on the hotspot chooses the network; see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot).
 
 Without Google's setup, the stock clock face only shows `--:--` and no weather: it waits for Cast to report that the clock is set up, and the weather comes from the Google Assistant. See [docs/stock-firmware.md](docs/stock-firmware.md#clock-face-and-weather).
 
 ## Clock daemon
 
-`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80 shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates; it is unlocked with a 4-digit code that the clock shows on its display, so there is no password. It also closes adb and SSH on the network, which root access leaves open, unless developer access is switched on. Names are looked up with the router's DNS server and [Quad9](https://quad9.net/) as the fallback, in place of the stock firmware's Google DNS. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running, and falls back to the previous binary or a copy on `/system` when a new one keeps exiting.
+`clockd` replaces the stock clock face and alarm clock without Google. It shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light. A web UI on port 80 shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates; it is unlocked with a 4-digit code that the clock shows on its display, so there is no password. A clock with no Wi-Fi network configured starts a setup hotspot with a sign-in page, on which a phone enters the network. adb and SSH on the network, which root access leaves open, are closed unless developer access is switched on. Names are looked up with the router's DNS server and [Quad9](https://quad9.net/) as the fallback, in place of the stock firmware's Google DNS. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running. When a new binary keeps exiting, the start script falls back to the previous binary or to a copy on `/system`.
 
 See [docs/daemon.md](docs/daemon.md) to install and use it.
 
@@ -128,10 +128,7 @@ Most likely through MQTT with Home Assistant's discovery, so that the clock appe
 | `docs/` | research notes and hardware documentation |
 | `cmd/clockd`, `internal/` | the clock daemon and its packages, see [docs/daemon-internals.md](docs/daemon-internals.md#code) |
 | `cmd/unlock` | read and change `factory_mode` (root access) through USB burn mode |
-| `cmd/rawwrite`, `cmd/hciscan` | small tools for the status LEDs and Bluetooth LE scanning, described in the docs |
 | `scripts/` | `backup_flash.sh`, `setup_wifi.sh` and `install_clockd.sh` from the steps above; the others are described in the docs |
-| `dumps/` | local dumps, photos and firmware (gitignored, never published) |
-| `build/` | cross-compiled binaries (gitignored) |
 
 ## Credits
 
