@@ -8,34 +8,51 @@
 <form class="card" method="post" action="/wifi">
 <h2>{{template "icon" "tune"}}Network</h2>
 {{if .Saved}}<p>The clock is joining {{.SSID}}. On that network it has another address; this page is no longer reachable here.</p>{{end}}
-<label for="ssid">Network name</label>
-<input id="ssid" name="ssid" value="{{.SSID}}" required autocomplete="off">
-<small id="found">Looking for networks in range, about 4 seconds. For a hidden network, type its name.</small>
+<small id="found">Looking for networks in range, about 4 seconds.</small>
 <div id="networks" class="list"><div class="spinner" role="status" aria-label="Looking for networks"></div></div>
+<noscript><label for="ssid-typed">Network name</label><input id="ssid-typed" name="ssid" value="{{.SSID}}" required autocomplete="off"><small>Without JavaScript, type the name.</small></noscript>
+<input type="hidden" id="ssid" name="ssid" value="{{.SSID}}">
+<div id="hidden-network" hidden><label for="ssid-name">Network name</label><input id="ssid-name" autocomplete="off"></div>
 <label for="password">Password</label>
 <input type="password" id="password" name="password" required>
 <small>8 to 63 characters, or a 64-digit hex key. Networks with WPA2 personal only.</small>
 <label for="country">Country</label>
 <input id="country" name="country" value="{{.Country}}" required>
-<small>Two-letter code such as NL, for the radio rules.</small>
-<button>Connect</button>
+<small>The two-letter code of the country you are in, such as NL. It tells the Wi-Fi radio which channels it may use.</small>
+<button id="connect">Connect</button>
 <small>The clock leaves its current network. If it cannot join the new one, hold alarm and minus for 12 s to reset it and start the setup hotspot.</small>
 </form>
 </div>
 <script>
+const ssid = document.getElementById("ssid"), connect = document.getElementById("connect");
+const list = document.getElementById("networks"), found = document.getElementById("found");
+const hiddenNetwork = document.getElementById("hidden-network"), name = document.getElementById("ssid-name");
+connect.disabled = !ssid.value;
+function choose(button, value) {
+  for (const b of list.children) b.classList.toggle("selected", b === button);
+  ssid.value = value;
+  connect.disabled = !value;
+}
+name.oninput = () => { ssid.value = name.value; connect.disabled = !name.value; };
 fetch("/wifi/networks").then(r => r.json()).then(networks => {
-  const found = document.getElementById("found"), list = document.getElementById("networks");
   list.replaceChildren();
-  found.textContent = networks.length ? "Networks in range; tap one, or type the name of a hidden network." : "No networks in range were found; type the name.";
+  found.textContent = networks.length ? "Choose your network." : "No networks in range were found.";
   networks.forEach((n, i) => {
     const b = document.createElement("button");
-    b.style.animationDelay = `${i * 60}ms`;
     b.type = "button";
     b.className = "plain";
+    b.style.animationDelay = `${i * 60}ms`;
     b.textContent = `${n.ssid} (${n.word})`;
-    b.onclick = () => { document.getElementById("ssid").value = n.ssid; document.getElementById("password").focus(); };
+    b.onclick = () => { hiddenNetwork.hidden = true; choose(b, n.ssid); document.getElementById("password").focus(); };
     list.append(b);
   });
-}).catch(() => { document.getElementById("networks").replaceChildren(); document.getElementById("found").textContent = "Could not look for networks; type the name."; });
+  const other = document.createElement("button");
+  other.type = "button";
+  other.className = "plain";
+  other.style.animationDelay = `${networks.length * 60}ms`;
+  other.textContent = "A hidden network";
+  other.onclick = () => { choose(other, name.value); hiddenNetwork.hidden = false; name.focus(); };
+  list.append(other);
+}).catch(() => { list.replaceChildren(); found.textContent = "Could not look for networks."; hiddenNetwork.hidden = false; });
 </script>
 {{end}}
