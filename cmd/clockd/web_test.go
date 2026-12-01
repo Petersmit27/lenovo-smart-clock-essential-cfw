@@ -343,7 +343,7 @@ func TestLoginRequired(t *testing.T) {
 
 	rw := serve(h, "POST", "/logout", nil, cookie)
 	set := rw.Header().Get("Set-Cookie")
-	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/login" || !strings.Contains(set, "session=;") || !strings.Contains(set, "Max-Age=0") {
+	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/login?out" || !strings.Contains(set, "session=;") || !strings.Contains(set, "Max-Age=0") {
 		t.Errorf("logout: %d %s %s", rw.Code, rw.Header().Get("Location"), set)
 	}
 	if rw := serve(h, "GET", "/alarms", nil, cookie); rw.Code != http.StatusSeeOther {
@@ -363,6 +363,13 @@ func TestLoginPage(t *testing.T) {
 	}
 	if rw := serve(h, "GET", "/login", nil, nil, "Accept", "text/html,*/*"); !strings.Contains(rw.Body.String(), `name="code"`) {
 		t.Errorf("a browser without Sec-Fetch-Dest got no code:\n%s", rw.Body.String())
+	}
+	ui.login.dismiss()
+	if rw := serve(h, "GET", "/login?out", nil, nil, "Sec-Fetch-Dest", "document"); !strings.Contains(rw.Body.String(), ">Show code<") || !strings.Contains(rw.Body.String(), "Logged out.") {
+		t.Errorf("the page after a logout:\n%s", rw.Body.String())
+	}
+	if _, ok := ui.login.showing(time.Now(), false, false); ok {
+		t.Error("the page after a logout lit the clock")
 	}
 	for _, next := range []string{"//evil.example/", "/%5Cevil.example/"} {
 		if rw := serve(h, "GET", "/login?next="+next, nil, nil, "Sec-Fetch-Dest", "document"); !strings.Contains(rw.Body.String(), `name="next" value="/"`) {
@@ -456,7 +463,7 @@ func TestHotspotAddress(t *testing.T) {
 		{wifi.HotspotAddr, "", "GET", "/", nil, http.StatusSeeOther, portal},
 		{lan, "connectivitycheck.gstatic.com", "GET", "/generate_204", cookie, http.StatusNotFound, ""},
 		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusOK, ""},
-		{wifi.HotspotAddr, hotspot, "POST", "/logout", cookie, http.StatusSeeOther, "/login"},
+		{wifi.HotspotAddr, hotspot, "POST", "/logout", cookie, http.StatusSeeOther, "/login?out"},
 		{wifi.HotspotAddr, hotspot, "POST", "/login/alive", nil, http.StatusNoContent, ""},
 		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusSeeOther, "/login?next=%2Falarms"},
 	} {

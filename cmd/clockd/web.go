@@ -204,6 +204,9 @@ func (w *webUI) loginPage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{"Next": next}
+	if r.URL.Query().Has("out") {
+		data["Note"] = "Logged out."
+	}
 	if r.Method == http.MethodPost && r.PostForm.Has("code") {
 		session, message := w.login.guess(r.PostForm.Get("code"), now, st.Busy, st.Setup, r.RemoteAddr)
 		if session != "" {
@@ -213,7 +216,7 @@ func (w *webUI) loginPage(rw http.ResponseWriter, r *http.Request) {
 		}
 		data["Message"] = message
 	}
-	if r.Method != http.MethodPost && !navigation(r) {
+	if r.Method != http.MethodPost && (!navigation(r) || r.URL.Query().Has("out")) {
 		data["Button"] = true
 	} else {
 		data["Reason"] = w.login.show(now, st.Busy, st.Setup)
@@ -226,7 +229,7 @@ func (w *webUI) logout(rw http.ResponseWriter, r *http.Request) {
 		w.login.logout(c.Value, r.RemoteAddr)
 	}
 	http.SetCookie(rw, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	http.Redirect(rw, r, "/login", http.StatusSeeOther)
+	http.Redirect(rw, r, "/login?out", http.StatusSeeOther)
 }
 
 // navigation: a page load by a browser, which sends Sec-Fetch-Dest; an

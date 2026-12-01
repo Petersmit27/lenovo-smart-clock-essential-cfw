@@ -3,6 +3,7 @@
 <form class="card" method="post" action="/login">
 <h2>{{template "icon" "lock"}}Login</h2>
 <input type="hidden" name="next" value="{{.Next}}">
+{{with .Note}}<p>{{.}}</p>{{end}}
 {{with .Message}}<p class="error">{{.}}</p>{{end}}
 {{if .Reason}}<p>{{.Reason}}</p>
 <button>Try again</button>
