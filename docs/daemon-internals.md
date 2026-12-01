@@ -534,9 +534,8 @@ The weather code selects the icons:
 
 | WMO codes | Icons |
 |-----------|-------|
-| 0 | sun |
-| 1, 2 | sun and cloudy |
-| 3 | cloudy |
+| 0, 1 | sun |
+| 2, 3 | cloudy |
 | 45, 48 | fog |
 | 51 to 67, 80 to 82 | rain |
 | 71 to 77, 85, 86 | snow |

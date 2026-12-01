@@ -10,7 +10,7 @@ import (
 )
 
 func TestIcons(t *testing.T) {
-	for code, want := range map[int]string{0: "sun", 1: "sun cloudy", 2: "sun cloudy", 3: "cloudy", 45: "fog", 48: "fog",
+	for code, want := range map[int]string{0: "sun", 1: "sun", 2: "cloudy", 3: "cloudy", 45: "fog", 48: "fog",
 		51: "rain", 67: "rain", 80: "rain", 82: "rain", 71: "snow", 77: "snow", 85: "snow", 86: "snow",
 		95: "thunderstorm", 99: "thunderstorm", 4: "", 68: "", 83: "", 100: ""} {
 		if got := strings.Join(Icons(code), " "); got != want {

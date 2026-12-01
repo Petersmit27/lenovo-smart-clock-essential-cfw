@@ -35,7 +35,7 @@ func TestShowWeather(t *testing.T) {
 		{"mild", current(12.4, 3, 10, time.Minute), "C", frame(12, "celsius", "cloudy")},
 		{"negative", current(-7.5, 71, 0, time.Minute), "C", frame(-8, "celsius", "snow")},
 		{"rounds to zero", current(-0.4, 0, 0, time.Minute), "C", frame(0, "celsius", "sun")},
-		{"three digits", current(40, 1, 39, time.Minute), "F", frame(104, "fahrenheit", "sun", "cloudy", "wind")},
+		{"three digits", current(40, 1, 39, time.Minute), "F", frame(104, "fahrenheit", "sun", "wind")},
 		{"negative fahrenheit", current(-30, 45, 38.9, time.Minute), "F", frame(-22, "fahrenheit", "fog")},
 		{"out of range", current(95, 95, 0, time.Minute), "F", frame(0, "", "thunderstorm")},
 		{"too old", current(12, 61, 50, time.Hour), "C", frame(0, "")},

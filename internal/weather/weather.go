@@ -118,11 +118,9 @@ func Fetch(p settings.Place) (Current, error) {
 // give none.
 func Icons(code int) []string {
 	switch {
-	case code == 0:
+	case code == 0 || code == 1:
 		return []string{"sun"}
-	case code == 1 || code == 2:
-		return []string{"sun", "cloudy"}
-	case code == 3:
+	case code == 2 || code == 3:
 		return []string{"cloudy"}
 	case code == 45 || code == 48:
 		return []string{"fog"}
