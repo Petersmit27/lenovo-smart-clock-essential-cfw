@@ -6,9 +6,102 @@ How each part of `clockd` works and how it was verified on the clock. How to ins
 
 The main loop in `cmd/clockd` wakes every half second. Each time it looks for due alarms and writes the display when anything on it changed; every second it also reads the light sensor, checks the settings file for changes and writes both display chips. Button events and taps are handled as they arrive.
 
-The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines: they read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer), and send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader and the accelerometer reader are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel.
+The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines: they read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer), and send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler.
 
 The parts below are in their own packages, listed in [Code](#code).
+
+## Start script
+
+`scripts/clockd_start.sh` is installed as `/system/bin/ota`. init runs it as the `ota_service` service: `/bin/logwrapper /bin/ota`, user root, group `chrome`, class `service`, not `oneshot`. It is a loop in the clock's `ash`:
+
+| Rule | Value |
+|------|-------|
+| binary | `/data/cfw/clockd`; `/system/bin/clockd` when that is missing or not executable |
+| short run | `clockd` exited with a status other than 0 less than 60 s after it was started, measured on `/proc/uptime` so that a clock step does not count. A clean exit, such as after an update, never counts |
+| back to the previous binary | after 3 short runs in a row, when `/data/cfw/clockd.prev` exists: `clockd` becomes `clockd.failed`, `clockd.prev` becomes `clockd`, and the count starts again |
+| `/system` copy | after 3 short runs in a row without a `clockd.prev`; until a run that is not short resets the count |
+| pause before a restart | 5 s; 60 s after 6 or more short runs in a row |
+| another `clockd` running | checked with `pidof clockd` every 5 s before each start; the script starts nothing while one runs |
+| log | `clockd`'s standard output and error and the script's own lines are appended to `/data/cfw/clockd.log`; before each start a log over 1,000,000 bytes is renamed to `clockd.log.old`. When the log cannot be created (`/data` read-only or not mounted), the output goes to `/dev/null` and `clockd` still starts |
+
+`logwrapper` would send the output to logcat's `main` buffer under the tag `ota`, a 1 MB ring buffer shared with the other services; the script writes to a file instead, so `logcat` shows nothing from it. The log only grows while `clockd` runs without restarting: a few lines per hour, and four lines per weather update, about 40 kB per day without `-debug` (?, estimated from the log).
+
+How init handles the service, checked on the clock:
+
+- init restarts it within 0.2 s of an exit when the last start was long ago, and otherwise 5 s after the last start. The stock `ota` exits every ~5 s while Cast is stopped (`Failed to WaitforCastControlConnection` in logcat); 22 hours after boot, with Cast stopped for most of that time, init still restarted it every ~5 s. Six kills in a row with `kill -9` gave restarts at 0.2, 5.2, 5.2, 5.2, 4.1 and 5.2 s.
+- When the service exits, init kills its whole process group (`init: process 'ota_service' ... killing any children in process group` in `dmesg`), so `clockd` does not outlive a killed start script, and the new script does not find an old `clockd`. `stop ota_service` kills the group with `SIGKILL` as well: `clockd` logs no exit and leaves the last frame on the display.
+
+The script itself does not exit, so init's restarts only matter when it is killed.
+
+Verified on the clock, after installing and rebooting: `ps` showed `logwrapper`, `/system/bin/sh` (the script) and `/data/cfw/clockd`, the stock services stopped, adb, Wi-Fi (`wpa_state=COMPLETED`) and the watchdog running. The script started `clockd` 12 s after boot, the clock face was written 15 s after boot (in two boots), the Lenovo services were stopped about 14 s after boot, and Cast, which init starts at 21 s, was stopped at 26 s. The fallbacks were checked with the files moved and replaced on the clock:
+
+| Case | Result |
+|------|--------|
+| `/data/cfw/clockd` moved away | `/system/bin/clockd` started; after it was moved back and the running one stopped, `/data/cfw/clockd` again |
+| `/data/cfw/clockd` replaced by a script that exits with status 1, `clockd.prev` present | 3 starts 5 s apart, then `going back to clockd.prev`, and the real `clockd` ran |
+| the same without `clockd.prev` | 3 starts, then `/system/bin/clockd` |
+| the start script killed with `kill -9` | init killed `clockd` and started the script again at once |
+
+At start, `clockd` switches the four status LEDs off: it writes 12 zero bytes to the SN3112 file in one `write()` (see [hardware.md](hardware.md#status-leds-sn3112)), because `panel_service`'s boot animation leaves them lit when `clockd` stops it, and logs `status LEDs off`. It does the same each time it stops Cast, which also drives them.
+
+`scripts/install_clockd.sh` copies the original `ota` to `ota.orig` with `cp -p` only when `ota.orig` does not exist and `ota` is not already the start script (it contains the word `clockd`), and checks the MD5 of the copy. `scripts/uninstall_clockd.sh` copies `ota.orig` back and checks the MD5 before it removes anything. Checked on the clock: after uninstalling, `/system/bin/ota` had the MD5 of the original, `72c591c9dba30d351394adb6e8aca76a`, and after a reboot `ota`, Cast, `update_engine` and the Lenovo services ran; installing again and rebooting brought `clockd` back.
+
+`/system` free space, from `df`: 26380 kB before installing, 15004 kB right after copying the 10.6 MB binary and 19704 kB after the next reboot (UBIFS compresses, and `df` overestimates the use of a file until it is committed); 26364 kB after uninstalling and rebooting.
+
+## Updates
+
+The Update page streams the upload to `/data/cfw/clockd.upload` (at most 32 MB; the other pages take 64 kB), created exclusively, so a second upload while one runs is refused with `another upload is running`; `clockd` removes a leftover file at start. Then it checks the file with Go's `debug/elf`:
+
+| Check | Refused with |
+|-------|--------------|
+| an ELF file | `incomplete, or not an ELF binary: ...` |
+| class `ELFCLASS32`, machine `EM_ARM` | `built for ELFCLASS64 EM_X86_64, not 32-bit ARM` |
+| no `PT_INTERP` program header | `dynamically linked; build clockd with CGO_ENABLED=0` |
+| type `ET_EXEC` | `ET_DYN, not an executable` |
+
+A file that passes is renamed: `clockd` to `clockd.prev`, `clockd.upload` to `clockd`. While the setup hotspot runs, uploads are refused with HTTP 403, because anyone in range can join the open hotspot. The page answers, and `clockd` sends itself `SIGTERM`, so it exits as described in [Exit](daemon.md#exit) and the start script starts the new binary. The check only proves the file can run on the clock, not that it is `clockd`; the start script's fallback covers a binary that exits.
+
+Verified with `curl -F binary=@...` from another computer: a text file, an x86-64 executable and the clock's own `ota.orig` (a dynamically linked 32-bit ARM executable) were refused with HTTP 400 and the messages above, and left `/data/cfw` unchanged; `build/clockd` gave HTTP 200 in 2.2 s, the MD5 of `/data/cfw/clockd` matched the upload, the previous binary was in `clockd.prev`, and the log showed:
+
+```
+update: installed 10616992 bytes as /data/cfw/clockd, the previous binary is /data/cfw/clockd.prev; exiting
+terminated, clearing the display, switching off the night light and the amplifier
+start: /data/cfw/clockd exited with status 0 after 12 s
+start: starting /data/cfw/clockd, 486 s after boot
+```
+
+A request with `Sec-Fetch-Site: cross-site` was refused with HTTP 403, like the other forms, and a 10 MB post to `/settings` with HTTP 400.
+
+## Wi-Fi configuration
+
+`internal/wifi` writes `/data/wifi/wpa_supplicant.conf` byte for byte like `scripts/setup_wifi.sh`: the same five header lines, a `network` block with `scan_ssid=1`, `key_mgmt=WPA-PSK`, and the password quoted, or a 64-digit hex key unquoted. It refuses a name longer than 32 bytes, a password that is not 8 to 63 characters or 64 hex digits, double quotes and control characters (a line break would let a name add lines to the file), and a country that is not two capital letters. It writes the file as `wpa_supplicant.conf.new`, owned like the directory (`wifi:wifi`, mode 600), renames it over the old one after copying that to `.bak`, and runs `wpa_cli -p /data/wifi -i wlan0 reconfigure`. A configuration counts as having a network when it contains `network={`.
+
+The Wi-Fi page scans with `wpa_cli scan`, waits 4 s and reads `scan_results`. `wpa_cli` writes bytes outside printable ASCII as `\xNN` and `"` and `\` with a backslash, so names are decoded with Go string unquoting, and a name that does not decode is left out. It lists each name once, with its strongest signal, strongest first, and leaves out hidden networks and `clock-setup`. The country field starts with the `country=` of the current file.
+
+For tests, the environment variable `CLOCKD_WIFI_CONF` points `clockd` at another file; `clockd` then logs that, and does not run `wpa_cli reconfigure`. Everything else, the setup hotspot included, works as usual. Verified with a scratch file on the clock: the file that the Wi-Fi page wrote for a test network had the same MD5 as the output of `setup_wifi.sh`'s template for the same values, and a name with a double quote and a 5-character password were refused with HTTP 400. The real `/data/wifi/wpa_supplicant.conf` was never written by a test.
+
+## Reset
+
+The reset chord comes from `internal/buttons` (see [Button presses](#button-presses)), which also gives the time left while both buttons are held; the digits show it in whole seconds, rounded up, from 12 to 1, replacing everything else on the time digits. The reset itself writes `/etc/wpa_supplicant.conf.in` (no network) over the Wi-Fi configuration, removes `wpa_supplicant.conf.bak`, runs `wpa_cli reconfigure`, stops a ringing alarm, leaves set mode, switches the night light off, writes the default settings and starts the setup hotspot.
+
+Verified with `CLOCKD_WIFI_CONF` on a scratch file and alarm and minus held for 13 s with `sendevent` into `/dev/input/event0`: the `-debug` log showed the time digits `12`, `11`, ... `1` for one second each, then
+
+```
+buttons: alarm and minus held for 12s
+reset: clearing the Wi-Fi network, the settings and the alarms
+setup: reset, starting the setup hotspot
+setup hotspot clock-setup started
+```
+
+and the scratch file held the template, its `.bak` was gone, and the settings file had the defaults (it was restored afterwards). A reset with the real Wi-Fi configuration was not tested.
+
+## Setup hotspot
+
+`clockd` runs the stock hotspot through `net_mgr`, the same way Cast does (see [stock-firmware.md](stock-firmware.md#setup-hotspot)): it sends `hotspot ssid clock-setup` and `hotspot start` to `/dev/socket/net_mgr`, and `hotspot stop` to stop it. `net_mgr` then runs `hostapd` (open network, 2.4 GHz) and `dnsmasq` (DHCP for 192.168.255.250 to .254) on `uap0` at 192.168.255.249/29.
+
+A goroutine runs the hotspot from the moment the setup starts (at startup when the configuration has no network, after a reset, or after a network was saved on the Wi-Fi page) until the configuration has a network and `wpa_cli status` reports `wpa_state=COMPLETED`. Every 5 s it sends `hotspot ssid` and `hotspot start` again, which `net_mgr` answers with `0 Success` while the hotspot runs, keeping the same `hostapd`, and then checks the connection; a failing start is logged once, and again when it works. While it runs, `GET /` redirects to `/wifi`, and the status page shows `Setup hotspot: on`. At start, `clockd` sends `hotspot stop` once, so a hotspot left by a `clockd` that was killed is switched off; on a clean exit it stops a running hotspot.
+
+Verified with `CLOCKD_WIFI_CONF` on a scratch file without a network, while `wlan0` stayed connected: `ps` showed `/bin/hostapd` and `/bin/dnsmasq` as children of `net_mgr`, `uap0` had 192.168.255.249/29, `iw dev` showed `uap0` as type AP with the SSID `clock-setup`, and `wlan0` stayed `managed`, with `wpa_state=COMPLETED` on 5 GHz; `GET /` answered 303 to `/wifi`. After a test network was saved through the page, the hotspot stopped 3 s later (`setup done: connected, setup hotspot stopped`), and `hostapd` and `dnsmasq` were gone. Joining the hotspot from a phone was not tested.
 
 ## Settings file
 
@@ -29,6 +122,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Time zone | the `time_zone` setting, the location's zone, or "system zone", with its abbreviation and UTC offset |
 | Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm |
 | Home Assistant | "not set up" |
+| Setup hotspot | on while the [setup hotspot](#setup-hotspot) runs |
 | Light | the light level, the brightness step before the offset, and the brightness |
 | Proximity | `in_proximity_raw` of the light sensor |
 | Accelerometer | `axis_data` of the accelerometer |
@@ -40,7 +134,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Weather | the temperature, WMO weather code and wind speed, the provider and the age of the data |
 | Weather alerts | the warnings for the location that have not expired, with their start and end, the provider and the age of the data; "off" when `weather_alerts` is off |
 
-`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`.
+`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`.
 
 Forms: a value that is not a number is reported before the range checks run. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
 
@@ -369,6 +463,8 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd` | the daemon: main loop, clock face, alarms, set mode, chime, stopping the stock services |
 | `cmd/clockd/web.go`, `cmd/clockd/web/` | the web UI: handlers and HTML templates |
 | `cmd/clockd/weather.go` | polling the weather and the warnings, and showing them on the display |
+| `cmd/clockd/setup.go` | the setup hotspot and the Wi-Fi page |
+| `cmd/clockd/update.go` | the Update page and the ELF check |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |
@@ -377,4 +473,6 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |
 | `internal/settings` | settings file and the alarm model |
 | `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching |
-| `scripts/clockd_push.sh` | build, install and restart |
+| `internal/wifi` | `wpa_supplicant` configuration, `wpa_cli` status and scan, the hotspot through `net_mgr` |
+| `scripts/clockd_push.sh` | build, copy to `/data/cfw` and restart |
+| `scripts/install_clockd.sh`, `scripts/uninstall_clockd.sh`, `scripts/clockd_start.sh` | install to start at boot, undo it; the start script |

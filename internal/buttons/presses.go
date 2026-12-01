@@ -74,13 +74,22 @@ func (p *Presses) Held(now time.Time) []Press {
 			presses = append(presses, Press{k, Long})
 		}
 	}
-	alarmSince, alarm := p.down[Alarm]
-	minusSince, minus := p.down[Minus]
-	if alarm && minus && !p.resetSent && now.Sub(later(alarmSince, minusSince)) >= ResetHold {
+	if left, held := p.ResetLeft(now); held && left <= 0 {
 		p.resetSent = true
 		presses = append(presses, Press{Alarm, Reset})
 	}
 	return presses
+}
+
+// ResetLeft is how much longer alarm and minus must be held for the reset
+// chord; held is false when they are not both down or the chord was reported.
+func (p *Presses) ResetLeft(now time.Time) (left time.Duration, held bool) {
+	alarmSince, alarm := p.down[Alarm]
+	minusSince, minus := p.down[Minus]
+	if !alarm || !minus || p.resetSent {
+		return 0, false
+	}
+	return ResetHold - now.Sub(later(alarmSince, minusSince)), true
 }
 
 func later(a, b time.Time) time.Time {

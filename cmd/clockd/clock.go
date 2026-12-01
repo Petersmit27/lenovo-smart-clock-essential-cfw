@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"strconv"
 	"time"
@@ -25,6 +26,7 @@ const (
 type alarmClock struct {
 	s      settings.Settings
 	save   func() error
+	reset  func()
 	player *audio.Player
 	chime  []float32
 	beep   []float32
@@ -36,6 +38,7 @@ type alarmClock struct {
 	set          *setMode
 	message      display.Frame
 	messageUntil time.Time
+	resetLeft    time.Duration
 	lightOn      bool
 	lightLevel   int
 	weather      weather.Current
@@ -117,7 +120,8 @@ func (c *alarmClock) tap(now time.Time) {
 func (c *alarmClock) press(p buttons.Press, now time.Time) {
 	switch {
 	case p.Kind == buttons.Reset:
-		log.Printf("buttons: alarm and minus held for %s (reset is not implemented)", buttons.ResetHold)
+		log.Printf("buttons: alarm and minus held for %s", buttons.ResetHold)
+		c.reset()
 	case c.ring != nil && p.Key == buttons.Alarm:
 		log.Printf("alarm %d: dismissed", c.ring.slot+1)
 		c.stopRinging()
@@ -179,6 +183,10 @@ func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
 		f = c.set.frame(now, c.s.Zone, c.hour12())
 	} else if now.Before(c.messageUntil) {
 		f = c.message
+	}
+	if c.resetLeft > 0 {
+		f = display.Frame{}
+		f.SetTime(fmt.Sprintf("%4d", int(math.Ceil(c.resetLeft.Seconds()))))
 	}
 	f.SetIcon("mic_muted", muted)
 	if valid {

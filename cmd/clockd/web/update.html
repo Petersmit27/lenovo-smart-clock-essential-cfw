@@ -1,0 +1,14 @@
+{{define "title"}}Update{{end}}
+{{define "content"}}
+<div class="cards">
+<form class="card" method="post" action="/update" enctype="multipart/form-data">
+<h2>{{template "icon" "upload"}}clockd</h2>
+<dl><dt>Running</dt><dd>{{.Running}}</dd><dt>Build date</dt><dd>{{.Build}}</dd></dl>
+{{if .Saved}}<p>Installed. clockd restarts in a few seconds; reload this page then.</p>{{end}}
+<label for="binary">New binary</label>
+<input type="file" id="binary" name="binary" required>
+<small>clockd built for the clock: static, 32-bit ARM. The running binary is kept as the fallback, which the clock goes back to when the new one keeps exiting.</small>
+<button>Install and restart</button>
+</form>
+</div>
+{{end}}

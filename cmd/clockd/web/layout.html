@@ -17,7 +17,7 @@
   }
 }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
-nav { display: flex; gap: 4px; padding: 8px; background: var(--card); position: sticky; top: 0; z-index: 1; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; background: var(--card); position: sticky; top: 0; z-index: 1; }
 nav a { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 500; transition: background-color .2s, color .2s; }
 nav a[aria-current] { background: var(--primary); color: var(--on-primary); }
 main { max-width: 60em; margin: 0 auto; padding: 8px 16px 96px; }
@@ -70,12 +70,15 @@ dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: backgro
 <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 19h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 19z"/></symbol>
 <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h0"/></symbol>
 <symbol id="i-sensors" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
 <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
 </svg>
 <nav>
 <a href="/"{{if eq .Page "status"}} aria-current="page"{{end}}>{{template "icon" "sensors"}}Status</a>
 <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{template "icon" "tune"}}Settings</a>
 <a href="/alarms"{{if eq .Page "alarms"}} aria-current="page"{{end}}>{{template "icon" "bell"}}Alarms</a>
+<a href="/wifi"{{if eq .Page "wifi"}} aria-current="page"{{end}}>{{template "icon" "wifi"}}Wi-Fi</a>
+<a href="/update"{{if eq .Page "update"}} aria-current="page"{{end}}>{{template "icon" "upload"}}Update</a>
 </nav>
 <main>
 <h1>{{template "title"}}</h1>

@@ -30,7 +30,7 @@ var webFiles embed.FS
 var pages = map[string]*template.Template{}
 
 func init() {
-	for _, page := range []string{"status", "settings", "alarms"} {
+	for _, page := range []string{"status", "settings", "alarms", "wifi", "update"} {
 		pages[page] = template.Must(template.ParseFS(webFiles, "web/layout.html", "web/"+page+".html"))
 	}
 }
@@ -44,18 +44,20 @@ type status struct {
 	Brightness display.Brightness
 	Muted      bool
 	NightLight int
+	Setup      bool
 	Ring       *ringing
 	Settings   settings.Settings
 	Weather    weather.Current
 	Alerts     weather.Alerts
 }
 
-// request is a change the main loop applies: either change or setTime. The
-// loop answers with the problems, none when it was applied.
+// request is a change the main loop applies: change, startSetup or setTime.
+// The loop answers with the problems, none when it was applied.
 type request struct {
-	change  func(settings.Settings) (settings.Settings, []string)
-	setTime time.Time
-	done    chan []string
+	change     func(settings.Settings) (settings.Settings, []string)
+	startSetup bool
+	setTime    time.Time
+	done       chan []string
 }
 
 type webUI struct {
@@ -64,6 +66,7 @@ type webUI struct {
 	keypad   *os.File
 	sensor   string
 	accel    string
+	wifiConf string
 }
 
 func (w *webUI) serve() {
@@ -81,7 +84,13 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /settings", w.settingsPage)
 	mux.HandleFunc("GET /alarms", w.alarmsPage)
 	mux.HandleFunc("POST /alarms", w.alarmsPage)
-	return http.MaxBytesHandler(http.NewCrossOriginProtection().Handler(mux), 64<<10)
+	mux.HandleFunc("GET /wifi", w.wifiPage)
+	mux.HandleFunc("POST /wifi", w.wifiPage)
+	mux.HandleFunc("GET /update", w.updatePage)
+	outer := http.NewServeMux()
+	outer.Handle("/", http.MaxBytesHandler(mux, 64<<10))
+	outer.Handle("POST /update", http.MaxBytesHandler(http.HandlerFunc(w.updatePage), maxUpload))
+	return http.NewCrossOriginProtection().Handler(outer)
 }
 
 func (w *webUI) apply(r request) []string {
@@ -144,6 +153,7 @@ func (w *webUI) statusCards() []statusCard {
 		{"Network", "wifi", []row{
 			{"wifi", "Wi-Fi signal", wifiSignal()},
 			{"ha", "Home Assistant", "not set up"},
+			{"hotspot", "Setup hotspot", onOff(st.Setup)},
 		}},
 		{"Sensors", "sensors", []row{
 			{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
@@ -165,6 +175,10 @@ func (w *webUI) statusCards() []statusCard {
 }
 
 func (w *webUI) statusPage(rw http.ResponseWriter, r *http.Request) {
+	if w.status.Load().Setup {
+		http.Redirect(rw, r, "/wifi", http.StatusSeeOther)
+		return
+	}
 	w.renderStatus(rw, nil)
 }
 

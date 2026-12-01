@@ -1,0 +1,25 @@
+{{define "title"}}Wi-Fi{{end}}
+{{define "content"}}
+<div class="cards">
+<section class="card">
+<h2>{{template "icon" "wifi"}}Connection</h2>
+<dl>{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
+</section>
+<form class="card" method="post" action="/wifi">
+<h2>{{template "icon" "tune"}}Network</h2>
+{{if .Saved}}<p>The clock is joining {{.SSID}}. On that network it has another address; this page is no longer reachable here.</p>{{end}}
+<label for="ssid">Network name</label>
+<input id="ssid" name="ssid" list="networks" value="{{.SSID}}" required autocomplete="off">
+<datalist id="networks">{{range .Networks}}<option value="{{.SSID}}">{{.Signal}} dBm</option>{{end}}</datalist>
+<small>{{if .Networks}}Pick a network in range, or type the name of a hidden one.{{else}}No networks in range were found.{{end}}</small>
+<label for="password">Password</label>
+<input type="password" id="password" name="password" required>
+<small>8 to 63 characters, or a 64-digit hex key. Networks with WPA2 personal only.</small>
+<label for="country">Country</label>
+<input id="country" name="country" value="{{.Country}}" required>
+<small>Two-letter code such as NL, for the radio rules.</small>
+<button>Connect</button>
+<small>The clock leaves its current network. If it cannot join the new one, hold alarm and minus for 12 s to reset it and start the setup hotspot.</small>
+</form>
+</div>
+{{end}}

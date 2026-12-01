@@ -14,11 +14,10 @@ clock() {
 
 clock 'mkdir -p /data/cfw'
 adb push -q build/clockd /data/cfw/clockd.new
-clock 'chmod 755 /data/cfw/clockd.new
+clock 'chmod 755 /data/cfw/clockd.new && mv /data/cfw/clockd.new /data/cfw/clockd
     if pidof clockd >/dev/null; then
         killall clockd
         for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done
-    fi
-    mv /data/cfw/clockd.new /data/cfw/clockd'
-clock "cd /data/cfw && setsid nohup ./clockd $* >>clockd.log 2>&1 </dev/null & sleep 2"
+    fi'
+clock "pidof clockd >/dev/null || { cd /data/cfw && setsid nohup ./clockd $* >>clockd.log 2>&1 </dev/null & sleep 2; }"
 clock 'pidof clockd >/dev/null && echo "clockd running, pid $(pidof clockd)" || { echo "clockd is not running"; tail -n 20 /data/cfw/clockd.log; exit 1; }'

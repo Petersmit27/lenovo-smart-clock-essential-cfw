@@ -57,3 +57,21 @@ func TestPresses(t *testing.T) {
 		}
 	}
 }
+
+func TestResetLeft(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	var p Presses
+	p.Event(Event{Alarm, true, at(0)})
+	if _, held := p.ResetLeft(at(100)); held {
+		t.Error("alarm alone counts as the chord")
+	}
+	p.Event(Event{Minus, true, at(300)})
+	if left, held := p.ResetLeft(at(2300)); !held || left != 10*time.Second {
+		t.Errorf("2 s after the chord: %s, %t", left, held)
+	}
+	p.Held(at(12300))
+	if _, held := p.ResetLeft(at(12400)); held {
+		t.Error("still counting after the reset")
+	}
+}

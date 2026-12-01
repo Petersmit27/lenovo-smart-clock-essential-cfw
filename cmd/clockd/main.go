@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"smart-clock-cfw/internal/tap"
 	"smart-clock-cfw/internal/timesync"
 	"smart-clock-cfw/internal/weather"
+	"smart-clock-cfw/internal/wifi"
 
 	_ "golang.org/x/crypto/x509roots/fallback"
 )
@@ -67,14 +69,53 @@ func main() {
 	}
 
 	stopStockServices()
+	go keepCastStopped()
 
 	disp, err := display.Open()
 	if err != nil {
 		log.Fatalf("display: %v", err)
 	}
 	c.player = audio.Start()
+	if err := statusLEDsOff(); err != nil {
+		log.Printf("status LEDs: %v", err)
+	} else {
+		log.Printf("status LEDs off")
+	}
+	os.Remove(uploadPath)
 
-	ui := &webUI{requests: make(chan request)}
+	wifiConf := cmp.Or(os.Getenv("CLOCKD_WIFI_CONF"), wifi.ConfPath)
+	if wifiConf != wifi.ConfPath {
+		log.Printf("Wi-Fi configuration %s, for tests: wpa_supplicant is not told about changes", wifiConf)
+	}
+	setup := false
+	setupStart, setupDone := make(chan struct{}, 1), make(chan struct{})
+	go runSetup(wifiConf, setupStart, setupDone)
+	startSetup := func(why string) {
+		if !setup {
+			log.Printf("setup: %s, starting the setup hotspot", why)
+			setup = true
+			setupStart <- struct{}{}
+		}
+	}
+	if !wifi.Configured(wifiConf) {
+		startSetup("no Wi-Fi network configured")
+	}
+	c.reset = func() {
+		log.Printf("reset: clearing the Wi-Fi network, the settings and the alarms")
+		if err := wifi.Clear(wifiConf); err != nil {
+			log.Printf("reset: %v", err)
+		}
+		if c.ring != nil {
+			c.stopRinging()
+		}
+		c.set, c.lightOn = nil, false
+		c.s = settings.Defaults()
+		c.save()
+		logSettings(c.s)
+		startSetup("reset")
+	}
+
+	ui := &webUI{requests: make(chan request), wifiConf: wifiConf}
 	keys := make(chan buttons.Event, 8)
 	muted := false
 	if keypad, err := openInput("gpio_keypad"); err != nil {
@@ -135,7 +176,7 @@ func main() {
 	var lastSync time.Time
 	publish := func() {
 		st := &status{Valid: valid, LastSync: lastSync, Lux: lux, Step: dimmer.Step(), Brightness: level,
-			Muted: muted, NightLight: c.lightLevel, Settings: c.s, Weather: c.weather, Alerts: c.alerts}
+			Muted: muted, NightLight: c.lightLevel, Setup: setup, Settings: c.s, Weather: c.weather, Alerts: c.alerts}
 		st.Settings.Alarms = slices.Clone(c.s.Alarms)
 		if c.ring != nil {
 			r := *c.ring
@@ -186,6 +227,7 @@ func main() {
 			debugf("press %s %s", p.Key, p.Kind)
 			c.press(p, now)
 		}
+		c.resetLeft, _ = presses.ResetLeft(now)
 		c.tick(now, valid)
 		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid}); in != sentInput {
 			if in.location != sentInput.location {
@@ -223,6 +265,11 @@ func main() {
 			c.tap(t)
 		case r := <-weatherResults:
 			c.weatherResult(r)
+		case <-setupDone:
+			setup = false
+			if !wifi.Configured(wifiConf) {
+				startSetup("no Wi-Fi network configured")
+			}
 		case <-synced:
 			trusted, justSynced, lastSync = true, true, time.Now()
 		case r := <-ui.requests:
@@ -240,6 +287,8 @@ func main() {
 					log.Printf("settings changed in the web UI")
 					logSettings(c.s)
 				}
+			} else if r.startSetup {
+				startSetup("Wi-Fi network changed")
 			} else if err := setClock(r.setTime, valid, built); err != nil {
 				problems = []string{err.Error()}
 			} else {
@@ -255,6 +304,11 @@ func main() {
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
 			c.player.Close()
+			if setup {
+				if err := wifi.Hotspot(false); err != nil {
+					log.Printf("setup hotspot: %v", err)
+				}
+			}
 			return
 		}
 		wake.Stop()

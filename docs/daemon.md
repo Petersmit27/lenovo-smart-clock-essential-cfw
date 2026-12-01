@@ -1,8 +1,49 @@
 # clockd
 
-`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced, dims the display with the light sensor, rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status and edits the settings and alarms. It works without Cast or Google's setup, and needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
+`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced, dims the display with the light sensor, rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates; a setup hotspot lets a phone set up Wi-Fi on a clock without a network. It works without Cast or Google's setup, and needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
-It does not start at boot. It runs when started by hand over adb, and a reboot brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
+Installed, it starts at boot in place of Lenovo's updater. It can also run by hand over adb without being installed; a reboot then brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
+
+## Installing
+
+With root over adb (see [access.md](access.md)):
+
+```
+scripts/install_clockd.sh
+```
+
+The script builds `clockd` and installs:
+
+| File | Content |
+|------|---------|
+| `/data/cfw/clockd` | the daemon |
+| `/system/bin/clockd` | a fallback copy, used when the one on `/data` is missing (after a factory reset) or keeps failing |
+| `/system/bin/ota` | the start script, `scripts/clockd_start.sh` |
+| `/system/bin/ota.orig` | Lenovo's updater, the original `/system/bin/ota` |
+
+`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). The script refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
+
+The stock services still start at every boot, and `clockd` stops them: for the first seconds after boot the stock clock face shows, then `clockd`'s.
+
+The start script restarts `clockd` when it exits. When `clockd` keeps failing (exiting with an error) soon after it starts, the script goes back to the previous binary that an [update](#updates) kept, and otherwise to the copy on `/system`; it also uses that copy when `/data/cfw/clockd` is missing. The rules are in [Start script](daemon-internals.md#start-script).
+
+The log is `/data/cfw/clockd.log`: `clockd`'s own lines, and a line from the start script each time it starts `clockd` and each time `clockd` exits. At each start, a log larger than 1 MB is renamed to `clockd.log.old`, which replaces the previous one.
+
+`stop ota_service` stops the start script and `clockd`, without the clean exit described under [Exit](#exit), and `start ota_service` starts them again.
+
+```
+scripts/uninstall_clockd.sh
+```
+
+undoes the installation: it stops `clockd`, puts the original `ota` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings and the log stay. The stock services come back with the next reboot.
+
+That is also the way back to Google: after uninstalling and rebooting, Cast and the Lenovo services run as before, with the Wi-Fi network kept. `clockd` and Cast cannot run together, because Cast and its services own the speaker, the microphones, the status LEDs and the clock face. Whether Google still lets a clock with this 2022 firmware through its setup was not tested (?).
+
+## Updates
+
+The Update page of the [web UI](#web-ui) takes a new `clockd` binary. `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `scripts/install_clockd.sh`.
+
+Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
 ## Building and running
 
@@ -23,6 +64,8 @@ adb shell 'cd /data/cfw && setsid nohup ./clockd >>clockd.log 2>&1 </dev/null & 
 ```
 
 The build date is used to recognise a clock that lost its time (see [Time validity](daemon-internals.md#time-validity)). Without `-X main.buildDate` it is 2026-01-01.
+
+When `clockd` is installed, the start script waits while the one started by hand runs, and starts `/data/cfw/clockd` again when it exits.
 
 `clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm and amplifier switch; with `-debug` about three lines per second. `killall clockd` stops it.
 
@@ -75,6 +118,8 @@ There is no authentication: anyone on the network can change the settings and al
 | Status | `/` | the values below, refreshed every 2 s |
 | Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
+| Wi-Fi | `/wifi` | the network the clock is connected to, the signal and the address; a form to join another network, see [Wi-Fi](#wi-fi) |
+| Update | `/update` | the running binary and its build date; a form to upload a new binary, see [Updates](#updates) |
 
 Each page groups its values into cards, in one column on a phone and two on a wide screen. The settings page has one form with one Save button below the cards:
 
@@ -88,7 +133,7 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 
 On the alarms page each slot is a card with its time, a switch for on or off, and one chip per weekday that is filled while it is ticked; the number of slots and the Save button are below the cards. The `wake_light` setting is a switch. A saved form shows "Saved." at the bottom of the screen for a few seconds. The colours follow the browser's light or dark mode, and the animations other than that message are left out when the browser asks for reduced motion.
 
-The status page shows, in the cards Clock, Network, Sensors, Alarm and light, and Weather: the time and whether it is valid, the last sync, the time zone; the Wi-Fi signal and Home Assistant; the light level and brightness, the proximity and accelerometer readings, the buttons held, the mute switch; the night light, the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. `/status.json` gives the same values as JSON. Where each value comes from is in [Web UI](daemon-internals.md#web-ui). Below the values the page names Open-Meteo and MeteoAlarm as the sources of the weather and the warnings, with their licence, CC BY 4.0.
+The status page shows, in the cards Clock, Network, Sensors, Alarm and light, and Weather: the time and whether it is valid, the last sync, the time zone; the Wi-Fi signal, Home Assistant and the setup hotspot; the light level and brightness, the proximity and accelerometer readings, the buttons held, the mute switch; the night light, the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. `/status.json` gives the same values as JSON. Where each value comes from is in [Web UI](daemon-internals.md#web-ui). Below the values the page names Open-Meteo and MeteoAlarm as the sources of the weather and the warnings, with their licence, CC BY 4.0.
 
 A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. The settings page keeps what was entered; the alarms page shows the saved alarms again. An accepted form is saved to the settings file, applied at once and [logged](daemon-internals.md#web-ui). The settings page changes only the keys it shows and the alarms page only the alarms. Each form sends every field it shows, so a change made with the buttons after the page was loaded (the volume, the button alarm) is overwritten when the form is saved. On the alarms page an alarm with no weekday ticked rings once; slots added by raising the number of alarms start at 07:00, off.
 
@@ -122,7 +167,7 @@ The brightness follows the light sensor along a fixed curve (see [Brightness](da
 | alarm, long press (2 s) | [set mode](#set-mode) for the button alarm |
 | +, - | volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
 | play | night light on (at `night_light_level`) or off |
-| alarm and minus, held 12 s | logged (`buttons: alarm and minus held for 12s`); there is no reset yet |
+| alarm and minus, held 12 s | [reset](#reset-and-setup-hotspot); the digits count down from 12 while both are held, and releasing either one before 0 cancels it |
 
 The volume tone comes from the speaker 3 s after the first press, because the amplifier needs that long after it is switched on (see [Amplifier](daemon-internals.md#amplifier)); further presses within 30 s sound at once.
 
@@ -201,11 +246,31 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 
 At startup `clockd` stops:
 
-- Cast and Google Assistant, with `/system/chrome/cast_cli stop cast`. This also stops `update_engine` and `crash_uploader`, which Cast's process manager starts.
+- Cast and Google Assistant, with `/system/chrome/cast_cli stop cast`. This also stops `update_engine` and `crash_uploader`, which Cast's process manager starts. `clockd` checks every 10 s whether Cast runs and stops it again, because at boot Cast starts after `clockd`.
 - `lenovo_alarm`, `local_alarm`, `lenovo_status`, `panel_service`, `input_service`, `mute_service`, `iot_audio`, `audio_source`, `external_control`, `fdr_notify`, `sntpd` and `collectd`, with `stop`.
 
-It logs each one, skips those that are already stopped, and checks that `adbd`, `wpa_supplicant`, `dhcpcd`, `net_mgr`, `watchdog`, `process_monitor` and `sshd` still run. `ota_service`, `bluetoothtbd` and `burning` are left alone. The services stay stopped after `clockd` exits. `start <name>` brings one back, and a reboot brings back all of them.
+It logs each one, skips those that are already stopped, and checks that `adbd`, `wpa_supplicant`, `dhcpcd`, `net_mgr`, `watchdog`, `process_monitor` and `sshd` still run. `bluetoothtbd` and `burning` are left alone, and so is `ota_service`, which is the start script once `clockd` is installed. The services stay stopped after `clockd` exits. `start <name>` brings one back. A reboot starts all of them again, and an installed `clockd` then stops them again.
+
+## Wi-Fi
+
+The Wi-Fi page joins another network: a network name, chosen from the networks in range or typed for a hidden one, the password, and the two-letter country code for the radio rules. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `scripts/setup_wifi.sh`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page is no longer reachable at the old address. Like `setup_wifi.sh`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
+
+Loading the page scans for networks, which takes about 4 s.
+
+After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well.
+
+## Reset and setup hotspot
+
+Holding alarm and minus together for 12 s resets the clock. The digits count down while both buttons are held; releasing either one before the end cancels it. A reset:
+
+- writes the empty Wi-Fi configuration (no network) and removes `wpa_supplicant.conf.bak`, so the clock leaves its network;
+- resets the settings and alarms to the defaults;
+- starts the setup hotspot.
+
+It does not format `/data`: `clockd`, its log and the rest of `/data` stay. Unlike the stock reset, it does not reboot and does not touch Cast's data.
+
+The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts when `clockd` starts and no Wi-Fi network is configured, for example after a stock factory reset. On it, the clock is at `http://192.168.255.249/`, which leads to the Wi-Fi page. There is no DNS server on the hotspot, so the address has to be typed in; a phone may warn that the network has no internet access. Joining the hotspot from a phone was not tested. Once a network is entered and the clock is connected to it, the hotspot stops. While it runs, anyone in range can join the open hotspot and set the clock's network; updates are refused during that time.
 
 ## Exit
 
-On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. The status LEDs are not touched.
+On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. It stops the setup hotspot if it runs. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. `clockd` switches the status LEDs off when it starts, because the stock boot animation leaves them on when `panel_service` is stopped; it does not touch them otherwise.
