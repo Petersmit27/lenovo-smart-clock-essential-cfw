@@ -27,6 +27,7 @@ type alarmClock struct {
 	s      settings.Settings
 	save   func() error
 	reset  func()
+	unlock func(now time.Time)
 	player *audio.Player
 	chime  []float32
 	beep   []float32
@@ -156,11 +157,17 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 		f.SetTime(fmt.Sprintf("%4d", c.s.Volume))
 		c.show(f, now)
 		c.player.Play(audio.Sound{Clip: c.beep, Gain: volumeGain(c.s.Volume)})
+	case p.Key == buttons.Play && p.Kind == buttons.Long:
+		log.Printf("buttons: play held for 2 s")
+		c.unlock(now)
 	case p.Key == buttons.Play:
 		c.lightOn = !c.lightOn
 		log.Printf("night light %s", onOff(c.lightOn))
 	}
 }
+
+// busy: the digits are in use by the person at the clock.
+func (c *alarmClock) busy() bool { return c.set != nil || c.resetLeft > 0 }
 
 func (c *alarmClock) show(f display.Frame, now time.Time) {
 	c.message, c.messageUntil = f, now.Add(messageTime)

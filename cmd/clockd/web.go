@@ -7,7 +7,9 @@ import (
 	"html/template"
 	"log"
 	"maps"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +22,7 @@ import (
 	"smart-clock-cfw/internal/display"
 	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/weather"
+	"smart-clock-cfw/internal/wifi"
 )
 
 const maxAlarmSlots = 10
@@ -30,7 +33,7 @@ var webFiles embed.FS
 var pages = map[string]*template.Template{}
 
 func init() {
-	for _, page := range []string{"status", "settings", "alarms", "wifi", "update"} {
+	for _, page := range []string{"status", "settings", "alarms", "wifi", "update", "login"} {
 		pages[page] = template.Must(template.ParseFS(webFiles, "web/layout.html", "web/"+page+".html"))
 	}
 }
@@ -45,6 +48,7 @@ type status struct {
 	Muted      bool
 	NightLight int
 	Setup      bool
+	Busy       bool
 	Ring       *ringing
 	Settings   settings.Settings
 	Weather    weather.Current
@@ -63,6 +67,8 @@ type request struct {
 type webUI struct {
 	status   atomic.Pointer[status]
 	requests chan request
+	login    *login
+	upload   atomic.Pointer[upload]
 	keypad   *os.File
 	sensor   string
 	accel    string
@@ -74,7 +80,8 @@ func (w *webUI) serve() {
 	log.Printf("web UI: %v", server.ListenAndServe())
 }
 
-// handler refuses POSTs that a browser sends from another web site.
+// handler refuses POSTs that a browser sends from another web site, and
+// sends a browser without a session to the login page.
 func (w *webUI) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", w.statusPage)
@@ -87,10 +94,119 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /wifi", w.wifiPage)
 	mux.HandleFunc("POST /wifi", w.wifiPage)
 	mux.HandleFunc("GET /update", w.updatePage)
+	mux.HandleFunc("POST /update/install", w.installUpdate)
+	mux.HandleFunc("POST /update/cancel", w.cancelUpdate)
+	mux.HandleFunc("GET /login", w.loginPage)
+	mux.HandleFunc("POST /login", w.loginPage)
+	mux.HandleFunc("POST /logout", w.logout)
 	outer := http.NewServeMux()
 	outer.Handle("/", http.MaxBytesHandler(mux, 64<<10))
 	outer.Handle("POST /update", http.MaxBytesHandler(http.HandlerFunc(w.updatePage), maxUpload))
-	return http.NewCrossOriginProtection().Handler(outer)
+	return http.NewCrossOriginProtection().Handler(w.gate(outer))
+}
+
+// gate lets the setup hotspot reach only the login and Wi-Fi pages, and
+// every other page only with a session.
+func (w *webUI) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if onHotspot(r) && path != "/login" && path != "/logout" && path != "/wifi" {
+			http.Redirect(rw, r, "/wifi", http.StatusSeeOther)
+			return
+		}
+		if path == "/login" || path == "/logout" {
+			next.ServeHTTP(rw, r)
+			return
+		}
+		id, ok, refreshed := w.session(r)
+		switch {
+		case !ok && path == "/status.json":
+			http.Error(rw, "login needed", http.StatusUnauthorized)
+			return
+		case !ok && r.Method == http.MethodGet:
+			http.Redirect(rw, r, loginURL(path), http.StatusSeeOther)
+			return
+		case !ok:
+			http.Redirect(rw, r, "/login", http.StatusSeeOther)
+			return
+		case refreshed:
+			setSession(rw, id)
+		}
+		next.ServeHTTP(rw, r)
+	})
+}
+
+// onHotspot: the request came to the hotspot address, or from a client on
+// its network, which can also reach the Wi-Fi address through the clock.
+func onHotspot(r *http.Request) bool {
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return local != nil && local.IP.Equal(wifi.HotspotAddr) || wifi.HotspotNet.Contains(net.ParseIP(host))
+}
+
+func loginURL(next string) string {
+	if next == "/" {
+		return "/login"
+	}
+	return "/login?" + url.Values{"next": {next}}.Encode()
+}
+
+// safeNext keeps a path on this site: one that starts with a single slash.
+func safeNext(next string) string {
+	if !strings.HasPrefix(next, "/") || len(next) > 1 && (next[1] == '/' || next[1] == '\\') {
+		return "/"
+	}
+	return next
+}
+
+func (w *webUI) session(r *http.Request) (id string, ok, refreshed bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return "", false, false
+	}
+	ok, refreshed = w.login.valid(c.Value, time.Now())
+	return c.Value, ok, refreshed
+}
+
+func setSession(rw http.ResponseWriter, id string) {
+	http.SetCookie(rw, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", MaxAge: int(sessionLife.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+// loginPage shows a code on the clock for a browser navigation; another
+// client gets a button for it, so that a scanner does not light up the
+// clock. A post with a code is a guess.
+func (w *webUI) loginPage(rw http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	st := w.status.Load()
+	next := safeNext(r.FormValue("next"))
+	if _, ok, _ := w.session(r); ok {
+		http.Redirect(rw, r, next, http.StatusSeeOther)
+		return
+	}
+	data := map[string]any{"Next": next}
+	if r.Method == http.MethodPost && r.PostForm.Has("code") {
+		session, message := w.login.guess(r.PostForm.Get("code"), now, st.Busy, st.Setup, r.RemoteAddr)
+		if session != "" {
+			setSession(rw, session)
+			http.Redirect(rw, r, next, http.StatusSeeOther)
+			return
+		}
+		data["Message"] = message
+	}
+	if r.Method != http.MethodPost && r.Header.Get("Sec-Fetch-Dest") != "document" {
+		data["Button"] = true
+	} else {
+		data["Reason"] = w.login.show(now, st.Busy, st.Setup)
+	}
+	render(rw, "login", data)
+}
+
+func (w *webUI) logout(rw http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		w.login.logout(c.Value, r.RemoteAddr)
+	}
+	http.SetCookie(rw, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	render(rw, "login", map[string]any{"Next": "/", "Button": true, "Message": "Logged out."})
 }
 
 func (w *webUI) apply(r request) []string {
@@ -154,6 +270,7 @@ func (w *webUI) statusCards() []statusCard {
 			{"wifi", "Wi-Fi signal", wifiSignal()},
 			{"ha", "Home Assistant", "not set up"},
 			{"hotspot", "Setup hotspot", onOff(st.Setup)},
+			{"codes", "Wrong codes", wrongCodesText(w.login.wrongCount())},
 		}},
 		{"Sensors", "sensors", []row{
 			{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
@@ -371,6 +488,13 @@ func wifiSignal() string {
 		}
 	}
 	return "not connected"
+}
+
+func wrongCodesText(n int) string {
+	if n == 0 {
+		return "none since the last login"
+	}
+	return fmt.Sprintf("%d since the last login", n)
 }
 
 func signalWord(dBm int) string {

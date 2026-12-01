@@ -1,19 +1,23 @@
 package main
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"smart-clock-cfw/internal/settings"
+	"smart-clock-cfw/internal/wifi"
 )
 
 // testUI answers requests like the main loop, without hardware.
 func testUI(t *testing.T, valid bool) *webUI {
-	ui := &webUI{requests: make(chan request)}
+	ui := &webUI{requests: make(chan request), login: loadLogin(filepath.Join(t.TempDir(), "sessions.json"))}
 	ui.status.Store(&status{Valid: valid, Settings: settings.Defaults()})
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -38,6 +42,37 @@ func testUI(t *testing.T, valid bool) *webUI {
 		}
 	}()
 	return ui
+}
+
+// loginCookie logs in with the code on the display, as a browser would.
+func loginCookie(t *testing.T, ui *webUI) *http.Cookie {
+	t.Helper()
+	now := time.Now()
+	ui.login.show(now, false, false)
+	code, _ := ui.login.showing(now, false, false)
+	id, message := ui.login.guess(code, now, false, false, "test")
+	if id == "" {
+		t.Fatal(message)
+	}
+	return &http.Cookie{Name: sessionCookie, Value: id}
+}
+
+// serve sends a request through the whole handler, with the form as the
+// body of a POST, and the cookie and headers given.
+func serve(h http.Handler, method, path string, form url.Values, cookie *http.Cookie, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+	if method == http.MethodPost {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
+	return rw
 }
 
 func post(handler http.HandlerFunc, path string, form url.Values) *httptest.ResponseRecorder {
@@ -153,6 +188,7 @@ func TestStatusPage(t *testing.T) {
 func TestCrossOriginAndMethods(t *testing.T) {
 	ui := testUI(t, true)
 	h := ui.handler()
+	cookie := loginCookie(t, ui)
 	for _, c := range []struct {
 		method, path, origin string
 		want                 int
@@ -166,6 +202,7 @@ func TestCrossOriginAndMethods(t *testing.T) {
 	} {
 		r := httptest.NewRequest(c.method, c.path, strings.NewReader("slots=1&t1=07:00"))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(cookie)
 		if c.origin != "" {
 			r.Header.Set("Origin", c.origin)
 		}
@@ -236,5 +273,167 @@ func TestSensorWords(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
 		}
+	}
+}
+
+func TestLoginRequired(t *testing.T) {
+	ui := testUI(t, true)
+	h := ui.handler()
+	for _, c := range []struct {
+		method, path string
+		want         int
+		location     string
+	}{
+		{"GET", "/", http.StatusSeeOther, "/login"},
+		{"GET", "/alarms", http.StatusSeeOther, "/login?next=%2Falarms"},
+		{"POST", "/settings", http.StatusSeeOther, "/login"},
+		{"POST", "/update", http.StatusSeeOther, "/login"},
+		{"POST", "/update/install", http.StatusSeeOther, "/login"},
+		{"GET", "/status.json", http.StatusUnauthorized, ""},
+		{"GET", "/login", http.StatusOK, ""},
+		{"HEAD", "/login", http.StatusOK, ""},
+	} {
+		rw := serve(h, c.method, c.path, nil, nil)
+		if rw.Code != c.want || rw.Header().Get("Location") != c.location {
+			t.Errorf("%s %s without a session: %d %s, want %d %s", c.method, c.path, rw.Code, rw.Header().Get("Location"), c.want, c.location)
+		}
+	}
+	if _, ok := ui.login.showing(time.Now(), false, false); ok {
+		t.Error("a request without Sec-Fetch-Dest: document lit the clock")
+	}
+	cookie := loginCookie(t, ui)
+	for _, path := range []string{"/", "/alarms", "/settings", "/update", "/status.json"} {
+		if rw := serve(h, "GET", path, nil, cookie); rw.Code != http.StatusOK {
+			t.Errorf("GET %s with a session: %d", path, rw.Code)
+		}
+	}
+	if rw := serve(h, "GET", "/", nil, &http.Cookie{Name: sessionCookie, Value: "0123456789abcdef0123456789abcdef"}); rw.Code != http.StatusSeeOther {
+		t.Errorf("an unknown session: %d", rw.Code)
+	}
+	if rw := serve(h, "GET", "/login?next=/alarms", nil, cookie); rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/alarms" {
+		t.Errorf("the login page with a session: %d %s", rw.Code, rw.Header().Get("Location"))
+	}
+
+	rw := serve(h, "POST", "/logout", nil, cookie)
+	set, body := rw.Header().Get("Set-Cookie"), rw.Body.String()
+	if rw.Code != http.StatusOK || !strings.Contains(body, "Logged out.") || !strings.Contains(body, ">Show code<") || !strings.Contains(set, "session=;") || !strings.Contains(set, "Max-Age=0") {
+		t.Errorf("logout: %d %s\n%s", rw.Code, set, body)
+	}
+	if _, ok := ui.login.showing(time.Now(), false, false); ok {
+		t.Error("the logout lit the clock")
+	}
+	if rw := serve(h, "GET", "/alarms", nil, cookie); rw.Code != http.StatusSeeOther {
+		t.Errorf("the session works after logout: %d", rw.Code)
+	}
+}
+
+func TestLoginPage(t *testing.T) {
+	ui := testUI(t, true)
+	h := ui.handler()
+	rw := serve(h, "GET", "/login", nil, nil)
+	if body := rw.Body.String(); !strings.Contains(body, ">Show code<") || strings.Contains(body, `name="code"`) || strings.Contains(body, "<nav>") {
+		t.Errorf("a GET without Sec-Fetch-Dest: document:\n%s", body)
+	}
+	if _, ok := ui.login.showing(time.Now(), false, false); ok {
+		t.Error("a request that is not a navigation lit the clock")
+	}
+	for _, next := range []string{"//evil.example/", "/%5Cevil.example/"} {
+		if rw := serve(h, "GET", "/login?next="+next, nil, nil, "Sec-Fetch-Dest", "document"); !strings.Contains(rw.Body.String(), `name="next" value="/"`) {
+			t.Errorf("next=%s was kept:\n%s", next, rw.Body.String())
+		}
+	}
+	rw = serve(h, "GET", "/login?next=/alarms", nil, nil, "Sec-Fetch-Dest", "document")
+	if body := rw.Body.String(); !strings.Contains(body, `name="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code" autofocus`) || !strings.Contains(body, `name="next" value="/alarms"`) {
+		t.Errorf("a navigation:\n%s", body)
+	}
+	code, ok := ui.login.showing(time.Now(), false, false)
+	if !ok {
+		t.Fatal("no code on the display after a navigation")
+	}
+	wrong := "0000"
+	if wrong == code {
+		wrong = "0001"
+	}
+	rw = serve(h, "POST", "/login", url.Values{"code": {wrong}, "next": {"/alarms"}}, nil)
+	if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), "Wrong code, 2 guesses left.") || !strings.Contains(rw.Body.String(), `name="code"`) {
+		t.Errorf("a wrong guess: %d\n%s", rw.Code, rw.Body)
+	}
+	rw = serve(h, "POST", "/login", url.Values{"code": {code}, "next": {"/alarms"}}, nil)
+	set := rw.Header().Get("Set-Cookie")
+	for _, want := range []string{"session=", "; Path=/", "; Max-Age=604800", "; HttpOnly", "; SameSite=Strict"} {
+		if !strings.Contains(set, want) {
+			t.Errorf("cookie %q lacks %q", set, want)
+		}
+	}
+	if strings.Contains(set, "Secure") || rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/alarms" {
+		t.Errorf("login: %d %s %s", rw.Code, rw.Header().Get("Location"), set)
+	}
+	id := strings.TrimPrefix(strings.Split(set, ";")[0], "session=")
+	if rw := serve(h, "GET", "/", nil, &http.Cookie{Name: sessionCookie, Value: id}); rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), `<dd id="codes">none since the last login</dd>`) || !strings.Contains(rw.Body.String(), `action="/logout"`) {
+		t.Errorf("the status page after the login: %d\n%s", rw.Code, rw.Body)
+	}
+
+	ui.login.show(time.Now(), false, false)
+	code, _ = ui.login.showing(time.Now(), false, false)
+	rw = serve(h, "POST", "/login", url.Values{"code": {code}, "next": {"http://evil.example/"}}, nil)
+	if rw.Header().Get("Location") != "/" {
+		t.Errorf("an outside next went to %s", rw.Header().Get("Location"))
+	}
+
+	st := *ui.status.Load()
+	st.Busy = true
+	ui.status.Store(&st)
+	rw = serve(h, "GET", "/login", nil, nil, "Sec-Fetch-Dest", "document")
+	if !strings.Contains(rw.Body.String(), busyText) || !strings.Contains(rw.Body.String(), ">Try again<") {
+		t.Errorf("busy:\n%s", rw.Body)
+	}
+}
+
+func TestHotspotAddress(t *testing.T) {
+	ui := testUI(t, true)
+	h := ui.handler()
+	cookie := loginCookie(t, ui)
+	at := func(ip net.IP, method, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: ip, Port: 80}))
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		return rw
+	}
+	lan := net.IPv4(192, 168, 1, 20)
+	for _, c := range []struct {
+		ip           net.IP
+		method, path string
+		cookie       *http.Cookie
+		want         int
+		location     string
+	}{
+		{wifi.HotspotAddr, "GET", "/", nil, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, "GET", "/alarms", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, "GET", "/update", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, "POST", "/update", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, "GET", "/status.json", cookie, http.StatusSeeOther, "/wifi"},
+		{wifi.HotspotAddr, "GET", "/wifi", nil, http.StatusSeeOther, "/login?next=%2Fwifi"},
+		{wifi.HotspotAddr, "GET", "/login", nil, http.StatusOK, ""},
+		{lan, "GET", "/alarms", cookie, http.StatusOK, ""},
+		{wifi.HotspotAddr, "POST", "/logout", cookie, http.StatusOK, ""},
+		{lan, "GET", "/alarms", cookie, http.StatusSeeOther, "/login?next=%2Falarms"},
+	} {
+		rw := at(c.ip, c.method, c.path, c.cookie)
+		if rw.Code != c.want || rw.Header().Get("Location") != c.location {
+			t.Errorf("%s %s at %s: %d %s, want %d %s", c.method, c.path, c.ip, rw.Code, rw.Header().Get("Location"), c.want, c.location)
+		}
+	}
+	cookie = loginCookie(t, ui)
+	r := httptest.NewRequest("GET", "/alarms", nil)
+	r.RemoteAddr = "192.168.255.250:1234"
+	r.AddCookie(cookie)
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
+	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/wifi" {
+		t.Errorf("a hotspot client at the Wi-Fi address: %d %s", rw.Code, rw.Header().Get("Location"))
 	}
 }

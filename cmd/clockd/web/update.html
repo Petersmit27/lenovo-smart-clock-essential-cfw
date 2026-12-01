@@ -1,14 +1,23 @@
 {{define "title"}}Update{{end}}
 {{define "content"}}
 <div class="cards">
-<form class="card" method="post" action="/update" enctype="multipart/form-data">
+<section class="card">
 <h2>{{template "icon" "upload"}}clockd</h2>
 <dl><dt>Running</dt><dd>{{.Running}}</dd><dt>Build date</dt><dd>{{.Build}}</dd></dl>
 {{if .Saved}}<p>Installed. clockd restarts in a few seconds; reload this page then.</p>{{end}}
+</section>
+{{with .Pending}}<form class="card" method="post" action="/update/install">
+<h2>{{template "icon" "upload"}}Uploaded binary</h2>
+<dl><dt>Size</dt><dd>{{.Size}} bytes</dd><dt>SHA-256</dt><dd>{{.SHA256}}</dd></dl>
+<p>Check that the SHA-256 matches <code>sha256sum build/clockd</code> on the computer that built it, then install. The running binary is kept as the fallback, which the clock goes back to when the new one keeps exiting.</p>
+<button>Install and restart</button><button class="plain" formaction="/update/cancel">Cancel</button>
+</form>
+{{else}}<form class="card" method="post" action="/update" enctype="multipart/form-data">
+<h2>{{template "icon" "upload"}}New binary</h2>
 <label for="binary">New binary</label>
 <input type="file" id="binary" name="binary" required>
-<small>clockd built for the clock: static, 32-bit ARM. The running binary is kept as the fallback, which the clock goes back to when the new one keeps exiting.</small>
-<button>Install and restart</button>
+<small>clockd built for the clock: static, 32-bit ARM. After the upload this page shows its SHA-256 to check before it is installed.</small>
+<button>Upload</button>
 </form>
-</div>
+{{end}}</div>
 {{end}}

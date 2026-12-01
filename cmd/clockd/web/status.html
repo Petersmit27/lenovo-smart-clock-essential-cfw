@@ -16,7 +16,9 @@
 <p><small>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>, weather warnings by <a href="https://meteoalarm.org/">MeteoAlarm</a>, both under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</small></p>
 <script>
 setInterval(async () => {
-  const values = await (await fetch("/status.json")).json();
+  const r = await fetch("/status.json");
+  if (r.status === 401) return location.reload();
+  const values = await r.json();
   for (const id in values) {
     const value = document.getElementById(id);
     if (value.textContent === values[id]) continue;

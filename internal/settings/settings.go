@@ -106,7 +106,7 @@ func Save(path string, s Settings) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(path, append(data, '\n'))
+	return WriteFile(path, append(data, '\n'))
 }
 
 func parse(data []byte) (Settings, []string, error) {
@@ -252,9 +252,9 @@ func toMap(s Settings) map[string]any {
 	return m
 }
 
-// writeFile replaces path atomically: it writes and syncs a temporary file in
+// WriteFile replaces path atomically: it writes and syncs a temporary file in
 // the same directory, renames it over path and syncs the directory.
-func writeFile(path string, data []byte) error {
+func WriteFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err

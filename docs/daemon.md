@@ -35,13 +35,13 @@ The log is `/data/cfw/clockd.log`: `clockd`'s own lines, and a line from the sta
 scripts/uninstall_clockd.sh
 ```
 
-undoes the installation: it stops `clockd`, puts the original `ota` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings and the log stay. The stock services come back with the next reboot.
+undoes the installation: it stops `clockd`, puts the original `ota` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings, the log and the web UI logins (`sessions.json`) stay. The stock services come back with the next reboot.
 
 That is also the way back to Google: after uninstalling and rebooting, Cast and the Lenovo services run as before, with the Wi-Fi network kept. `clockd` and Cast cannot run together, because Cast and its services own the speaker, the microphones, the status LEDs and the clock face. Whether Google still lets a clock with this 2022 firmware through its setup was not tested (?).
 
 ## Updates
 
-The Update page of the [web UI](#web-ui) takes a new `clockd` binary. `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `scripts/install_clockd.sh`.
+The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. The upload is checked and kept next to the binary as `/data/cfw/clockd.upload`, and the page shows its size and SHA-256, to compare with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `scripts/install_clockd.sh`.
 
 Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
@@ -67,7 +67,7 @@ The build date is used to recognise a clock that lost its time (see [Time validi
 
 When `clockd` is installed, the start script waits while the one started by hand runs, and starts `/data/cfw/clockd` again when it exits.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm and amplifier switch; with `-debug` about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown and web UI login; with `-debug` about three lines per second. `killall clockd` stops it.
 
 ## Settings
 
@@ -111,10 +111,11 @@ The stock `sntpd` syncs with `time.google.com`, hard-coded. With `time_server` e
 
 `clockd` serves a web UI on port 80, at `http://<address>/`, where the address is the one the clock got from DHCP (shown by the router, or by `adb shell ip addr show wlan0`). The host name is not announced on the network.
 
-There is no authentication: anyone on the network can change the settings and alarms. Form posts that a browser sends from another web site are refused (HTTP 403), so a web page cannot change the clock through a visitor's browser. With root access enabled (`factory_mode=0`), adb as root on port 5555 and passwordless root over SSH are open on the network anyway (see [access.md](access.md)). The pages are plain HTML with one stylesheet, all embedded in `clockd`; nothing is loaded from the internet. The forms work without JavaScript; the status page uses a few lines of it to refresh its values.
+The pages are plain HTML with one stylesheet, all embedded in `clockd`; nothing is loaded from the internet. The forms work without JavaScript; the status page uses a few lines of it to refresh its values.
 
 | Page | Path | Shows and sets |
 |------|------|----------------|
+| Login | `/login` | the 4-digit code shown on the clock, see [Login](#login) |
 | Status | `/` | the values below, refreshed every 2 s |
 | Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
@@ -133,7 +134,7 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 
 On the alarms page each slot is a card with a switch for on or off in the top right corner, the time, and a row of seven chips, one per weekday, that are filled while ticked; the number of slots and the Save button are below the cards. The `wake_light` setting is a switch. A saved form shows "Saved." at the bottom of the screen, above the cards, for a few seconds. The colours follow the browser's light or dark mode, and the animations other than that message are left out when the browser asks for reduced motion.
 
-The status page shows, in the cards Clock, Network, Sensors, Alarm and light, and Weather: the time and whether it is valid, the last sync, the time zone; the Wi-Fi signal, Home Assistant and the setup hotspot; the light level and brightness, the proximity and accelerometer readings, the buttons held, the mute switch; the night light, the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. Three readings get a word after the number:
+The status page has the cards Clock, Network, Sensors, Alarm and light, and Weather. They show the time and whether it is valid, the last sync and the time zone; the Wi-Fi signal, Home Assistant, the setup hotspot and the count of wrong login codes since the last login; the light level and brightness, the proximity and accelerometer readings, the buttons held and the mute switch; the night light and the ringing or snoozed alarm; the location, the weather and the weather warnings. A value that changes is briefly highlighted. Three readings get a word after the number:
 
 | Row | Word |
 |-----|------|
@@ -145,6 +146,18 @@ The status page shows, in the cards Clock, Network, Sensors, Alarm and light, an
 A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. The settings page keeps what was entered; the alarms page shows the saved alarms again. An accepted form is saved to the settings file, applied at once and [logged](daemon-internals.md#web-ui). The settings page changes only the keys it shows and the alarms page only the alarms. Each form sends every field it shows, so a change made with the buttons after the page was loaded (the volume, the button alarm) is overwritten when the form is saved. On the alarms page an alarm with no weekday ticked rings once; slots added by raising the number of alarms start at 07:00, off.
 
 While the time is not valid, for example after a power cut on a network without internet access, the status page offers a button that sets the clock to the browser's time. It needs JavaScript, and is only there when the page was loaded while the time was not valid. The time then counts as valid, and `clockd` keeps trying its time server. The request is refused while the time is valid, so a browser with a wrong clock cannot change a synced time, and a time before the build date or more than 10 years after it is refused too.
+
+### Login
+
+The pages need a login, which proves that the person at the browser can see the clock. Opening a page in a browser without one leads to the Login page, and the clock shows a 4-digit code on its time digits, in place of the time and without the colon; the other icons stay. Entering the code logs the browser in for 7 days from its last visit. There is no password to remember or to store. A Logout button at the right end of the navigation ends the login; the page after it has a Show code button, so logging out does not put a code on the display.
+
+- The code is good for 5 minutes and 3 tries, and the page says how many tries are left. After 3 wrong tries, or after 5 minutes, the page shows a new one. At most 10 codes are shown per hour; beyond that the page says to wait, or to hold play.
+- After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code; that works whether the login is locked or not, so the person at the clock is never shut out. A short press on play still switches the night light. A correct code clears the count as well, and the status page shows it under Wrong codes.
+- No code is shown while the digits are in use at the clock, in [set mode](#set-mode) or during the reset countdown; the page then says the clock is busy. When the display is off because of `display_off_below_lux`, it comes on at the lowest brightness while the code shows.
+- Only a page load by a browser shows a code at once. Any other request, such as `curl`, a network scanner or an older browser without the `Sec-Fetch-Dest` header, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes; the limit of 10 codes per hour bounds that.
+- Logins survive a restart and an update: they are kept in `/data/cfw/sessions.json`, with the count of wrong codes. A [reset](#reset-and-setup-hotspot) logs every browser out.
+
+What the login does and does not cover: on the network, the only page reachable without a login is the Login page; everything else, the status values included, needs one. A form post that a browser sends from another web site is refused (HTTP 403), so a web page cannot change the clock through a visitor's browser. The pages are plain HTTP, so the code and the login cookie cross the Wi-Fi network without encryption of their own; someone who can read that network's traffic could take them. With root access enabled (`factory_mode=0`), adb as root on port 5555 and passwordless root over SSH are open on the network with no login at all (see [access.md](access.md)); the web UI login does not close them. While the [setup hotspot](#reset-and-setup-hotspot) runs, anyone in range can join it; on the hotspot the clock serves only the Login and Wi-Fi pages, with the code on the display the whole time, so whoever can join the hotspot and see the display can set the clock's network, which is what the hotspot is for.
 
 ## Display
 
@@ -160,7 +173,7 @@ While the time is not valid, for example after a power cut on a network without 
 | weather icons | sun, cloudy, fog, rain, snow, thunderstorm and wind, see [Weather](#weather) |
 | warning | while a weather warning is in force, see [Weather](#weather) |
 
-Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)), and for 3 s after a button press: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -.
+Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)), and for 3 s after a button press: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM; set mode and the reset countdown take precedence over it.
 
 The brightness follows the light sensor along a fixed curve (see [Brightness](daemon-internals.md#brightness)), shifted by `brightness_offset`; with `display_off_below_lux` set, the display turns off in the dark.
 
@@ -173,7 +186,8 @@ The brightness follows the light sensor along a fixed curve (see [Brightness](da
 | alarm, short press | switches the button alarm (slot 1) on or off; its time is shown for 3 s, with the alarm icon showing the new state |
 | alarm, long press (2 s) | [set mode](#set-mode) for the button alarm |
 | +, - | volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
-| play | night light on (at `night_light_level`) or off |
+| play, short press | night light on (at `night_light_level`) or off |
+| play, long press (2 s) | unlocks the web UI [login](#login) and shows a fresh code; the night light does not change |
 | alarm and minus, held 12 s | [reset](#reset-and-setup-hotspot); the digits count down from 12 while both are held, and releasing either one before 0 cancels it |
 
 The volume tone comes from the speaker 3 s after the first press, because the amplifier needs that long after it is switched on (see [Amplifier](daemon-internals.md#amplifier)); further presses within 30 s sound at once.
@@ -272,11 +286,12 @@ Holding alarm and minus together for 12 s resets the clock. The digits count dow
 
 - writes the empty Wi-Fi configuration (no network) and removes `wpa_supplicant.conf.bak`, so the clock leaves its network;
 - resets the settings and alarms to the defaults;
+- logs every browser out of the web UI and clears the count of wrong login codes;
 - starts the setup hotspot.
 
 It does not format `/data`: `clockd`, its log and the rest of `/data` stay. Unlike the stock reset, it does not reboot and does not touch Cast's data.
 
-The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts when `clockd` starts and no Wi-Fi network is configured, for example after a stock factory reset. On it, the clock is at `http://192.168.255.249/`, which leads to the Wi-Fi page. There is no DNS server on the hotspot, so the address has to be typed in. A phone warns that the network has no internet access and may keep using mobile data, so that the page does not load: switch mobile data off, or choose to stay on the network. Tested with one phone: the reset counted down on the digits, the phone reached the page once mobile data was off, and the clock connected to the entered network and stopped the hotspot. Once a network is entered and the clock is connected to it, the hotspot stops. While it runs, anyone in range can join the open hotspot and set the clock's network; updates are refused during that time.
+The setup hotspot is an open Wi-Fi network named `clock-setup`. It also starts when `clockd` starts and no Wi-Fi network is configured, for example after a stock factory reset. On it, the clock is at `http://192.168.255.249/`, which leads to the Login page, with the code on the display, and then to the Wi-Fi page. There is no DNS server on the hotspot, so the address has to be typed in. A phone warns that the network has no internet access and may keep using mobile data, so that the page does not load: switch mobile data off, or choose to stay on the network. Tested with one phone: the reset counted down on the digits, the phone reached the page once mobile data was off, and the clock connected to the entered network and stopped the hotspot. Once a network is entered and the clock is connected to it, the hotspot stops. While it runs, anyone in range can join the open hotspot; on it the clock serves only the Login and Wi-Fi pages, and the code stays on the display, so whoever can see the clock can set its network. The other pages, on the normal network, need the login as usual.
 
 ## Exit
 

@@ -6,7 +6,7 @@ How each part of `clockd` works and how it was verified on the clock. How to ins
 
 The main loop in `cmd/clockd` wakes every half second. Each time it looks for due alarms and writes the display when anything on it changed; every second it also reads the light sensor, checks the settings file for changes and writes both display chips. Button events and taps are handled as they arrive.
 
-The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines: they read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer), and send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler.
+The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines: they read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer), and send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler. The [login](#login) state (the code on the display, the sessions, the lock) is one struct under a mutex: the loop asks it for the code at every wake-up and tells it about the play button, and the handlers call it from their goroutines.
 
 The parts below are in their own packages, listed in [Code](#code).
 
@@ -50,7 +50,7 @@ At start, `clockd` switches the four status LEDs off: it writes 12 zero bytes to
 
 ## Updates
 
-The Update page streams the upload to `/data/cfw/clockd.upload` (at most 16 MB; the other pages take 64 kB), created exclusively, so a second upload while one runs is refused with `another upload is running`; `clockd` removes a leftover file at start. Then it checks the file with Go's `debug/elf`:
+The Update page streams the upload to `/data/cfw/clockd.upload.part` (at most 16 MB; the other pages take 64 kB), created exclusively, so a second upload while one runs is refused with `another upload is running`, and takes its SHA-256 on the way. Then it checks the file with Go's `debug/elf`:
 
 | Check | Refused with |
 |-------|--------------|
@@ -59,16 +59,18 @@ The Update page streams the upload to `/data/cfw/clockd.upload` (at most 16 MB; 
 | no `PT_INTERP` program header | `dynamically linked; build clockd with CGO_ENABLED=0` |
 | type `ET_EXEC` | `ET_DYN, not an executable` |
 
-A file that passes is renamed: `clockd` to `clockd.prev`, `clockd.upload` to `clockd`. While the setup hotspot runs, uploads are refused with HTTP 403, because anyone in range can join the open hotspot. The page answers, and `clockd` sends itself `SIGTERM`, so it exits as described in [Exit](daemon.md#exit) and the start script starts the new binary. The check only proves the file can run on the clock, not that it is `clockd`; the start script's fallback covers a binary that exits.
+A file that passes is renamed to `/data/cfw/clockd.upload`, replacing an upload that was still waiting, with mode 755, and the page shows its size and SHA-256 with an Install and a Cancel button; `clockd` keeps the hash and size in memory, and shows nothing waiting once the file is gone. Install (`POST /update/install`) renames `clockd` to `clockd.prev` and `clockd.upload` to `clockd`; the page answers, and `clockd` sends itself `SIGTERM`, so it exits as described in [Exit](daemon.md#exit) and the start script starts the new binary. Cancel (`POST /update/cancel`) removes the upload; `clockd` removes a leftover `clockd.upload` and `clockd.upload.part` at start. The ELF check only proves the file can run on the clock, not that it is `clockd`; the hash is there for the person to see that the file arrived as built, and the start script's fallback covers a binary that exits. The page is behind the [login](#login) like every page, and the setup hotspot does not reach it (see [Setup hotspot](#setup-hotspot)); the earlier rule that refused uploads while the hotspot runs is gone.
 
-Verified with `curl -F binary=@...` from another computer: a text file, an x86-64 executable and the clock's own `ota.orig` (a dynamically linked 32-bit ARM executable) were refused with HTTP 400 and the messages above, and left `/data/cfw` unchanged; `build/clockd` gave HTTP 200 in 2.2 s, the MD5 of `/data/cfw/clockd` matched the upload, the previous binary was in `clockd.prev`, and the log showed:
+Verified with `curl -F binary=@...` from another computer, with the one-step flow of the earlier build: a text file, an x86-64 executable and the clock's own `ota.orig` (a dynamically linked 32-bit ARM executable) were refused with HTTP 400 and the messages above, and left `/data/cfw` unchanged; the check is the same function, and the unit test sends a text file through the two-step flow. With the two-step flow: `build/clockd` (10,748,064 bytes) gave HTTP 200 with the same size and the SHA-256 that `sha256sum build/clockd` printed on the computer, `clockd.upload` was there with mode 755, and after Cancel it was gone (`update: upload removed` in the log). Uploaded again and installed, the page said `Installed.`, the MD5 of `/data/cfw/clockd` matched `build/clockd`, the previous binary was in `clockd.prev`, the start script started the new binary 3 s after the exit, and the login cookie still worked after the restart. The log showed:
 
 ```
-update: installed 10616992 bytes as /data/cfw/clockd, the previous binary is /data/cfw/clockd.prev; exiting
+update: received 10748064 bytes, SHA-256 9673e0d7...b708be, waiting for confirmation
+update: installed 10748064 bytes (SHA-256 9673e0d7...b708be) as /data/cfw/clockd, the previous binary is /data/cfw/clockd.prev; exiting
 terminated, clearing the display, switching off the night light and the amplifier
-start: /data/cfw/clockd exited with status 0 after 12 s
-start: starting /data/cfw/clockd, 486 s after boot
+start: starting /data/cfw/clockd, 19855 s after boot
 ```
+
+The uploads took 22 to 23 s that day, against 2.2 s when the one-step flow was measured; an `adb push` of the same file took 70 s at the same time, so the Wi-Fi link was slow, not the hash (?).
 
 A request with `Sec-Fetch-Site: cross-site` was refused with HTTP 403, like the other forms, and a 10 MB post to `/settings` with HTTP 400.
 
@@ -82,7 +84,7 @@ For tests, the environment variable `CLOCKD_WIFI_CONF` points `clockd` at anothe
 
 ## Reset
 
-The reset chord comes from `internal/buttons` (see [Button presses](#button-presses)), which also gives the time left while both buttons are held; the digits show it in whole seconds, rounded up, from 12 to 1, replacing everything else on the time digits. The reset itself writes `/etc/wpa_supplicant.conf.in` (no network) over the Wi-Fi configuration, removes `wpa_supplicant.conf.bak`, runs `wpa_cli reconfigure`, stops a ringing alarm, leaves set mode, switches the night light off, writes the default settings and starts the setup hotspot.
+The reset chord comes from `internal/buttons` (see [Button presses](#button-presses)), which also gives the time left while both buttons are held; the digits show it in whole seconds, rounded up, from 12 to 1, replacing everything else on the time digits. The reset itself writes `/etc/wpa_supplicant.conf.in` (no network) over the Wi-Fi configuration, removes `wpa_supplicant.conf.bak`, runs `wpa_cli reconfigure`, stops a ringing alarm, leaves set mode, switches the night light off, writes the default settings, removes `/data/cfw/sessions.json` and clears the [login](#login) state in memory (every browser is logged out, the count of wrong codes is 0), and starts the setup hotspot.
 
 Verified with `CLOCKD_WIFI_CONF` on a scratch file and alarm and minus held for 13 s with `sendevent` into `/dev/input/event0`: the `-debug` log showed the time digits `12`, `11`, ... `1` for one second each, then
 
@@ -93,15 +95,15 @@ setup: reset, starting the setup hotspot
 setup hotspot clock-setup started
 ```
 
-and the scratch file held the template, its `.bak` was gone, and the settings file had the defaults (it was restored afterwards). A reset with the real Wi-Fi configuration was not tested.
+and the scratch file held the template, its `.bak` was gone, and the settings file had the defaults (it was restored afterwards). A reset with the real Wi-Fi configuration was not tested, and the reset was not run again after the login was added: that it clears the login is covered by the unit test of `login.Reset`.
 
 ## Setup hotspot
 
 `clockd` runs the stock hotspot through `net_mgr`, the same way Cast does (see [stock-firmware.md](stock-firmware.md#setup-hotspot)): it sends `hotspot ssid clock-setup` and `hotspot start` to `/dev/socket/net_mgr`, and `hotspot stop` to stop it. `net_mgr` then runs `hostapd` (open network, 2.4 GHz) and `dnsmasq` (DHCP for 192.168.255.250 to .254) on `uap0` at 192.168.255.249/29.
 
-A goroutine runs the hotspot from the moment the setup starts (at startup when the configuration has no network, after a reset, or after a network was saved on the Wi-Fi page) until the configuration has a network and `wpa_cli status` reports `wpa_state=COMPLETED`. Every 5 s it sends `hotspot ssid` and `hotspot start` again, which `net_mgr` answers with `0 Success` while the hotspot runs, keeping the same `hostapd`, and then checks the connection; a failing start is logged once, and again when it works. While it runs, `GET /` redirects to `/wifi`, and the status page shows `Setup hotspot: on`. At start, `clockd` sends `hotspot stop` once, so a hotspot left by a `clockd` that was killed is switched off; on a clean exit it stops a running hotspot.
+A goroutine runs the hotspot from the moment the setup starts (at startup when the configuration has no network, after a reset, or after a network was saved on the Wi-Fi page) until the configuration has a network and `wpa_cli status` reports `wpa_state=COMPLETED`. Every 5 s it sends `hotspot ssid` and `hotspot start` again, which `net_mgr` answers with `0 Success` while the hotspot runs, keeping the same `hostapd`, and then checks the connection; a failing start is logged once, and again when it works. While it runs, `GET /` redirects to `/wifi`, the status page shows `Setup hotspot: on`, and the [login](#login) keeps a code on the display. A request that comes in on the hotspot's own address (the connection's local address, from `http.LocalAddrContextKey`, equals `wifi.HotspotAddr`, 192.168.255.249), or from a client address on the hotspot's network (`wifi.HotspotNet`, 192.168.255.248/29: a client has the clock as its router and might reach the Wi-Fi address through it (?, not tried)), is served only `/login`, `/logout` and `/wifi`; every other path answers 303 to `/wifi`. The login applies on the hotspot as on the network, so a phone on the hotspot sees the Login page, enters the code from the display and lands on the Wi-Fi page. At start, `clockd` sends `hotspot stop` once, so a hotspot left by a `clockd` that was killed is switched off; on a clean exit it stops a running hotspot.
 
-Verified with `CLOCKD_WIFI_CONF` on a scratch file without a network, while `wlan0` stayed connected: `ps` showed `/bin/hostapd` and `/bin/dnsmasq` as children of `net_mgr`, `uap0` had 192.168.255.249/29, `iw dev` showed `uap0` as type AP with the SSID `clock-setup`, and `wlan0` stayed `managed`, with `wpa_state=COMPLETED` on 5 GHz; `GET /` answered 303 to `/wifi`. After a test network was saved through the page, the hotspot stopped 3 s later (`setup done: connected, setup hotspot stopped`), and `hostapd` and `dnsmasq` were gone. Joining the hotspot from a phone was not tested.
+Verified with `CLOCKD_WIFI_CONF` on a scratch file without a network, while `wlan0` stayed connected: `ps` showed `/bin/hostapd` and `/bin/dnsmasq` as children of `net_mgr`, `uap0` had 192.168.255.249/29, `iw dev` showed `uap0` as type AP with the SSID `clock-setup`, and `wlan0` stayed `managed`, with `wpa_state=COMPLETED` on 5 GHz; `GET /` answered 303 to `/wifi`. After a test network was saved through the page, the hotspot stopped 3 s later (`setup done: connected, setup hotspot stopped`), and `hostapd` and `dnsmasq` were gone. The address check was not tried on the hotspot (it needs a phone on it); the unit test injects the hotspot address as the local address and checks the redirects.
 
 ## Settings file
 
@@ -123,6 +125,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm, and a word for it (`signalWord`); the thresholds -50, -60 and -70 dBm are common rules of thumb, not measured on the clock |
 | Home Assistant | "not set up" |
 | Setup hotspot | on while the [setup hotspot](#setup-hotspot) runs |
+| Wrong codes | the count of wrong [login](#login) codes since the last login, from the login state |
 | Light | the light level, the brightness step before the offset, and the brightness |
 | Proximity | `in_proximity_raw` of the light sensor, and "something near" from 20; room light reads about 12, a hand about 5 cm away about 21 and a hand on the glass up to 494 (see [hardware.md](hardware.md#light-and-proximity-sensor-stk3311)) |
 | Accelerometer | `axis_data` of the accelerometer, and the position from the first axis that reads at least 360 counts (0.7 g, so within about 45 degrees of the position) either way: a positive X (up) gives upright, a positive Y (right) on its left side, a positive Z (back) on its face, and the negative ones upside down, on its right side and on its back (axes in [hardware.md](hardware.md#accelerometer-mir3da)); "tilted" when no axis does |
@@ -134,7 +137,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Weather | the temperature, WMO weather code and wind speed, the provider and the age of the data |
 | Weather alerts | the warnings for the location that have not expired, with their start and end, the provider and the age of the data; "off" when `weather_alerts` is off |
 
-`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`.
+`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `codes`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
 
 Forms: a value that is not a number is reported before the range checks run. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
 
@@ -150,6 +153,51 @@ The set-time button sends `POST /set-time` with the browser's `Date.now()` in mi
 ```
 time set from a browser to 2026-01-15T06:30:12Z; time valid: true
 ```
+
+## Login
+
+The login is in `cmd/clockd/login.go`: one struct with a mutex, owned by the web UI. The main loop calls it at every wake-up for the code to show and when play is held; the handlers call it from their goroutines. The page is `cmd/clockd/web/login.html`; the navigation is left out on it.
+
+Codes:
+
+- A code is four digits from `crypto/rand`, formatted `%04d`. It is live for 5 minutes or until it is used, and dies after 3 wrong guesses on it. While one is live, every request reuses it. A guess while no code is live (expired, used, or never shown) does not count as wrong, because there is nothing to compare it with; the page says the code expired and shows a new one.
+- `GET /login` makes a code only when the request carries `Sec-Fetch-Dest: document`, which browsers send with a page load and `curl`, a scanner or a `HEAD` request does not; the others get a page with a Show code button, which is `POST /login` without a `code` field. `POST /login` with a `code` field is a guess.
+- At most 10 codes per hour, a sliding window of their times in memory. Play held for 2 s clears it. The codes for the setup hotspot (below) are not counted.
+- The main loop puts the code on the time digits after the frame is composed (after set mode, the messages and the reset countdown are decided): the four digits, colon off, AM and PM off, the rest of the second chip untouched. So it replaces the time, `--:--`, the 3 s messages after a button press and the digits while an alarm rings. While the digits are in use at the clock (set mode, the reset countdown), the loop shows no code and publishes `Busy` in the status snapshot; the page says the clock is busy, and a live code stays live, hidden, until then. With the display off because of the light cut-off, the code is shown at step 0 of the brightness curve (`codeFrame`); a display that is on keeps its brightness.
+- Each new code is logged as `login: new code on the display`; the code itself is never logged.
+
+Guesses and the lock:
+
+- Wrong guesses are counted since the last login, in memory and in the file. At 5 the login locks: no code is shown, no guess is taken, and the page says to hold play. A right code sets the count to 0.
+- Play held for 2 s (`buttons.Long`, reported by the press detector while the key is still down, see [Button presses](#button-presses)) sets the count and the hourly budget to 0 and makes a fresh code, locked or not. A short press on play switches the night light as before; the long press no longer does. In set mode and while an alarm rings the long press goes where it went before (set mode ignores it, a ringing alarm takes only the alarm button), so the unlock needs the clock to be idle.
+
+Sessions:
+
+- A right code gives a session: 16 bytes from `crypto/rand` as 32 hex characters in the cookie `session`, with `Path=/`, `Max-Age` of 7 days, `HttpOnly` and `SameSite=Strict`, and without `Secure`, because the UI is plain HTTP. The session ends 7 days after its last saved use: a use is saved at most once an hour per session, to spare the flash, and the cookie is sent again when it is saved, so the browser keeps it for 7 days from then too. A session made while the time is not valid carries that wrong time and ends with the first valid check after it (?, not tried).
+- `/data/cfw/sessions.json` holds the sessions with their last use in UTC and the count of wrong codes, written atomically like the settings file (`settings.WriteFile`), on every change. A file that cannot be read is logged and the login starts empty. A [reset](#reset) removes it. `POST /logout` removes the session, clears the cookie and answers with the Login page in its Show code form, so that the browser does not load `/login` as a navigation and make a code.
+- Without a session, a `GET` of a page answers 303 to `/login?next=<path>`; after the login the browser lands on `next`, which is only used when it starts with a single slash. Any other method without a session answers 303 to `/login`, and `/status.json` 401. `/login` with a valid session answers 303 to `next` without showing a code.
+- The checks sit in one handler around the pages, after the cross-origin check: first the hotspot address rule (see [Setup hotspot](#setup-hotspot)), then the session.
+
+Logged: each new code, a wrong guess with the client's address and the count, the lock, a login and a logout with the client's address, and play held for 2 s.
+
+Verified on the clock with `-debug`, which logs every display write (the first four bytes are the time digits as 7-segment codes), and `curl` from another computer:
+
+| Step | Result |
+|------|--------|
+| `GET /alarms`, `POST /settings`, `GET /status.json` without a session | 303 to `/login?next=%2Falarms`, 303 to `/login`, 401 |
+| `GET /login` without `Sec-Fetch-Dest`, and `HEAD /login` | the page with the Show code button (200 for `HEAD`); no `login:` line, and the display kept the time |
+| `GET /login?next=/alarms` with `Sec-Fetch-Dest: document` | the form with the numeric field and `next` as a hidden field; `login: new code on the display`; the next display write `3f 3f 66 5b 00 00 / 00 7d 01 10 02 04`: `0042` on the digits, colon bits (byte 2 of the second chip) off, the temperature, °C and weekday icons as before |
+| three guesses of a wrong code | `Wrong code, 2 guesses left.`, `Wrong code, 1 guess left.`, `Wrong code three times, a new code is shown.`; the log counted 1 to 3 `since the last login`, the file had `"wrong_guesses": 3`, the display showed a new code |
+| two more wrong guesses | `Wrong code, 2 guesses left.`, then `Wrong code.` with the locked text; `login: locked after 5 wrong codes; hold play for 2 s to unlock`; the display went back to the time with the colon; the right code and a navigation both got the locked text |
+| play held 3 s with `sendevent` (key 139) | `press play long`, `buttons: play held for 2 s`, `login: new code on the display`, `login: play held for 2 s: unlocked, wrong codes and code budget cleared`; the file had 0 wrong codes; a new code on the display; the night light stayed at 0. A 200 ms press then switched the night light to 64 and a second one back to 0 |
+| the right code with `next=/alarms` | 303 to `/alarms` with `Set-Cookie: session=<32 hex>; Path=/; Max-Age=604800; HttpOnly; SameSite=Strict`; `login: <address> logged in`; the display back to the time |
+| with the cookie | `/alarms`, `/settings`, `/update`, `/status.json` 200; `/login?next=/settings` 303 to `/settings`; the status page `Wrong codes: none since the last login` |
+| set mode (alarm held 2 s) while a code was live | the Login page said the clock is busy; after a short press on alarm (set mode left without saving) it showed the form again, with no new code made |
+| `scripts/clockd_push.sh` and the update's restart | the cookie answered 200 after both; the file kept the session |
+| `POST /logout` | 200 with the Login page in its Show code form and `Set-Cookie: session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`, and no `login:` line (so no code was made); with a session, `login: <address> logged out`, the file's `sessions` empty, and `/alarms` with the old cookie 303 |
+| the log | `grep` for the codes used found none in `clockd.log` and `clockd.log.old` |
+
+Not tried on the clock, and covered by the unit tests instead: the brightness with the display off (the room was lit), the 5-minute expiry, the 3 wrong guesses limit through the handler, the hourly budget, the 7-day session expiry, the hotspot address rule, the reset. The code over the 3 s button messages and over a ringing alarm follows from where the loop applies it, after those are decided (not tried either).
 
 ## Display
 
@@ -291,7 +339,7 @@ The stock `lenovo_alarm` reads the Android properties `vendor.gsensor.tap.mintim
 Short and long presses are told apart in software, because the kernel only reports key down and key up (see [hardware.md](hardware.md#buttons-and-mute-switch)). Press lengths are measured from the time `clockd` reads each event, on the monotonic clock: the kernel's event timestamps follow the system time, which jumps when it is set.
 
 - A short press is reported when the key comes up within 2 s.
-- A long press is reported when the key has been held for 2 s, while it is still down (checked every half second), and the key gives nothing when it comes up. A key released after 2 s but before that check gives the long press on release.
+- A long press is reported when the key has been held for 2 s, while it is still down (checked every half second), and the key gives nothing when it comes up. A key released after 2 s but before that check gives the long press on release. The alarm button's long press starts set mode, play's unlocks the [login](#login).
 - A key that is down together with another key gives neither.
 - Alarm and minus held together for 12 s are reported as the reset chord.
 
@@ -465,6 +513,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/weather.go` | polling the weather and the warnings, and showing them on the display |
 | `cmd/clockd/setup.go` | the setup hotspot and the Wi-Fi page |
 | `cmd/clockd/update.go` | the Update page and the ELF check |
+| `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |

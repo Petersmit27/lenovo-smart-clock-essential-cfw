@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,5 +49,94 @@ func TestCheckBinary(t *testing.T) {
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 			t.Errorf("%s: %v, want %q", c.path, err, c.problem)
 		}
+	}
+}
+
+func TestUpdateFlow(t *testing.T) {
+	dir := t.TempDir()
+	paths, exit := [3]string{binaryPath, uploadPath, partPath}, exitSelf
+	t.Cleanup(func() { binaryPath, uploadPath, partPath, exitSelf = paths[0], paths[1], paths[2], exit })
+	binaryPath, uploadPath, partPath = filepath.Join(dir, "clockd"), filepath.Join(dir, "clockd.upload"), filepath.Join(dir, "clockd.upload.part")
+	exited := false
+	exitSelf = func() { exited = true }
+	os.WriteFile(binaryPath, []byte("old"), 0o755)
+	ui := testUI(t, true)
+	h := ui.handler()
+	cookie := loginCookie(t, ui)
+	good, _ := os.ReadFile(elfFile(t, elf.ELFCLASS32, elf.EM_ARM, elf.ET_EXEC, elf.PT_LOAD))
+	sum := sha256.Sum256(good)
+	hash := hex.EncodeToString(sum[:])
+	upload := func(content []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, _ := form.CreateFormFile("binary", "clockd")
+		part.Write(content)
+		form.Close()
+		r := httptest.NewRequest("POST", "/update", &body)
+		r.Header.Set("Content-Type", form.FormDataContentType())
+		r.AddCookie(cookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		return rw
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.AddCookie(cookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		return rw
+	}
+	post := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, nil)
+		r.AddCookie(cookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		return rw
+	}
+
+	if rw := upload([]byte("not a binary")); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "not an ELF binary") {
+		t.Errorf("a text file: %d\n%s", rw.Code, rw.Body)
+	}
+	if _, err := os.Stat(uploadPath); err == nil {
+		t.Error("a refused upload was kept")
+	}
+	if rw := post("/update/install"); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "no uploaded binary") {
+		t.Errorf("install without an upload: %d", rw.Code)
+	}
+
+	rw := upload(good)
+	if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), hash) || !strings.Contains(rw.Body.String(), ">Install and restart<") || !strings.Contains(rw.Body.String(), `formaction="/update/cancel"`) {
+		t.Errorf("upload: %d\n%s", rw.Code, rw.Body)
+	}
+	if kept, _ := os.ReadFile(uploadPath); !bytes.Equal(kept, good) || exited {
+		t.Error("the upload is not waiting next to the binary")
+	}
+	if rw := get("/update"); !strings.Contains(rw.Body.String(), hash) {
+		t.Error("the update page forgot the upload")
+	}
+	if rw := post("/update/cancel"); rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/update" {
+		t.Errorf("cancel: %d %s", rw.Code, rw.Header().Get("Location"))
+	}
+	if _, err := os.Stat(uploadPath); err == nil {
+		t.Error("cancel kept the upload")
+	}
+	if rw := get("/update"); strings.Contains(rw.Body.String(), hash) || !strings.Contains(rw.Body.String(), `type="file"`) {
+		t.Error("the update page still shows the cancelled upload")
+	}
+
+	upload(good)
+	os.Remove(uploadPath)
+	if rw := get("/update"); strings.Contains(rw.Body.String(), hash) {
+		t.Error("the update page shows an upload whose file is gone")
+	}
+	upload(good)
+	rw = post("/update/install")
+	installed, _ := os.ReadFile(binaryPath)
+	previous, _ := os.ReadFile(binaryPath + ".prev")
+	if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), "Installed.") || !bytes.Equal(installed, good) || string(previous) != "old" || !exited {
+		t.Errorf("install: %d exited %t\n%s", rw.Code, exited, rw.Body)
+	}
+	if _, err := os.Stat(uploadPath); err == nil {
+		t.Error("the upload is still there after installing")
 	}
 }

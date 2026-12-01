@@ -82,6 +82,7 @@ func main() {
 		log.Printf("status LEDs off")
 	}
 	os.Remove(uploadPath)
+	os.Remove(partPath)
 
 	wifiConf := cmp.Or(os.Getenv("CLOCKD_WIFI_CONF"), wifi.ConfPath)
 	if wifiConf != wifi.ConfPath {
@@ -100,6 +101,8 @@ func main() {
 	if !wifi.Configured(wifiConf) {
 		startSetup("no Wi-Fi network configured")
 	}
+	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath)}
+	c.unlock = ui.login.unlock
 	c.reset = func() {
 		log.Printf("reset: clearing the Wi-Fi network, the settings and the alarms")
 		if err := wifi.Clear(wifiConf); err != nil {
@@ -112,10 +115,10 @@ func main() {
 		c.s = settings.Defaults()
 		c.save()
 		logSettings(c.s)
+		ui.login.reset()
 		startSetup("reset")
 	}
 
-	ui := &webUI{requests: make(chan request), wifiConf: wifiConf}
 	keys := make(chan buttons.Event, 8)
 	muted := false
 	if keypad, err := openInput("gpio_keypad"); err != nil {
@@ -176,7 +179,7 @@ func main() {
 	var lastSync time.Time
 	publish := func() {
 		st := &status{Valid: valid, LastSync: lastSync, Lux: lux, Step: dimmer.Step(), Brightness: level,
-			Muted: muted, NightLight: c.lightLevel, Setup: setup, Settings: c.s, Weather: c.weather, Alerts: c.alerts}
+			Muted: muted, NightLight: c.lightLevel, Setup: setup, Busy: c.busy(), Settings: c.s, Weather: c.weather, Alerts: c.alerts}
 		st.Settings.Alarms = slices.Clone(c.s.Alarms)
 		if c.ring != nil {
 			r := *c.ring
@@ -237,11 +240,14 @@ func main() {
 			sentInput = in
 		}
 
-		frame := c.frame(now, valid, muted)
-		if frame != shown || level != shownLevel || everySecond {
-			logFailure(&displayFailing, "display", disp.Show(frame, level))
-			debugf("display % x / % x, control %02x", frame[0], frame[1], level.ControlByte())
-			shown, shownLevel = frame, level
+		frame, bright := c.frame(now, valid, muted), level
+		if code, ok := ui.login.showing(now, c.busy(), setup); ok {
+			bright = codeFrame(&frame, code, level)
+		}
+		if frame != shown || bright != shownLevel || everySecond {
+			logFailure(&displayFailing, "display", disp.Show(frame, bright))
+			debugf("display % x / % x, control %02x", frame[0], frame[1], bright.ControlByte())
+			shown, shownLevel = frame, bright
 		}
 
 		publish()

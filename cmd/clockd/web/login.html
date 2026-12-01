@@ -1,0 +1,19 @@
+{{define "title"}}Login{{end}}
+{{define "content"}}
+<div class="cards">
+<form class="card" method="post" action="/login">
+<h2>{{template "icon" "lock"}}Code</h2>
+<input type="hidden" name="next" value="{{.Next}}">
+{{with .Message}}<p class="error">{{.}}</p>{{end}}
+{{if .Reason}}<p>{{.Reason}}</p>
+<button>Try again</button>
+{{else if .Button}}<p>The clock shows a 4-digit code on its digits when you ask for it.</p>
+<button>Show code</button>
+{{else}}<label for="code">Enter the 4-digit code shown on the clock.</label>
+<input id="code" name="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code" autofocus required>
+<small>It is good for 5 minutes and 3 tries.</small>
+<button>Log in</button>
+{{end}}
+</form>
+</div>
+{{end}}

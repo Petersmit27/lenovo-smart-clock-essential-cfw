@@ -75,7 +75,7 @@ Without Google's setup, the stock clock face only shows `--:--` and no weather: 
 
 ## Clock daemon
 
-`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80, without authentication, shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running, and falls back to the previous binary or a copy on `/system` when a new one keeps exiting.
+`clockd` replaces the stock clock face and alarm clock without Google: it shows the time, weekday, outside temperature, a weather icon and weather warnings, syncs the time, dims the display with the light sensor, and rings alarms that a tap on the clock snoozes. The buttons set the alarm, the volume and the night light, and a web UI on port 80 shows its status, edits its settings and alarms, changes the Wi-Fi network and installs updates; it is unlocked with a 4-digit code that the clock shows on its display, so there is no password. It starts at boot from a start script in place of `/bin/ota`, which also keeps Lenovo's updater from running, and falls back to the previous binary or a copy on `/system` when a new one keeps exiting.
 
 See [docs/daemon.md](docs/daemon.md) to install and use it.
 

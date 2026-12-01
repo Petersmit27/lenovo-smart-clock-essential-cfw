@@ -26,6 +26,13 @@ const (
 	HotspotName  = "clock-setup"
 )
 
+// HotspotAddr is the clock's address on the setup hotspot, uap0 192.168.255.249/29,
+// and HotspotNet the network its clients get addresses from.
+var (
+	HotspotAddr = net.IPv4(192, 168, 255, 249)
+	HotspotNet  = net.IPNet{IP: net.IPv4(192, 168, 255, 248), Mask: net.CIDRMask(29, 32)}
+)
+
 var hexPSK = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // Config is the configuration that scripts/setup_wifi.sh writes, byte for byte.

@@ -18,8 +18,9 @@
 }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
 nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; background: var(--card); position: sticky; top: 0; z-index: 1; }
-nav a { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 500; transition: background-color .2s, color .2s; }
+nav a, nav button { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border-radius: 999px; background: none; color: var(--muted); text-decoration: none; font-weight: 500; transition: background-color .2s, color .2s; }
 nav a[aria-current] { background: var(--primary); color: var(--on-primary); }
+nav form { margin-left: auto; }
 main { max-width: 60em; margin: 0 auto; padding: 8px 16px 96px; }
 h1 { font-size: 2.25rem; font-weight: 400; margin: 16px 0 20px; }
 h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 500; margin: 0 0 8px; }
@@ -53,6 +54,8 @@ small { display: block; margin-top: 4px; color: var(--muted); font-size: .875rem
 .chip input:focus-visible + span, .switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 button { font: inherit; font-weight: 500; margin-top: 24px; padding: 12px 32px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); cursor: pointer; transition: transform .1s; }
 button:active { transform: scale(.95); }
+button + button { margin-left: 8px; }
+.plain { background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: background-color .4s; }
@@ -74,14 +77,17 @@ dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: backgro
 <symbol id="i-sensors" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
 <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
 <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 16l4-4-4-4M19 12H9"/></symbol>
 </svg>
-<nav>
+{{if ne .Page "login"}}<nav>
 <a href="/"{{if eq .Page "status"}} aria-current="page"{{end}}>{{template "icon" "sensors"}}Status</a>
 <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{template "icon" "tune"}}Settings</a>
 <a href="/alarms"{{if eq .Page "alarms"}} aria-current="page"{{end}}>{{template "icon" "bell"}}Alarms</a>
 <a href="/wifi"{{if eq .Page "wifi"}} aria-current="page"{{end}}>{{template "icon" "wifi"}}Wi-Fi</a>
 <a href="/update"{{if eq .Page "update"}} aria-current="page"{{end}}>{{template "icon" "upload"}}Update</a>
-</nav>
+<form method="post" action="/logout"><button>{{template "icon" "logout"}}Logout</button></form>
+</nav>{{end}}
 <main>
 <h1>{{template "title"}}</h1>
 {{range .Errors}}<p class="error">{{.}}</p>{{end}}

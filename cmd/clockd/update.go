@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"debug/elf"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,59 +14,108 @@ import (
 	"syscall"
 )
 
-const (
+const maxUpload = 16 << 20
+
+var (
 	binaryPath = "/data/cfw/clockd"
 	uploadPath = binaryPath + ".upload"
-	maxUpload  = 16 << 20
+	partPath   = uploadPath + ".part"
+	exitSelf   = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
 )
 
+// upload is a binary that passed the check and waits for the person to
+// compare its hash and confirm.
+type upload struct {
+	SHA256 string
+	Size   int64
+}
+
 func (w *webUI) updatePage(rw http.ResponseWriter, r *http.Request) {
-	running, _ := os.Executable()
-	data := map[string]any{"Running": running, "Build": buildDate}
-	if r.Method == http.MethodPost && w.status.Load().Setup {
-		rw.WriteHeader(http.StatusForbidden)
-		data["Errors"] = []string{"updates are refused while the setup hotspot runs, because anyone in range can use it"}
-		render(rw, "update", data)
-		return
-	}
+	data := map[string]any{}
 	if r.Method == http.MethodPost {
-		size, err := install(r)
+		u, err := receive(r)
 		if err != nil {
 			rw.WriteHeader(http.StatusBadRequest)
 			data["Errors"] = []string{err.Error()}
-			render(rw, "update", data)
-			return
+		} else {
+			w.upload.Store(u)
+			log.Printf("update: received %d bytes, SHA-256 %s, waiting for confirmation", u.Size, u.SHA256)
 		}
-		log.Printf("update: installed %d bytes as %s, the previous binary is %s.prev; exiting", size, binaryPath, binaryPath)
-		data["Saved"] = true
-		render(rw, "update", data)
-		http.NewResponseController(rw).Flush()
-		syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		return
+	}
+	w.renderUpdate(rw, data)
+}
+
+func (w *webUI) renderUpdate(rw http.ResponseWriter, data map[string]any) {
+	running, _ := os.Executable()
+	data["Running"], data["Build"] = running, buildDate
+	if u := w.upload.Load(); u != nil {
+		if _, err := os.Stat(uploadPath); err == nil {
+			data["Pending"] = u
+		} else {
+			w.upload.Store(nil)
+		}
 	}
 	render(rw, "update", data)
 }
 
-// install writes the upload next to the binary, checks it and moves it in
-// place, keeping the current binary as the start script's fallback.
-func install(r *http.Request) (int64, error) {
+// installUpdate moves the confirmed upload in place, keeping the running
+// binary as the start script's fallback, and exits so that the script
+// starts the new one.
+func (w *webUI) installUpdate(rw http.ResponseWriter, r *http.Request) {
+	u := w.upload.Load()
+	if _, err := os.Stat(uploadPath); u == nil || !w.upload.CompareAndSwap(u, nil) || err != nil {
+		rw.WriteHeader(http.StatusBadRequest)
+		w.renderUpdate(rw, map[string]any{"Errors": []string{"there is no uploaded binary to install"}})
+		return
+	}
+	if err := os.Rename(binaryPath, binaryPath+".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		rw.WriteHeader(http.StatusInternalServerError)
+		w.renderUpdate(rw, map[string]any{"Errors": []string{err.Error()}})
+		return
+	}
+	if err := os.Rename(uploadPath, binaryPath); err != nil {
+		os.Rename(binaryPath+".prev", binaryPath)
+		rw.WriteHeader(http.StatusInternalServerError)
+		w.renderUpdate(rw, map[string]any{"Errors": []string{err.Error()}})
+		return
+	}
+	log.Printf("update: installed %d bytes (SHA-256 %s) as %s, the previous binary is %s.prev; exiting", u.Size, u.SHA256, binaryPath, binaryPath)
+	w.renderUpdate(rw, map[string]any{"Saved": true})
+	http.NewResponseController(rw).Flush()
+	exitSelf()
+}
+
+func (w *webUI) cancelUpdate(rw http.ResponseWriter, r *http.Request) {
+	if w.upload.Swap(nil) != nil && os.Remove(uploadPath) == nil {
+		log.Printf("update: upload removed")
+	}
+	http.Redirect(rw, r, "/update", http.StatusSeeOther)
+}
+
+// receive streams the upload next to the binary, checks it and keeps it as
+// clockd.upload until it is confirmed, replacing an earlier one.
+func receive(r *http.Request) (*upload, error) {
 	form, err := r.MultipartReader()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	part, err := form.NextPart()
 	if err != nil || part.FormName() != "binary" {
-		return 0, errors.New("no file in the form")
+		return nil, errors.New("no file in the form")
 	}
-	f, err := os.OpenFile(uploadPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	f, err := os.OpenFile(partPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
 	if errors.Is(err, fs.ErrExist) {
-		return 0, errors.New("another upload is running")
+		return nil, errors.New("another upload is running")
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	defer os.Remove(uploadPath)
-	size, err := io.Copy(f, part)
+	defer os.Remove(partPath)
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, hash), part)
+	if err == nil {
+		err = f.Chmod(0o755)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -72,15 +123,15 @@ func install(r *http.Request) (int64, error) {
 		err = closeErr
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if err := checkBinary(uploadPath); err != nil {
-		return 0, err
+	if err := checkBinary(partPath); err != nil {
+		return nil, err
 	}
-	if err := os.Rename(binaryPath, binaryPath+".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, err
+	if err := os.Rename(partPath, uploadPath); err != nil {
+		return nil, err
 	}
-	return size, os.Rename(uploadPath, binaryPath)
+	return &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}, nil
 }
 
 // checkBinary accepts a static executable for 32-bit ARM: the clock has no
