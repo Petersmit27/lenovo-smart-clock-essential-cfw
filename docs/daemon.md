@@ -317,7 +317,7 @@ It logs each one, skips those that are already stopped, and checks that `adbd`, 
 
 The Wi-Fi page joins another network: a network name, chosen from the networks in range or typed for a hidden one, the password, and the two-letter country code for the radio rules. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `scripts/setup_wifi.sh`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page is no longer reachable at the old address. Like `setup_wifi.sh`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
 
-Loading the page scans for networks, which takes about 4 s.
+The page loads at once and, about 4 s later, lists the networks in range; tap one to fill in the name, or type the name of a hidden network. Without JavaScript the list stays empty and the name is typed.
 
 After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well.
 

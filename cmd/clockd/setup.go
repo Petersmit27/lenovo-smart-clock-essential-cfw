@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
@@ -62,9 +63,21 @@ func (w *webUI) wifiPage(rw http.ResponseWriter, r *http.Request) {
 		{"wifi", "Signal", wifiSignal()},
 		{"address", "Address", st["ip_address"]},
 	}
-	var networks []wifi.Network
-	if !saved {
-		networks = wifi.Scan()
+	render(rw, "wifi", map[string]any{"Rows": rows, "SSID": ssid, "Country": country, "Errors": problems, "Saved": saved})
+}
+
+// networksJSON scans for networks, which takes a few seconds, so the page
+// asks for it after it has loaded.
+func (w *webUI) networksJSON(rw http.ResponseWriter, r *http.Request) {
+	type network struct {
+		SSID   string `json:"ssid"`
+		Signal int    `json:"signal"`
+		Word   string `json:"word"`
 	}
-	render(rw, "wifi", map[string]any{"Rows": rows, "Networks": networks, "SSID": ssid, "Country": country, "Errors": problems, "Saved": saved})
+	networks := []network{}
+	for _, n := range w.scan() {
+		networks = append(networks, network{n.SSID, n.Signal, signalWord(n.Signal)})
+	}
+	rw.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(rw).Encode(networks)
 }

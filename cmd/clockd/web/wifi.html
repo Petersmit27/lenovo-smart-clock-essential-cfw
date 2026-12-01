@@ -9,9 +9,9 @@
 <h2>{{template "icon" "tune"}}Network</h2>
 {{if .Saved}}<p>The clock is joining {{.SSID}}. On that network it has another address; this page is no longer reachable here.</p>{{end}}
 <label for="ssid">Network name</label>
-<input id="ssid" name="ssid" list="networks" value="{{.SSID}}" required autocomplete="off">
-<datalist id="networks">{{range .Networks}}<option value="{{.SSID}}">{{.Signal}} dBm</option>{{end}}</datalist>
-<small>{{if .Networks}}Pick a network in range, or type the name of a hidden one.{{else}}No networks in range were found.{{end}}</small>
+<input id="ssid" name="ssid" value="{{.SSID}}" required autocomplete="off">
+<small id="found">Looking for networks in range, about 4 seconds. For a hidden network, type its name.</small>
+<div id="networks" class="list"></div>
 <label for="password">Password</label>
 <input type="password" id="password" name="password" required>
 <small>8 to 63 characters, or a 64-digit hex key. Networks with WPA2 personal only.</small>
@@ -22,4 +22,18 @@
 <small>The clock leaves its current network. If it cannot join the new one, hold alarm and minus for 12 s to reset it and start the setup hotspot.</small>
 </form>
 </div>
+<script>
+fetch("/wifi/networks").then(r => r.json()).then(networks => {
+  const found = document.getElementById("found"), list = document.getElementById("networks");
+  found.textContent = networks.length ? "Networks in range; tap one, or type the name of a hidden network." : "No networks in range were found; type the name.";
+  for (const n of networks) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plain";
+    b.textContent = `${n.ssid} (${n.word})`;
+    b.onclick = () => { document.getElementById("ssid").value = n.ssid; document.getElementById("password").focus(); };
+    list.append(b);
+  }
+}).catch(() => { document.getElementById("found").textContent = "Could not look for networks; type the name."; });
+</script>
 {{end}}

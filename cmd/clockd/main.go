@@ -102,7 +102,7 @@ func main() {
 	if !wifi.Configured(wifiConf) {
 		startSetup("no Wi-Fi network configured")
 	}
-	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath)}
+	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath), scan: wifi.Scan}
 	c.unlock = ui.login.unlock
 	c.dismiss = ui.login.dismiss
 	c.reset = func() {

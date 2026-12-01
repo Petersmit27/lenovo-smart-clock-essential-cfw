@@ -68,6 +68,7 @@ type webUI struct {
 	status   atomic.Pointer[status]
 	requests chan request
 	login    *login
+	scan     func() []wifi.Network
 	upload   atomic.Pointer[upload]
 	keypad   *os.File
 	sensor   string
@@ -92,6 +93,7 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /alarms", w.alarmsPage)
 	mux.HandleFunc("POST /alarms", w.alarmsPage)
 	mux.HandleFunc("GET /wifi", w.wifiPage)
+	mux.HandleFunc("GET /wifi/networks", w.networksJSON)
 	mux.HandleFunc("POST /wifi", w.wifiPage)
 	mux.HandleFunc("GET /update", w.updatePage)
 	mux.HandleFunc("POST /update/install", w.installUpdate)
@@ -120,7 +122,7 @@ func (w *webUI) gate(next http.Handler) http.Handler {
 			http.Redirect(rw, r, "http://"+wifi.HotspotAddr.String()+"/wifi", http.StatusSeeOther)
 			return
 		}
-		if onHotspot(r) && path != "/login" && path != "/login/alive" && path != "/logout" && path != "/wifi" {
+		if onHotspot(r) && path != "/login" && path != "/login/alive" && path != "/logout" && path != "/wifi" && path != "/wifi/networks" {
 			http.Redirect(rw, r, "/wifi", http.StatusSeeOther)
 			return
 		}

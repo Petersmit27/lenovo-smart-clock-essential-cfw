@@ -17,7 +17,7 @@ import (
 
 // testUI answers requests like the main loop, without hardware.
 func testUI(t *testing.T, valid bool) *webUI {
-	ui := &webUI{requests: make(chan request), login: loadLogin(filepath.Join(t.TempDir(), "sessions.json"))}
+	ui := &webUI{requests: make(chan request), login: loadLogin(filepath.Join(t.TempDir(), "sessions.json")), scan: func() []wifi.Network { return []wifi.Network{{SSID: "Home net", Signal: -55}} }}
 	ui.status.Store(&status{Valid: valid, Settings: settings.Defaults()})
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -318,6 +318,7 @@ func TestLoginRequired(t *testing.T) {
 		{"GET", "/login", http.StatusOK, ""},
 		{"HEAD", "/login", http.StatusOK, ""},
 		{"POST", "/login/alive", http.StatusNoContent, ""},
+		{"GET", "/wifi/networks", http.StatusSeeOther, "/login?next=%2Fwifi%2Fnetworks"},
 	} {
 		rw := serve(h, c.method, c.path, nil, nil)
 		if rw.Code != c.want || rw.Header().Get("Location") != c.location {
@@ -446,6 +447,7 @@ func TestHotspotAddress(t *testing.T) {
 		{wifi.HotspotAddr, hotspot, "POST", "/update", cookie, http.StatusSeeOther, "/wifi"},
 		{wifi.HotspotAddr, hotspot, "GET", "/status.json", cookie, http.StatusSeeOther, "/wifi"},
 		{wifi.HotspotAddr, hotspot, "GET", "/wifi", nil, http.StatusSeeOther, "/login?next=%2Fwifi"},
+		{wifi.HotspotAddr, hotspot, "GET", "/wifi/networks", cookie, http.StatusOK, ""},
 		{wifi.HotspotAddr, hotspot, "GET", "/login", nil, http.StatusOK, ""},
 		{wifi.HotspotAddr, "connectivitycheck.gstatic.com", "GET", "/generate_204", nil, http.StatusSeeOther, portal},
 		{wifi.HotspotAddr, "captive.apple.com", "GET", "/hotspot-detect.html", cookie, http.StatusSeeOther, portal},
@@ -472,5 +474,16 @@ func TestHotspotAddress(t *testing.T) {
 	h.ServeHTTP(rw, r)
 	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != portal {
 		t.Errorf("a hotspot client at the Wi-Fi address: %d %s", rw.Code, rw.Header().Get("Location"))
+	}
+}
+
+func TestNetworksJSON(t *testing.T) {
+	ui := testUI(t, true)
+	rw := serve(ui.handler(), "GET", "/wifi/networks", nil, loginCookie(t, ui))
+	if body := rw.Body.String(); rw.Code != http.StatusOK || !strings.Contains(body, `{"ssid":"Home net","signal":-55,"word":"good"}`) {
+		t.Errorf("%d %s", rw.Code, body)
+	}
+	if rw := serve(ui.handler(), "GET", "/wifi", nil, loginCookie(t, ui)); !strings.Contains(rw.Body.String(), `id="networks"`) || strings.Contains(rw.Body.String(), "Home net") {
+		t.Error("the page scanned on load, or has no list")
 	}
 }
