@@ -18,7 +18,7 @@
 <small>8 to 63 characters, or a 64-digit hex key. Networks with WPA2 personal only.</small>
 <label for="country">Country</label>
 <input id="country" name="country" value="{{.Country}}" required>
-<small>The two-letter code of the country you are in, such as NL. It tells the Wi-Fi radio which channels it may use.</small>
+<small>The two-letter code of the country you are in, such as NL, which tells the Wi-Fi radio which channels it may use.</small>
 <button id="connect">Connect</button>
 <small>The clock leaves its current network. If it cannot join the new one, hold alarm and minus for 12 s to reset it and start the setup hotspot.</small>
 </form>
@@ -34,6 +34,10 @@ function choose(button, value) {
   connect.disabled = !value;
 }
 name.oninput = () => { ssid.value = name.value; connect.disabled = !name.value; };
+const country = document.getElementById("country");
+if (!country.value || country.value === "US") {
+  try { country.value = new Intl.Locale(navigator.language).maximize().region || country.value; } catch {}
+}
 fetch("/wifi/networks").then(r => r.json()).then(networks => {
   list.replaceChildren();
   found.textContent = networks.length ? "Choose your network." : "No networks in range were found.";
