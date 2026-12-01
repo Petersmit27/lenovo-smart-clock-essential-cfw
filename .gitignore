@@ -1,5 +1,6 @@
 .venv/
-tools/
+tools/luna-unlock/
+tools/pyamlboot/
 dumps/
 .idea/
 __pycache__/

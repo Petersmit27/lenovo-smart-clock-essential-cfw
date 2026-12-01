@@ -64,10 +64,10 @@ scripts/backup_flash.sh dumps/flash-stock
 With root, Wi-Fi can be set up over USB:
 
 ```
-scripts/setup_wifi.sh "<network name>" "<password>" [country code]
+scripts/setup_wifi.sh "<network name>" "<password>" <country code>
 ```
 
-This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
+The country code is the two-letter code for the radio rules, such as `NL`. This writes `/data/wifi/wpa_supplicant.conf` on the clock and tells `wpa_supplicant` to reload it. The previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot. See [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
 With the stock software, a factory reset (hold the alarm and minus buttons for 12 seconds) wipes `/data`, including the Wi-Fi settings, but keeps root access. See [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset). With `clockd` installed, the same buttons clear the Wi-Fi network and `clockd`'s settings and start a setup hotspot, on which a phone can choose a network; see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot).
 

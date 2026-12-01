@@ -47,6 +47,9 @@ func TestSave(t *testing.T) {
 	if Configured(path) || Country(path) != "US" {
 		t.Errorf("template: Configured %t, Country %s", Configured(path), Country(path))
 	}
+	if c := Country(filepath.Join(t.TempDir(), "missing")); c != "" {
+		t.Errorf("missing file: Country %q", c)
+	}
 	if err := Save(path, "Home net", "secret password", "NL"); err != nil {
 		t.Fatal(err)
 	}

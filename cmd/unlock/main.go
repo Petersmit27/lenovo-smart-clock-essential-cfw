@@ -132,13 +132,14 @@ func dump(wait time.Duration, args []string) error {
 	}
 	defer b.Close()
 
+	end := addr + length
+	if end > 1<<32 {
+		return fmt.Errorf("address plus length passes 4 GB")
+	}
 	out := make([]byte, 0, length)
-	for a := uint32(addr); a < uint32(addr+length); a += 64 {
-		n := 64
-		if rest := int(uint32(addr+length) - a); rest < n {
-			n = rest
-		}
-		chunk, err := b.readMem(a, n)
+	for a := addr; a < end; a += 64 {
+		n := min(64, int(end-a))
+		chunk, err := b.readMem(uint32(a), n)
 		if err != nil {
 			return fmt.Errorf("read at 0x%x: %v", a, err)
 		}

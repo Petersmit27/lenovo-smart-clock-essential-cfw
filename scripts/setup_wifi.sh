@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Configure the clock's Wi-Fi over adb, without the Google Home app.
-# Usage: scripts/setup_wifi.sh <ssid> <password or 64-digit hex PSK> [country code]
+# Usage: scripts/setup_wifi.sh <ssid> <password or 64-digit hex PSK> <country code>
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 ]]; then
-    echo "usage: $0 <ssid> <password> [country code, default NL]" >&2
+if [[ $# -ne 3 ]]; then
+    echo "usage: $0 <ssid> <password> <country code, such as NL>" >&2
     exit 2
 fi
 
 ssid=$1
 password=$2
-country=${3:-NL}
+country=$3
 
 if [[ $password =~ ^[0-9a-fA-F]{64}$ ]]; then
     psk=$password

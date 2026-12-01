@@ -109,7 +109,7 @@ func Configured(path string) bool {
 	return bytes.Contains(data, []byte("network={"))
 }
 
-// Country is the country code in the file at path, or NL.
+// Country is the country code in the file at path, or empty.
 func Country(path string) string {
 	data, _ := os.ReadFile(path)
 	for line := range strings.Lines(string(data)) {
@@ -117,7 +117,7 @@ func Country(path string) string {
 			return c
 		}
 	}
-	return "NL"
+	return ""
 }
 
 // Status is wpa_cli status as keys and values: wpa_state, ssid, ip_address.

@@ -50,7 +50,7 @@ At start, `clockd` switches the four status LEDs off: it writes 12 zero bytes to
 
 ## Updates
 
-The Update page streams the upload to `/data/cfw/clockd.upload` (at most 32 MB; the other pages take 64 kB), created exclusively, so a second upload while one runs is refused with `another upload is running`; `clockd` removes a leftover file at start. Then it checks the file with Go's `debug/elf`:
+The Update page streams the upload to `/data/cfw/clockd.upload` (at most 16 MB; the other pages take 64 kB), created exclusively, so a second upload while one runs is refused with `another upload is running`; `clockd` removes a leftover file at start. Then it checks the file with Go's `debug/elf`:
 
 | Check | Refused with |
 |-------|--------------|

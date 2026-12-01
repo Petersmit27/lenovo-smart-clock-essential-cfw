@@ -15,7 +15,7 @@ import (
 const (
 	binaryPath = "/data/cfw/clockd"
 	uploadPath = binaryPath + ".upload"
-	maxUpload  = 32 << 20
+	maxUpload  = 16 << 20
 )
 
 func (w *webUI) updatePage(rw http.ResponseWriter, r *http.Request) {
