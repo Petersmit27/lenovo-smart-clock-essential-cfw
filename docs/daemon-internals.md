@@ -120,12 +120,12 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Time | the system time in the set time zone, marked "not valid" until the time is [valid](#time-validity) |
 | Last sync | the time of the last successful sync since `clockd` started |
 | Time zone | the `time_zone` setting, the location's zone, or "system zone", with its abbreviation and UTC offset |
-| Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm |
+| Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm, and a word for it (`signalWord`); the thresholds -50, -60 and -70 dBm are common rules of thumb, not measured on the clock |
 | Home Assistant | "not set up" |
 | Setup hotspot | on while the [setup hotspot](#setup-hotspot) runs |
 | Light | the light level, the brightness step before the offset, and the brightness |
-| Proximity | `in_proximity_raw` of the light sensor |
-| Accelerometer | `axis_data` of the accelerometer |
+| Proximity | `in_proximity_raw` of the light sensor, and "something near" from 20; room light reads about 12, a hand about 5 cm away about 21 and a hand on the glass up to 494 (see [hardware.md](hardware.md#light-and-proximity-sensor-stk3311)) |
+| Accelerometer | `axis_data` of the accelerometer, and the position from the first axis that reads at least 360 counts (0.7 g, so within about 45 degrees of the position) either way: a positive X (up) gives upright, a positive Y (right) on its left side, a positive Z (back) on its face, and the negative ones upside down, on its right side and on its back (axes in [hardware.md](hardware.md#accelerometer-mir3da)); "tilted" when no axis does |
 | Buttons down | the buttons that are held, from the key state (`EVIOCGKEY`) |
 | Mute switch | on or off |
 | Night light | its level, or off |

@@ -157,8 +157,8 @@ func (w *webUI) statusCards() []statusCard {
 		}},
 		{"Sensors", "sensors", []row{
 			{"light", "Light", fmt.Sprintf("%.1f lux, display step %d (%s)", st.Lux, st.Step, st.Brightness)},
-			{"proximity", "Proximity", readSysfs(w.sensor, "in_proximity_raw")},
-			{"accel", "Accelerometer", strings.NewReplacer("= ", " ", "=", " ", ";", ", ").Replace(readSysfs(w.accel, "axis_data"))},
+			{"proximity", "Proximity", proximityText(readSysfs(w.sensor, "in_proximity_raw"))},
+			{"accel", "Accelerometer", accelText(readSysfs(w.accel, "axis_data"))},
 			{"buttons", "Buttons down", w.buttonsDown()},
 			{"mute", "Mute switch", onOff(st.Muted)},
 		}},
@@ -362,10 +362,63 @@ func wifiSignal() string {
 	data, _ := os.ReadFile("/proc/net/wireless")
 	for line := range strings.Lines(string(data)) {
 		if f := strings.Fields(line); len(f) > 3 && f[0] == "wlan0:" {
-			return strings.TrimSuffix(f[3], ".") + " dBm"
+			level := strings.TrimSuffix(f[3], ".")
+			dBm, err := strconv.Atoi(level)
+			if err != nil {
+				return level + " dBm"
+			}
+			return fmt.Sprintf("%d dBm (%s)", dBm, signalWord(dBm))
 		}
 	}
 	return "not connected"
+}
+
+func signalWord(dBm int) string {
+	switch {
+	case dBm >= -50:
+		return "excellent"
+	case dBm >= -60:
+		return "good"
+	case dBm >= -70:
+		return "fair"
+	}
+	return "bad"
+}
+
+func proximityText(raw string) string {
+	n, err := strconv.Atoi(raw)
+	switch {
+	case err != nil:
+		return raw
+	case n >= 20:
+		return raw + " (something near)"
+	}
+	return raw + " (nothing near)"
+}
+
+func accelText(data string) string {
+	var x, y, z int
+	if _, err := fmt.Sscanf(strings.ReplaceAll(data, " ", ""), "x=%d;y=%d;z=%d", &x, &y, &z); err != nil {
+		return data
+	}
+	return fmt.Sprintf("x %d, y %d, z %d (%s)", x, y, z, orientation(x, y, z))
+}
+
+// orientation needs one axis at 0.7 g (360 counts; 1 g is about 512), so
+// within about 45 degrees of a position. The axes point up, right and back.
+func orientation(x, y, z int) string {
+	for _, a := range []struct {
+		value    int
+		pos, neg string
+	}{{x, "upright", "upside down"}, {y, "on its left side", "on its right side"}, {z, "on its face", "on its back"}} {
+		switch {
+		case a.value >= 360:
+			return a.pos
+		case a.value <= -360:
+			return a.neg
+		}
+	}
+	return "tilted"
 }
 
 func (w *webUI) buttonsDown() string {

@@ -3,10 +3,9 @@
 <form method="post" action="/alarms">
 <div class="cards">
 {{range .Slots}}<section class="card">
-<h2>{{template "icon" "bell"}}Alarm {{.Number}}</h2>
+<h2>{{template "icon" "bell"}}<label for="on{{.Number}}">Alarm {{.Number}}</label><input class="switch" type="checkbox" id="on{{.Number}}" name="on{{.Number}}"{{if .Enabled}} checked{{end}}></h2>
 {{if eq .Number 1}}<small>The buttons set this one.</small>{{end}}
 <label class="row">Time <input type="time" name="t{{.Number}}" value="{{.Time}}" required></label>
-<label class="row">On <input class="switch" type="checkbox" name="on{{.Number}}"{{if .Enabled}} checked{{end}}></label>
 <div class="chips">{{$n := .Number}}{{range .Days}}<label class="chip"><input type="checkbox" name="d{{$n}}" value="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div>
 <small>No day ticked: rings once, then switches off.</small>
 </section>

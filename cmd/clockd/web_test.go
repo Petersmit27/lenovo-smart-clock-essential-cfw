@@ -192,12 +192,12 @@ func TestCardTitles(t *testing.T) {
 	}{
 		{ui.statusPage, statusTitles},
 		{ui.settingsPage, settingTitles},
-		{ui.alarmsPage, []string{"Alarm 1"}},
+		{ui.alarmsPage, []string{`<label for="on1">Alarm 1</label><input class="switch" type="checkbox" id="on1" name="on1"`}},
 	} {
 		rw := httptest.NewRecorder()
 		page.handler(rw, httptest.NewRequest("GET", "/", nil))
 		for _, title := range page.titles {
-			if !strings.Contains(rw.Body.String(), `</svg>`+title+`</h2>`) {
+			if !strings.Contains(rw.Body.String(), `</svg>`+title) {
 				t.Errorf("card %q missing", title)
 			}
 		}
@@ -212,5 +212,29 @@ func TestReadOnlyCard(t *testing.T) {
 	s := ui.status.Load().Settings
 	if s.TimeFormat != "24h" || s.Volume != 3 || !strings.Contains(rw.Body.String(), `<fieldset class="card" disabled>`) {
 		t.Errorf("%+v\n%s", s, rw.Body)
+	}
+}
+
+func TestSensorWords(t *testing.T) {
+	for _, c := range []struct{ got, want string }{
+		{signalWord(-45), "excellent"},
+		{signalWord(-60), "good"},
+		{signalWord(-65), "fair"},
+		{signalWord(-71), "bad"},
+		{proximityText("12"), "12 (nothing near)"},
+		{proximityText("21"), "21 (something near)"},
+		{proximityText("unknown"), "unknown"},
+		{accelText("x=508;y=-21;z=-107"), "x 508, y -21, z -107 (upright)"},
+		{accelText("x= -500;y= 3;z= 40"), "x -500, y 3, z 40 (upside down)"},
+		{orientation(20, 467, -60), "on its left side"},
+		{orientation(20, -505, -60), "on its right side"},
+		{orientation(-30, 10, -510), "on its back"},
+		{orientation(-30, 10, 510), "on its face"},
+		{orientation(300, 300, 200), "tilted"},
+		{accelText("unknown"), "unknown"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
 	}
 }

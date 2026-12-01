@@ -23,6 +23,7 @@ nav a[aria-current] { background: var(--primary); color: var(--on-primary); }
 main { max-width: 60em; margin: 0 auto; padding: 8px 16px 96px; }
 h1 { font-size: 2.25rem; font-weight: 400; margin: 16px 0 20px; }
 h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 500; margin: 0 0 8px; }
+svg[hidden] { display: none; }
 .i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .cards { display: grid; gap: 16px; align-items: start; }
 @media (min-width: 46em) { .cards { grid-template-columns: 1fr 1fr; } }
@@ -33,6 +34,7 @@ h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-wei
 .card:nth-child(n+5) { animation-delay: 240ms; }
 @keyframes fade { from { opacity: 0; } }
 label { display: block; margin: 16px 0 6px; font-weight: 500; }
+h2 label { margin: 0 auto 0 0; }
 input:not([type=checkbox]), select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
 input:focus-visible, select:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
 small { display: block; margin-top: 4px; color: var(--muted); font-size: .875rem; }
@@ -43,10 +45,10 @@ small { display: block; margin-top: 4px; color: var(--muted); font-size: .875rem
 .switch::before { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--line); transition: transform .2s, background-color .2s; }
 .switch:checked { background: var(--primary); border-color: var(--primary); }
 .switch:checked::before { transform: translateX(20px) scale(1.5); background: var(--on-primary); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 16px; }
 .chip { position: relative; margin: 0; font-weight: 500; }
 .chip input { position: absolute; opacity: 0; }
-.chip span { display: block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; transition: background-color .2s, color .2s, border-color .2s; }
+.chip span { display: block; padding: 6px 0; text-align: center; font-size: .875rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; transition: background-color .2s, color .2s, border-color .2s; }
 .chip input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .chip input:focus-visible + span, .switch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 button { font: inherit; font-weight: 500; margin-top: 24px; padding: 12px 32px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); cursor: pointer; transition: transform .1s; }
@@ -56,7 +58,7 @@ dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: background-color .4s; }
 .changed { background: color-mix(in srgb, var(--primary) 30%, transparent); }
 .error { color: var(--error); font-weight: 500; }
-.snack { position: fixed; left: 50%; bottom: 24px; margin: 0; padding: 14px 24px; border-radius: 8px; background: var(--text); color: var(--bg); transform: translateX(-50%); animation: snack 4s forwards; }
+.snack { position: fixed; z-index: 2; left: 50%; bottom: 24px; margin: 0; padding: 14px 24px; border-radius: 8px; background: var(--text); color: var(--bg); transform: translateX(-50%); animation: snack 4s forwards; }
 @keyframes snack { from { opacity: 0; } 8%, 85% { opacity: 1; } to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { :not(.snack), ::before { animation: none !important; transition: none !important; } }
 </style>
