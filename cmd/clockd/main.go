@@ -104,6 +104,7 @@ func main() {
 	}
 	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath)}
 	c.unlock = ui.login.unlock
+	c.dismiss = ui.login.dismiss
 	c.reset = func() {
 		log.Printf("reset: clearing the Wi-Fi network, the settings and the alarms")
 		if err := wifi.Clear(wifiConf); err != nil {
@@ -244,9 +245,11 @@ func main() {
 		}
 
 		frame, bright := c.frame(now, valid, muted), level
-		if code, ok := ui.login.showing(now, c.busy(), setup); ok {
-			bright = codeFrame(&frame, code, level)
+		code, showing := ui.login.showing(now, c.busy(), setup)
+		if showing {
+			bright = codeFrame(&frame, code)
 		}
+		c.updateNightLight(now, valid, showing)
 		if frame != shown || bright != shownLevel || everySecond {
 			logFailure(&displayFailing, "display", disp.Show(frame, bright))
 			debugf("display % x / % x, control %02x", frame[0], frame[1], bright.ControlByte())

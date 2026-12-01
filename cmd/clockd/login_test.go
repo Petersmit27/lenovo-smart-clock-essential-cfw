@@ -195,19 +195,14 @@ func TestCodeFrame(t *testing.T) {
 	f := clockFrame(" 705", 7, true)
 	f.SetIcon("wednesday", true)
 	f.SetIcon("alarm", true)
-	level := codeFrame(&f, "4071", display.Off)
+	level := codeFrame(&f, "4071")
 	var want display.Frame
 	want.SetTime("4071")
-	want.SetIcon("wednesday", true)
-	want.SetIcon("alarm", true)
 	if f != want {
 		t.Errorf("% x, want % x", f, want)
 	}
-	if level != brightness.Curve[0].Brightness {
-		t.Errorf("an off display shows the code at %s", level)
-	}
-	if got := codeFrame(&f, "4071", brightness.Curve[6].Brightness); got != brightness.Curve[6].Brightness {
-		t.Errorf("a lit display changed to %s", got)
+	if level != brightness.Curve[len(brightness.Curve)-1].Brightness {
+		t.Errorf("the code shows at %s", level)
 	}
 }
 
@@ -219,5 +214,39 @@ func TestLoginFileWithoutSessions(t *testing.T) {
 	l.show(now, false, false)
 	if session, _ := l.guess(shownCode(t, l, now), now, false, false, "test"); session == "" {
 		t.Error("no session from a file without sessions")
+	}
+}
+
+func TestLoginShowWindow(t *testing.T) {
+	l, _ := newTestLogin(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	l.show(now, false, false)
+	if _, ok := l.showing(now.Add(59*time.Second), false, false); !ok {
+		t.Error("not shown within a minute of the load")
+	}
+	if _, ok := l.showing(now.Add(61*time.Second), false, false); ok {
+		t.Error("still shown a minute after the load without a page")
+	}
+	l.ping(now.Add(59 * time.Second))
+	if _, ok := l.showing(now.Add(61*time.Second), false, false); !ok {
+		t.Error("the page's ping did not keep the code shown")
+	}
+	if _, ok := l.showing(now.Add(63*time.Second), false, false); ok {
+		t.Error("shown 4 s after the last ping")
+	}
+	if _, ok := l.showing(now.Add(63*time.Second), false, true); !ok {
+		t.Error("not shown on the hotspot")
+	}
+	l.ping(now.Add(70 * time.Second))
+	if _, ok := l.showing(now.Add(74*time.Second), false, false); ok {
+		t.Error("shown 4 s after the page went away")
+	}
+	l.dismiss()
+	if _, ok := l.showing(now, false, false); ok || l.live(now) {
+		t.Error("the tap did not dismiss the code")
+	}
+	l.ping(now)
+	if l.live(now) {
+		t.Error("a ping made a code")
 	}
 }

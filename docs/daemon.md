@@ -183,12 +183,12 @@ While the time is not valid, for example after a power cut on a network without 
 
 ### Login
 
-The pages need a login, which proves that the person at the browser can see the clock. Opening a page in a browser without one leads to the Login page. The clock then shows a 4-digit code on its time digits, in place of the time and without the colon; the other icons stay. Entering the code logs the browser in for 7 days from its last visit. There is no password to remember or to store. A Logout button at the right end of the navigation ends the login. The page after it has a Show code button, so logging out does not put a code on the display.
+The pages need a login, which proves that the person at the browser can see the clock. Opening a page in a browser without one leads to the Login page. The clock then shows a 4-digit code on its time digits alone, at full brightness, with every icon off, and the night light breathes to draw attention to it. The code stays on the display while the page is open and goes away about 3 seconds after the page is closed, or at once when the clock is tapped; a page without JavaScript keeps it for a minute. A code that was typed still works for 5 minutes after it was shown. Entering the code logs the browser in for 7 days from its last visit. There is no password to remember or to store. A Logout button at the right end of the navigation ends the login and leads back to the Login page, with a fresh code.
 
 - The code is good for 5 minutes and 3 tries, and the page says how many tries are left. After 3 wrong tries, or after 5 minutes, the page shows a new one. At most 10 codes are shown per hour; beyond that the page says to wait, or to hold play.
 - After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code. That works whether the login is locked or not, so the person at the clock is never shut out. A short press on play still switches the night light. A correct code clears the count as well, and the status page shows it under Wrong codes.
-- No code is shown while the digits are in use at the clock, in [set mode](#set-mode) or during the reset countdown; the page then says the clock is busy. When the display is off because of `display_off_below_lux`, it comes on at the lowest brightness while the code shows.
-- Only a page load by a browser shows a code at once. Any other request, such as `curl`, a network scanner or an older browser without the `Sec-Fetch-Dest` header, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes. The limit of 10 codes per hour bounds that.
+- No code is shown while the digits are in use at the clock, in [set mode](#set-mode) or during the reset countdown; the page then says the clock is busy. The code shows at full brightness, also when the display is off because of `display_off_below_lux`.
+- Only a page load by a browser shows a code at once. Any other request, such as `curl` or a network scanner, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes. The limit of 10 codes per hour bounds that.
 - Logins survive a restart and an update: they are kept in `/data/cfw/sessions.json`, with the count of wrong codes. A [reset](#reset-and-setup-hotspot) logs every browser out.
 
 What the login does and does not cover:
@@ -245,7 +245,7 @@ After the third confirmation the alarm is saved and switched on. A short press o
 | Action | Effect |
 |--------|--------|
 | alarm, short or long press | dismiss |
-| tapping the clock | snooze for `snooze_minutes` |
+| tapping the clock | snooze for `snooze_minutes`; while no alarm rings, a tap dismisses a [login](#login) code on the display |
 | other buttons | nothing |
 
 While an alarm is snoozed, the alarm button dismisses it and the other buttons work as usual.
@@ -302,6 +302,7 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 - The play button switches it between off and `night_light_level`.
 - Wake-up light: with `wake_light` on, the light fades in over `wake_light_minutes` before each enabled alarm, up to full brightness. It stays at full brightness while the alarm rings or is snoozed, and goes back to the play button's state when the alarm is dismissed or stops by itself.
 - When both apply, the brighter one wins.
+- While a [login](#login) code shows, the light breathes, from off to full brightness and back every 3 seconds, and goes back to the state above when the code goes.
 
 ## Stock services
 

@@ -27,6 +27,8 @@ const (
 	codesPerHour  = 10
 	sessionLife   = 7 * 24 * time.Hour
 	sessionSave   = time.Hour
+	showAfterLoad = time.Minute
+	showAfterPing = 3 * time.Second
 
 	busyText    = "The clock is busy: its buttons are in use. Try again when they are not."
 	lockedText  = "Locked after 5 wrong codes. Hold play on the clock for 2 seconds to unlock it."
@@ -41,6 +43,7 @@ type login struct {
 	path      string
 	code      string
 	codeUntil time.Time
+	showUntil time.Time
 	codeWrong int
 	made      []time.Time
 	wrong     int
@@ -120,10 +123,10 @@ func (l *login) ensureCode(now time.Time, busy, hotspot bool) string {
 	case busy:
 		return busyText
 	case l.live(now):
-		return ""
 	case !l.newCode(now, hotspot):
 		return tooManyText
 	}
+	l.showUntil = now.Add(showAfterLoad)
 	return ""
 }
 
@@ -133,18 +136,39 @@ func (l *login) show(now time.Time, busy, hotspot bool) string {
 	return l.ensureCode(now, busy, hotspot)
 }
 
-// showing is the code the main loop puts on the display, if any. During the
-// setup hotspot it keeps a code live, without the hourly budget.
+// showing is the code the main loop puts on the display, if any: while the
+// page is open, or for a minute after it was loaded. During the setup
+// hotspot it keeps a code live and shown, without the hourly budget.
 func (l *login) showing(now time.Time, busy, hotspot bool) (string, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if hotspot {
 		l.ensureCode(now, busy, true)
 	}
-	if busy || !l.live(now) {
+	if busy || !l.live(now) || !hotspot && !now.Before(l.showUntil) {
 		return "", false
 	}
 	return l.code, true
+}
+
+// ping is the open page reporting in, every second: the code then shows only
+// while the page is open, instead of a minute after the load.
+func (l *login) ping(now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.live(now) {
+		l.showUntil = now.Add(showAfterPing)
+	}
+}
+
+// dismiss is a tap on the clock while the code shows: the code dies.
+func (l *login) dismiss() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.code != "" {
+		l.code = ""
+		log.Printf("login: code dismissed with a tap")
+	}
 }
 
 // guess checks a code from the client at from. It returns the new session
@@ -200,6 +224,7 @@ func (l *login) unlock(now time.Time) {
 	defer l.mu.Unlock()
 	l.wrong, l.made = 0, nil
 	l.newCode(now, false)
+	l.showUntil = now.Add(showAfterLoad)
 	l.save()
 	log.Printf("login: play held for 2 s: unlocked, wrong codes and code budget cleared")
 }
@@ -253,15 +278,9 @@ func (l *login) wrongCount() int {
 	return l.wrong
 }
 
-// codeFrame puts the code on the time digits without colon or AM/PM, and
-// lights a display that is off at the lowest step.
-func codeFrame(f *display.Frame, code string, level display.Brightness) display.Brightness {
+// codeFrame shows the code alone, at full brightness, so that it stands out.
+func codeFrame(f *display.Frame, code string) display.Brightness {
+	*f = display.Frame{}
 	f.SetTime(code)
-	f.SetColon(false)
-	f.SetIcon("am", false)
-	f.SetIcon("pm", false)
-	if level == display.Off {
-		return brightness.Curve[0].Brightness
-	}
-	return level
+	return brightness.Curve[len(brightness.Curve)-1].Brightness
 }

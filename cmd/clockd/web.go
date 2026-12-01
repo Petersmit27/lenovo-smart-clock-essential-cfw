@@ -99,6 +99,10 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /login", w.loginPage)
 	mux.HandleFunc("POST /login", w.loginPage)
 	mux.HandleFunc("POST /logout", w.logout)
+	mux.HandleFunc("POST /login/alive", func(rw http.ResponseWriter, r *http.Request) {
+		w.login.ping(time.Now())
+		rw.WriteHeader(http.StatusNoContent)
+	})
 	outer := http.NewServeMux()
 	outer.Handle("/", http.MaxBytesHandler(mux, 64<<10))
 	outer.Handle("POST /update", http.MaxBytesHandler(http.HandlerFunc(w.updatePage), maxUpload))
@@ -116,11 +120,11 @@ func (w *webUI) gate(next http.Handler) http.Handler {
 			http.Redirect(rw, r, "http://"+wifi.HotspotAddr.String()+"/wifi", http.StatusSeeOther)
 			return
 		}
-		if onHotspot(r) && path != "/login" && path != "/logout" && path != "/wifi" {
+		if onHotspot(r) && path != "/login" && path != "/login/alive" && path != "/logout" && path != "/wifi" {
 			http.Redirect(rw, r, "/wifi", http.StatusSeeOther)
 			return
 		}
-		if path == "/login" || path == "/logout" {
+		if path == "/login" || path == "/login/alive" || path == "/logout" {
 			next.ServeHTTP(rw, r)
 			return
 		}
@@ -207,7 +211,7 @@ func (w *webUI) loginPage(rw http.ResponseWriter, r *http.Request) {
 		}
 		data["Message"] = message
 	}
-	if r.Method != http.MethodPost && r.Header.Get("Sec-Fetch-Dest") != "document" {
+	if r.Method != http.MethodPost && !navigation(r) {
 		data["Button"] = true
 	} else {
 		data["Reason"] = w.login.show(now, st.Busy, st.Setup)
@@ -220,7 +224,16 @@ func (w *webUI) logout(rw http.ResponseWriter, r *http.Request) {
 		w.login.logout(c.Value, r.RemoteAddr)
 	}
 	http.SetCookie(rw, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	render(rw, "login", map[string]any{"Next": "/", "Button": true, "Message": "Logged out."})
+	http.Redirect(rw, r, "/login", http.StatusSeeOther)
+}
+
+// navigation: a page load by a browser, which sends Sec-Fetch-Dest; an
+// older browser without it still asks for HTML, which curl and scanners do not.
+func navigation(r *http.Request) bool {
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" {
+		return dest == "document"
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func (w *webUI) apply(r request) []string {

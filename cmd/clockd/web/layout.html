@@ -22,6 +22,8 @@ nav a, nav button { display: flex; align-items: center; gap: 6px; margin: 0; pad
 nav a[aria-current] { background: var(--primary); color: var(--on-primary); }
 nav form { margin-left: auto; }
 main { max-width: 60em; margin: 0 auto; padding: 8px 16px 96px; }
+main.center { max-width: none; min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+main.center .card { width: 100%; max-width: 22em; }
 h1 { font-size: 2.25rem; font-weight: 400; margin: 16px 0 20px; }
 h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 500; margin: 0 0 8px; }
 svg[hidden] { display: none; }
@@ -89,8 +91,8 @@ dd { margin: 0; overflow-wrap: anywhere; border-radius: 4px; transition: backgro
 <a href="/update"{{if eq .Page "update"}} aria-current="page"{{end}}>{{template "icon" "upload"}}Update</a>
 <form method="post" action="/logout"><button>{{template "icon" "logout"}}Logout</button></form>
 </nav>{{end}}
-<main>
-<h1>{{template "title"}}</h1>
+<main{{if eq .Page "login"}} class="center"{{end}}>
+{{if ne .Page "login"}}<h1>{{template "title"}}</h1>{{end}}
 {{range .Errors}}<p class="error">{{.}}</p>{{end}}
 {{if .Saved}}<p class="snack" role="status">Saved.</p>{{end}}
 {{template "content" .}}

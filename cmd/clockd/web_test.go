@@ -317,6 +317,7 @@ func TestLoginRequired(t *testing.T) {
 		{"GET", "/status.json", http.StatusUnauthorized, ""},
 		{"GET", "/login", http.StatusOK, ""},
 		{"HEAD", "/login", http.StatusOK, ""},
+		{"POST", "/login/alive", http.StatusNoContent, ""},
 	} {
 		rw := serve(h, c.method, c.path, nil, nil)
 		if rw.Code != c.want || rw.Header().Get("Location") != c.location {
@@ -340,12 +341,9 @@ func TestLoginRequired(t *testing.T) {
 	}
 
 	rw := serve(h, "POST", "/logout", nil, cookie)
-	set, body := rw.Header().Get("Set-Cookie"), rw.Body.String()
-	if rw.Code != http.StatusOK || !strings.Contains(body, "Logged out.") || !strings.Contains(body, ">Show code<") || !strings.Contains(set, "session=;") || !strings.Contains(set, "Max-Age=0") {
-		t.Errorf("logout: %d %s\n%s", rw.Code, set, body)
-	}
-	if _, ok := ui.login.showing(time.Now(), false, false); ok {
-		t.Error("the logout lit the clock")
+	set := rw.Header().Get("Set-Cookie")
+	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/login" || !strings.Contains(set, "session=;") || !strings.Contains(set, "Max-Age=0") {
+		t.Errorf("logout: %d %s %s", rw.Code, rw.Header().Get("Location"), set)
 	}
 	if rw := serve(h, "GET", "/alarms", nil, cookie); rw.Code != http.StatusSeeOther {
 		t.Errorf("the session works after logout: %d", rw.Code)
@@ -361,6 +359,9 @@ func TestLoginPage(t *testing.T) {
 	}
 	if _, ok := ui.login.showing(time.Now(), false, false); ok {
 		t.Error("a request that is not a navigation lit the clock")
+	}
+	if rw := serve(h, "GET", "/login", nil, nil, "Accept", "text/html,*/*"); !strings.Contains(rw.Body.String(), `name="code"`) {
+		t.Errorf("a browser without Sec-Fetch-Dest got no code:\n%s", rw.Body.String())
 	}
 	for _, next := range []string{"//evil.example/", "/%5Cevil.example/"} {
 		if rw := serve(h, "GET", "/login?next="+next, nil, nil, "Sec-Fetch-Dest", "document"); !strings.Contains(rw.Body.String(), `name="next" value="/"`) {
@@ -453,7 +454,8 @@ func TestHotspotAddress(t *testing.T) {
 		{wifi.HotspotAddr, "", "GET", "/", nil, http.StatusSeeOther, portal},
 		{lan, "connectivitycheck.gstatic.com", "GET", "/generate_204", cookie, http.StatusNotFound, ""},
 		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusOK, ""},
-		{wifi.HotspotAddr, hotspot, "POST", "/logout", cookie, http.StatusOK, ""},
+		{wifi.HotspotAddr, hotspot, "POST", "/logout", cookie, http.StatusSeeOther, "/login"},
+		{wifi.HotspotAddr, hotspot, "POST", "/login/alive", nil, http.StatusNoContent, ""},
 		{lan, lan.String(), "GET", "/alarms", cookie, http.StatusSeeOther, "/login?next=%2Falarms"},
 	} {
 		rw := at(c.ip, c.host, c.method, c.path, c.cookie)

@@ -19,18 +19,20 @@ const (
 	nightLightPath = "/sys/class/leds/night_light/brightness"
 	messageTime    = 3 * time.Second
 	rampUp         = 30 * time.Second
+	pulsePeriod    = 3 * time.Second
 )
 
 // alarmClock is the behaviour on top of the hardware: alarms, ringing, the
 // buttons, the volume and the night light.
 type alarmClock struct {
-	s      settings.Settings
-	save   func() error
-	reset  func()
-	unlock func(now time.Time)
-	player *audio.Player
-	chime  []float32
-	beep   []float32
+	s       settings.Settings
+	save    func() error
+	reset   func()
+	unlock  func(now time.Time)
+	dismiss func()
+	player  *audio.Player
+	chime   []float32
+	beep    []float32
 
 	// checkedUntil is the end of the last search for due alarms; zero while
 	// the time is not valid.
@@ -42,6 +44,8 @@ type alarmClock struct {
 	resetLeft    time.Duration
 	lightOn      bool
 	lightLevel   int
+	pulseStop    chan struct{}
+	pulseDone    chan struct{}
 	weather      weather.Current
 	alerts       weather.Alerts
 }
@@ -83,7 +87,6 @@ func (c *alarmClock) tick(now time.Time, valid bool) {
 		log.Printf("set mode: left without saving")
 		c.set = nil
 	}
-	c.updateNightLight(now, valid)
 }
 
 func (c *alarmClock) startRinging(slot int, at, now time.Time) {
@@ -111,6 +114,7 @@ func (c *alarmClock) stopRinging() {
 func (c *alarmClock) tap(now time.Time) {
 	r := c.ring
 	if r == nil || r.snoozed() {
+		c.dismiss()
 		return
 	}
 	r.snoozedUntil = now.Add(time.Duration(c.s.SnoozeMinutes) * time.Minute)
@@ -205,7 +209,20 @@ func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
 // updateNightLight writes the night light when its level changes: the level
 // set with the play button, or the wake-up light before and while an alarm
 // rings, whichever is brighter.
-func (c *alarmClock) updateNightLight(now time.Time, valid bool) {
+func (c *alarmClock) updateNightLight(now time.Time, valid, code bool) {
+	if code && c.pulseStop == nil {
+		c.pulseStop, c.pulseDone = make(chan struct{}), make(chan struct{})
+		go pulseNightLight(c.pulseStop, c.pulseDone)
+		c.lightLevel = -1
+	}
+	if code {
+		return
+	}
+	if c.pulseStop != nil {
+		close(c.pulseStop)
+		<-c.pulseDone
+		c.pulseStop = nil
+	}
 	level := 0
 	if c.lightOn {
 		level = c.s.NightLightLevel
@@ -229,6 +246,26 @@ func (c *alarmClock) updateNightLight(now time.Time, valid bool) {
 		debugf("night light %d", level)
 	}
 	c.lightLevel = level
+}
+
+// pulseNightLight breathes the night light, 0 to 255 and back along a sine
+// over pulsePeriod in 20 ms steps, to draw attention to the code on the
+// display, until stop is closed.
+func pulseNightLight(stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	start := time.Now()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-tick.C:
+			phase := float64(now.Sub(start)%pulsePeriod) / float64(pulsePeriod)
+			level := int(math.Round((1 - math.Cos(2*math.Pi*phase)) / 2 * 255))
+			os.WriteFile(nightLightPath, []byte(strconv.Itoa(level)), 0)
+		}
+	}
 }
 
 func describe(a settings.Alarm) string {
