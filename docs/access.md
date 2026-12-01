@@ -88,7 +88,7 @@ and adb runs as `uid=0(root)` over USB (`18d1:4e26`) and TCP port 5555.
 
 From Linux, `fw_printenv` reads U-Boot's environment (for example `fw_printenv factory_mode`), so the setting can be checked without burn mode. A factory reset does not change it: root access survives a reset.
 
-Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust. With [clockd](daemon.md#developer-access) installed, both are closed unless its developer access setting is on. adb over USB stays open (?, not tried).
+Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust. With [clockd](daemon.md#developer-access) installed, both are closed unless its developer access setting is on. adb over USB stays open.
 
 ## adb quirks
 

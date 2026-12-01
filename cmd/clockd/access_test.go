@@ -15,8 +15,8 @@ func TestDeveloperAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adbd.Close()
-	savedAddr, savedSet := adbAddr, setService
-	defer func() { adbAddr, setService = savedAddr, savedSet }()
+	savedAddr, savedSet, savedBind := adbAddr, setService, bindUSBGadget
+	defer func() { adbAddr, setService, bindUSBGadget = savedAddr, savedSet, savedBind }()
 	adbAddr = adbd.Addr().String()
 	var calls []string
 	setService = func(name string, running bool) error {
@@ -24,6 +24,10 @@ func TestDeveloperAccess(t *testing.T) {
 		if name == "adbd" && !running {
 			adbd.Close()
 		}
+		return nil
+	}
+	bindUSBGadget = func() error {
+		calls = append(calls, "usb bound")
 		return nil
 	}
 	held := func() bool {
@@ -40,7 +44,7 @@ func TestDeveloperAccess(t *testing.T) {
 	var a developerAccess
 	a.apply(false)
 	a.apply(false)
-	if want := []string{"adbd false", "adbd true", "sshd false"}; !reflect.DeepEqual(calls, want) || !held() {
+	if want := []string{"adbd false", "adbd true", "usb bound", "sshd false"}; !reflect.DeepEqual(calls, want) || !held() {
 		t.Errorf("off with adbd on the port: %v, held %t", calls, a.hold != nil)
 	}
 
@@ -65,18 +69,22 @@ func TestDeveloperAccessPortNotReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	savedAddr, savedSet, savedWait := adbAddr, setService, holdWait
-	defer func() { adbAddr, setService, holdWait = savedAddr, savedSet, savedWait }()
+	savedAddr, savedSet, savedWait, savedBind := adbAddr, setService, holdWait, bindUSBGadget
+	defer func() { adbAddr, setService, holdWait, bindUSBGadget = savedAddr, savedSet, savedWait, savedBind }()
 	adbAddr, holdWait = other.Addr().String(), 300*time.Millisecond
 	var calls []string
 	setService = func(name string, running bool) error {
 		calls = append(calls, fmt.Sprintf("%s %t", name, running))
 		return nil
 	}
+	bindUSBGadget = func() error {
+		calls = append(calls, "usb bound")
+		return nil
+	}
 
 	var a developerAccess
 	a.apply(false)
-	if want := []string{"adbd false", "adbd true"}; !reflect.DeepEqual(calls, want) || a.applied || a.hold != nil || a.retryAt.IsZero() {
+	if want := []string{"adbd false", "adbd true", "usb bound"}; !reflect.DeepEqual(calls, want) || a.applied || a.hold != nil || a.retryAt.IsZero() {
 		t.Errorf("port never released: %v, applied %t, hold %v, retry at %v", calls, a.applied, a.hold, a.retryAt)
 	}
 	calls = nil

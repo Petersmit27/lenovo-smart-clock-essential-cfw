@@ -306,7 +306,7 @@ The bind fails with `EADDRINUSE` when `adbd` holds the port:
 - at every other start of `clockd` with the setting off, because `adbd` takes the port back in the seconds between two runs (an update, a push, a crash);
 - when the setting goes from on to off.
 
-`clockd` then runs `stop adbd`, retries the bind every 100 ms for up to 5 s, and runs `start adbd` whether the bind worked or not, so that `adbd` is never left stopped. The log says `developer access: adbd restarted to take port 5555 from it`. The restart ends every adb session, over USB as well; that USB comes back with the new `adbd` was not tried (?, no USB cable this session). When the bind still fails after 5 s, or a `stop` or `start` fails, `clockd` logs that adb over the network or SSH may be open and tries again a minute later. The Status page shows the setting, not that state. The `stop` and `start` commands run in the main loop, like the stock services at start; only the accept loop runs in a goroutine of its own.
+`clockd` then runs `stop adbd`, retries the bind every 100 ms for up to 5 s, and runs `start adbd` whether the bind worked or not, so that `adbd` is never left stopped. The log says `developer access: adbd restarted to take port 5555 from it`. The restart ends every adb session, over USB as well. The exit of `adbd` also unbinds the USB gadget: `/sys/kernel/config/usb_gadget/amlogic/UDC` becomes empty, the host loses the device, and nothing binds it again, because init does that only once at boot, a second after it starts `adbd`. So `clockd` writes the controller name, `ff400000.dwc2_a`, into that file after `start adbd`, trying every 500 ms for up to 5 s, and logs `USB gadget bound again`; the host sees the clock again about 2 s after the restart. When the bind still fails after 5 s, or a `stop` or `start` fails, `clockd` logs that adb over the network or SSH may be open and tries again a minute later. The Status page shows the setting, not that state. The `stop` and `start` commands run in the main loop, like the stock services at start; only the accept loop runs in a goroutine of its own.
 
 Verified on the clock with the `-debug` build, a script started detached on the clock, and polls from another computer on the Wi-Fi. The script has to be detached with `setsid nohup`, because the restart of `adbd` cuts adb over the network, and needs a `sleep` after the `&`, or it dies with the adb shell:
 
@@ -319,9 +319,19 @@ Verified on the clock with the `-debug` build, a script started detached on the 
 | `ssh` from the other computer while off | `Connection reset`, no SSH banner. A plain port scan was not usable for port 22 from that computer: something on that network answered port 22 for every address, existing or not, so only the clock's own `netstat` and the `ssh` attempt count |
 | `scripts/clockd_push.sh` over adb on the network | ran through with the key `true` on the clock. With a fake `adb` on the `PATH` that answered with a network serial, both scripts refused with the key absent, with `false` and with no settings file, and went on with the key `true` or with a USB serial |
 
-The `EADDRINUSE` path was exercised by the change from on to off, where `adbd` holds the port as it does at boot. Not tried: a boot and a start of `clockd` with the setting off (both cut adb over the network, the only access this session), and USB.
+The `EADDRINUSE` path was exercised by the change from on to off, where `adbd` holds the port as it does at boot.
 
-The scripts look for `"developer_access"` followed by `true`, with any spacing, in `/data/cfw/settings.json` with `grep -E` on the clock, and only over a network serial (one with a `:` from `adb get-serialno`). They run the restart of `clockd` detached on the clock (`setsid nohup sh -c`) and wait for the device with `adb wait-for-device` before their last check. That is because a `clockd` that starts with the setting off restarts `adbd` and ends the adb session that runs the script. Verified over the network with the setting on, with `-debug` and without; the USB case with the setting off was not tried (?, no USB cable).
+Verified with the USB cable connected, from the same computer:
+
+| Step | Result |
+|------|--------|
+| the switch from on to off with the first build, which did not bind the gadget again | the host lost the clock on USB (`lsusb` without it for 16 s), `UDC` was empty and the state `not attached`, until the controller name was written by hand; so a boot with the setting off would have left USB adb dead |
+| the switch from on to off with the binding | the clock stayed on the host's USB throughout (`lsusb` every 2 s), `UDC` stayed `ff400000.dwc2_a` and the state `configured`; `adbd restarted to take port 5555 from it, USB gadget bound again` 2 s after the change; 5555 on `127.0.0.1` only |
+| `scripts/clockd_push.sh` over USB with the setting off | ran through; the new `clockd` restarted `adbd` and bound the gadget again |
+| `adb reboot` with the setting off | `adb devices` showed the clock over USB after the boot; the restart and binding lines 2 s after `clockd starting`; 5555 on `127.0.0.1` only and closed from the network |
+| the setting back on over USB | 5555 open to the network within 4 s |
+
+The scripts look for `"developer_access"` followed by `true`, with any spacing, in `/data/cfw/settings.json` with `grep -E` on the clock, and only over a network serial (one with a `:` from `adb get-serialno`). They run the restart of `clockd` detached on the clock (`setsid nohup sh -c`) and wait for the device with `adb wait-for-device` before their last check. That is because a `clockd` that starts with the setting off restarts `adbd` and ends the adb session that runs the script. Verified over the network with the setting on, with `-debug` and without, and over USB with the setting off.
 
 ## Display
 

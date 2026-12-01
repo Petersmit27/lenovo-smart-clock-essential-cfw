@@ -51,18 +51,18 @@ Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, 
 
 ## Developer access
 
-Root access (`factory_mode=0`, see [access.md](access.md)) opens two doors on the network: adb as root on port 5555, and a root shell over SSH on port 22. Both take anyone on the network, without a password. `clockd` keeps both closed unless the setting `developer_access` is on. It is off by default and after a [reset](#reset-and-setup-hotspot). With the setting off, the ways in are the web UI and adb over USB. adb over USB works either way (?, not tried: no USB cable).
+Root access (`factory_mode=0`, see [access.md](access.md)) opens two doors on the network: adb as root on port 5555, and a root shell over SSH on port 22. Both take anyone on the network, without a password. `clockd` keeps both closed unless the setting `developer_access` is on. It is off by default and after a [reset](#reset-and-setup-hotspot). With the setting off, the ways in are the web UI and adb over USB. adb over USB works either way.
 
-The switch is the Developer access card on the Settings page of the [web UI](#web-ui). The Network card of the Status page shows the state: "off: adb over USB only" or "on: adb and SSH open on the network". Switching it on opens adb over the network and SSH within about 2 seconds. Switching it off closes them within a second; open adb and SSH sessions end, over USB too, and adb over USB is back a few seconds later (?, not tried). While the setting is on, both doors are open on the setup hotspot as well, whenever it runs (?).
+The switch is the Developer access card on the Settings page of the [web UI](#web-ui). The Network card of the Status page shows the state: "off: adb over USB only" or "on: adb and SSH open on the network". Switching it on opens adb over the network and SSH within about 2 seconds. Switching it off closes them within a second; open adb and SSH sessions end, over USB too, and adb over USB is back about 2 seconds later. While the setting is on, both doors are open on the setup hotspot as well, whenever it runs (?).
 
 While the setting is off:
 
 - While `clockd` is not running, adb over the network is open: the stock `adbd` takes port 5555 back within seconds. That happens during the restart after an [update](#updates), after a crash, and after `scripts/uninstall_clockd.sh`. SSH stays closed until the next reboot starts `sshd` again.
-- When `clockd` starts with the setting off, it restarts `adbd`, which drops adb sessions over USB for a moment (?).
+- When `clockd` starts with the setting off, it restarts `adbd`, which drops adb sessions over USB for about 2 seconds.
 
 A clock that ran an older build has no `developer_access` in its settings file yet, so the setting counts as off. The first start of a build with the setting then closes adb over the network. To open it again: log in to the web UI, switch Developer access on under Settings and save. That takes about a minute and needs no cable.
 
-`scripts/clockd_push.sh` and `scripts/install_clockd.sh` refuse to run over adb on the network while the setting is off on the clock, because the `clockd` they start would cut that connection. Over USB they work in both states (?, not tried: no USB cable).
+`scripts/clockd_push.sh` and `scripts/install_clockd.sh` refuse to run over adb on the network while the setting is off on the clock, because the `clockd` they start would cut that connection. Over USB they work in both states.
 
 How the port is kept from `adbd` is in [Developer access](daemon-internals.md#developer-access).
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -16,6 +17,12 @@ import (
 var adbAddr = "127.0.0.1:5555"
 
 var holdWait = 5 * time.Second
+
+// init binds the USB gadget once at boot, a second after starting adbd;
+// adbd's exit unbinds it, so a restarted adbd needs the binding again.
+var bindUSBGadget = func() error {
+	return os.WriteFile("/sys/kernel/config/usb_gadget/amlogic/UDC", []byte("ff400000.dwc2_a"), 0)
+}
 
 const accessRetry = time.Minute
 
@@ -91,7 +98,16 @@ func (a *developerAccess) holdPort() error {
 		if startErr := setService("adbd", true); startErr != nil {
 			log.Printf("developer access: %v", startErr)
 		}
-		log.Printf("developer access: adbd restarted to take port 5555 from it")
+		bindErr := errors.New("not tried")
+		for try := 0; try < 10 && bindErr != nil; try++ {
+			time.Sleep(500 * time.Millisecond)
+			bindErr = bindUSBGadget()
+		}
+		if bindErr != nil {
+			log.Printf("developer access: adbd restarted to take port 5555 from it, but the USB gadget could not be bound again: %v", bindErr)
+		} else {
+			log.Printf("developer access: adbd restarted to take port 5555 from it, USB gadget bound again")
+		}
 	}
 	if err != nil {
 		return err
