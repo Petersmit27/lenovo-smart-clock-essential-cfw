@@ -227,7 +227,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 
 `/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `codes`, `access`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
 
-Forms: a value that is not a number is reported before the range checks run. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
+Forms: a value that is not a number is reported before the range checks run. Each form posts a hidden `base` snapshot of the values the page was loaded with, and only fields that differ from it are applied (`sameAlarm` for the alarm slots), so a change made at the buttons or in set mode while the page was open survives the save. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
 
 ```
 settings changed in the web UI

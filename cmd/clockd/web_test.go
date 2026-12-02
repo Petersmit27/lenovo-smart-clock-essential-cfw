@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -161,13 +162,67 @@ func TestAlarmsPage(t *testing.T) {
 
 	rw = post(ui.alarmsPage, "/alarms", url.Values{"slots": {"0"}, "t1": {"25:00"}, "d1": {"Funday"}})
 	body := rw.Body.String()
-	for _, text := range []string{"alarm 1: alarm time &#34;25:00&#34; is not HH:MM", "alarm 1: &#34;Funday&#34; is not a weekday", "the number of alarms must be 1 to 10"} {
+	for _, text := range []string{"alarm 1: alarm time &#34;25:00&#34; is not HH:MM", "alarm 1: &#34;Funday&#34; is not a weekday", "the number of alarms must be 1 to 10",
+		`name="t1" value="25:00"`, `id="slots" name="slots" value="0"`} {
 		if !strings.Contains(body, text) {
 			t.Errorf("page lacks %s", text)
 		}
 	}
 	if rw.Code != 400 || len(ui.status.Load().Settings.Alarms) != 1 {
 		t.Errorf("%d %+v", rw.Code, ui.status.Load().Settings.Alarms)
+	}
+}
+
+func TestSettingsSaveKeepsClockChanges(t *testing.T) {
+	ui := testUI(t, true)
+	base, _ := json.Marshal(settings.Values(ui.status.Load().Settings))
+	st := *ui.status.Load()
+	st.Settings.Volume = 7
+	ui.status.Store(&st)
+	form := settingsForm(map[string]string{"time_format": "12h"})
+	form.Set("base", string(base))
+	rw := post(ui.settingsPage, "/settings", form)
+	s := ui.status.Load().Settings
+	if rw.Code != 200 || s.Volume != 7 || s.TimeFormat != "12h" {
+		t.Errorf("the button change to volume 7 did not survive: %d %+v", rw.Code, s)
+	}
+	if strings.Contains(rw.Body.String(), "Changed at the clock") {
+		t.Errorf("a stale note:\n%s", rw.Body)
+	}
+
+	// a rejected form carries the posted base along, so a retry with the same
+	// base does not resurrect the user's own edits over the clock's values
+	form = settingsForm(map[string]string{"volume": "30"})
+	form.Set("base", string(base))
+	rw = post(ui.settingsPage, "/settings", form)
+	if rw.Code != 400 || !strings.Contains(rw.Body.String(), `name="base" value="`+strings.ReplaceAll(string(base), `"`, `&#34;`)) {
+		t.Errorf("the base was not carried along: %d\n%s", rw.Code, rw.Body)
+	}
+	form = settingsForm(map[string]string{"volume": "3"})
+	form.Set("base", string(base))
+	rw = post(ui.settingsPage, "/settings", form)
+	if s := ui.status.Load().Settings; rw.Code != 200 || s.Volume != 3 {
+		t.Errorf("the user's edit did not win: %d %+v", rw.Code, s)
+	}
+}
+
+func TestAlarmsSaveKeepsClockChanges(t *testing.T) {
+	ui := testUI(t, true)
+	base, _ := json.Marshal(alarmBaseOf(ui.status.Load().Settings.Alarms))
+	st := *ui.status.Load()
+	st.Settings.Alarms[0] = settings.Alarm{Time: 6*60 + 30, Repeat: settings.Weekdays, Enabled: true}
+	ui.status.Store(&st)
+	form := url.Values{"slots": {"3"}, "t1": {"07:00"}, "t2": {"07:00"}, "t3": {"07:00"}}
+	form.Set("base", string(base))
+	rw := post(ui.alarmsPage, "/alarms", form)
+	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "06:30 weekdays, on; 07:00 once, off; 07:00 once, off" {
+		t.Errorf("the set-mode change to slot 1 did not survive: %d %s", rw.Code, describeAll(ui.status.Load().Settings.Alarms))
+	}
+	form = url.Values{"slots": {"3"}, "t1": {"08:15"}, "on1": {"on"}, "d1": {"Sat"}, "t2": {"07:00"}, "t3": {"07:00"}}
+	form.Set("base", string(base))
+	rw = post(ui.alarmsPage, "/alarms", form)
+	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "08:15 sat, on; 07:00 once, off; 07:00 once, off" {
+		t.Errorf("the user's edit of slot 1 did not win: %d %s", rw.Code, describeAll(ui.status.Load().Settings.Alarms))
 	}
 }
 

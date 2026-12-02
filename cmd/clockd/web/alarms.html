@@ -1,6 +1,7 @@
 {{define "title"}}Alarms{{end}}
 {{define "content"}}
 <form method="post" action="/alarms">
+<input type="hidden" name="base" value="{{.Base}}">
 <div class="cards">
 {{range .Slots}}<section class="card">
 <h2>{{template "icon" "bell"}}<label for="on{{.Number}}">Alarm {{.Number}}</label><input class="switch" type="checkbox" id="on{{.Number}}" name="on{{.Number}}"{{if .Enabled}} checked{{end}}></h2>

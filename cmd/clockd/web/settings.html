@@ -1,6 +1,7 @@
 {{define "title"}}Settings{{end}}
 {{define "content"}}
 <form method="post" action="/settings">
+<input type="hidden" name="base" value="{{.Base}}">
 <div class="cards">
 {{range .Cards}}<fieldset class="card"{{if .ReadOnly}} disabled{{end}}>
 <h2>{{template "icon" .Icon}}{{.Title}}</h2>
