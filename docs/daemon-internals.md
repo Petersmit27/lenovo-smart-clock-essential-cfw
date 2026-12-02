@@ -8,6 +8,25 @@ The main loop in `cmd/clockd` wakes every half second. Each time it looks for du
 
 The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines. They read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer). They send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler. The [login](#login) state (the code on the display, the sessions, the lock) is one struct under a mutex. The loop asks it for the code at every wake-up and tells it about the play button, and the handlers call it from their goroutines.
 
+```
++----------------+                 +------------------------------------+
+| gpio_keypad    |-- key events -->|                                    |-- display frames --> /dev/ttyS2, /dev/ttyS3
++----------------+                 |                                    |
++----------------+                 |             main loop              |-- sounds ----------> audio player goroutine
+| accelerometer  |-- taps -------->|        (cmd/clockd/main.go)        |
++----------------+                 |                                    |-- brightness ------> night light
++----------------+                 |  owns the settings and the clock   |
+| timesync       |-- SNTP reply -->|  state; publishes a status         |<-- change requests -- web UI handlers on :80
++----------------+                 |  snapshot (atomic pointer) at      |--- replies ---------> web UI handlers on :80
++----------------+                 |  every wake-up, at least 2x/s      |
+| weather poller |-- weather ----->|                                    |
++----------------+                 |                                    |
++----------------+                 |                                    |
+| setup hotspot  |<-- start -------|                                    |
+|                |-- done -------->|                                    |
++----------------+                 +------------------------------------+
+```
+
 The parts below are in their own packages, listed in [Code](#code).
 
 ## Start script
@@ -210,7 +229,6 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Last sync | the time of the last successful sync since `clockd` started |
 | Time zone | the `time_zone` setting, the location's zone, or "system zone", with its abbreviation and UTC offset |
 | Wi-Fi signal | the signal level of `wlan0` from `/proc/net/wireless`, in dBm, and a word for it (`signalWord`); the thresholds -50, -60 and -70 dBm are common rules of thumb, not measured on the clock |
-| Home Assistant | "not set up" |
 | Setup hotspot | on while the [setup hotspot](#setup-hotspot) runs |
 | Wrong codes | the count of wrong [login](#login) codes since the last login, from the login state |
 | Developer access | the `developer_access` setting: "off: adb over USB only" or "on: adb and SSH open on the network", see [Developer access](#developer-access) |
@@ -225,7 +243,7 @@ The stylesheet and the icons are in `cmd/clockd/web/layout.html`, embedded in th
 | Weather | the temperature, WMO weather code and wind speed, the provider and the age of the data |
 | Weather alerts | the warnings for the location that have not expired, with their start and end, the provider and the age of the data; "off" when `weather_alerts` is off |
 
-`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `ha`, `hotspot`, `codes`, `access`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
+`/status.json` is a JSON object of strings keyed by row: `time`, `sync`, `zone`, `wifi`, `hotspot`, `codes`, `access`, `light`, `proximity`, `accel`, `buttons`, `mute`, `nightlight`, `alarm`, `location`, `weather`, `alerts`. Without a [login](#login) it answers 401, on which the status page's script reloads the page, which leads to the Login page.
 
 Forms: a value that is not a number is reported before the range checks run. Each form posts a hidden `base` snapshot of the values the page was loaded with, and only fields that differ from it are applied (`sameAlarm` for the alarm slots), so a change made at the buttons or in set mode while the page was open survives the save. `last_alarm` is kept when a form is saved. On the alarms page, the named rules (`weekdays`, `weekend`, `daily`) are written to the file for the matching sets of days. Every accepted change is logged, followed by all settings:
 

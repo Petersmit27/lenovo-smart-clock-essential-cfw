@@ -162,7 +162,7 @@ The status page has five cards:
 | Card | Shows |
 |------|-------|
 | Clock | the time and whether it is valid, the last sync and the time zone |
-| Network | the Wi-Fi signal, Home Assistant, the setup hotspot, the count of wrong login codes since the last login and whether developer access is on |
+| Network | the Wi-Fi signal, the setup hotspot, the count of wrong login codes since the last login and whether developer access is on |
 | Sensors | the light level and brightness, the proximity and accelerometer readings, the buttons held and the mute switch |
 | Alarm and light | the night light and the ringing or snoozed alarm |
 | Weather | the location, the weather and the weather warnings |

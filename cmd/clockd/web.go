@@ -300,7 +300,6 @@ func (w *webUI) statusCards() []statusCard {
 		}},
 		{"Network", "wifi", []row{
 			{"wifi", "Wi-Fi signal", wifiSignal()},
-			{"ha", "Home Assistant", "not set up"},
 			{"hotspot", "Setup hotspot", onOff(st.Setup)},
 			{"codes", "Wrong codes", wrongCodesText(w.login.wrongCount())},
 			{"access", "Developer access", developerAccessText(st.Settings.DeveloperAccess)},
