@@ -18,6 +18,12 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 - Names are looked up through your router's DNS server, with [Quad9](https://quad9.net/) as the fallback, in place of Google's
 - Documentation of the hardware and the stock firmware, so you can drive all of it yourself from a root shell
 
+![The status page of the web UI](docs/media/web-ui-status.png)
+
+<video src="docs/media/web-ui-demo.mp4" controls muted width="640"></video>
+
+[Video](docs/media/web-ui-demo.mp4): logging in with the code from the display, then the status, settings and alarm pages. Switching to the 12-hour format and toggling an alarm show on the clock right away.
+
 Does not feature Google Assistant and casting by design. Home Assistant, Bluetooth audio, and voice assistant are planned, see [Plans](#plans).
 
 ## Quick start
