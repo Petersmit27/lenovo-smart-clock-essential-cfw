@@ -22,10 +22,10 @@ Does not feature Google Assistant and casting by design. Home Assistant, Bluetoo
 
 ## Quick start
 
-If you have one of these clocks lying around:
+If you have one of these clocks lying around, you need only a Linux computer and a USB cable; [Getting root](#getting-root) lists exactly what and how.
 
 1. [Get root](#getting-root) over USB. No soldering, no Google account, and it can be undone.
-2. [Back up the flash](#getting-root) before changing anything.
+2. [Back up the flash](#back-up-the-flash) before changing anything.
 3. Install [clockd](#clock-daemon): `scripts/install_clockd.sh`. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
 4. Open the web UI at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
 5. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
@@ -68,7 +68,9 @@ You need a USB-A to USB-C cable (or USB A-to-A), a Linux computer with [Go](http
 
 `build/unlock lock` reverts it, and `build/unlock status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool only runs on Linux, because it talks to the kernel's USB device files directly.
 
-Make a backup before changing anything:
+### Back up the flash
+
+Run this before changing anything:
 
 ```
 scripts/backup_flash.sh dumps/flash-stock
