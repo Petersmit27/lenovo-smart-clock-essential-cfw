@@ -20,9 +20,9 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 
 ![The status page of the web UI](docs/media/web-ui-status.png)
 
-<video src="docs/media/web-ui-demo.mp4" controls muted width="640"></video>
+![Logging in to the web UI and changing settings, next to the clock](docs/media/web-ui-demo.avif)
 
-[Video](docs/media/web-ui-demo.mp4): logging in with the code from the display, then the status, settings and alarm pages. Switching to the 12-hour format and toggling an alarm show on the clock right away.
+Logging in with the code from the display, then the status, settings and alarm pages. Switching to the 12-hour format and toggling an alarm show on the clock right away ([MP4 at full quality](docs/media/web-ui-demo.mp4)).
 
 Does not feature Google Assistant and casting by design. Home Assistant, Bluetooth audio, and voice assistant are planned, see [Plans](#plans).
 
