@@ -315,11 +315,11 @@ It logs each one, skips those that are already stopped, and checks that `adbd`, 
 
 ## Wi-Fi
 
-The Wi-Fi page joins another network: the network, chosen from the list of networks in range (or "A hidden network" and its name), the password, and the two-letter code of the country the clock is in, which tells the Wi-Fi radio which channels it may use. The page fills the code in from the browser's language when the clock still has the stock `US`. The page fills the code in from the browser's language when the clock still has the stock `US`, and shows it for checking. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `scripts/setup_wifi.sh`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page is no longer reachable at the old address. Like `setup_wifi.sh`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
+The Wi-Fi page joins another network: the network, chosen from the list of networks in range (or "A hidden network" and its name), the password, and the two-letter code of the country the clock is in, which tells the Wi-Fi radio which channels it may use. The page fills the code in from the browser's language when the clock still has the stock `US`, and shows it for checking. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `scripts/setup_wifi.sh`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page may no longer be reachable at the old address. Like `setup_wifi.sh`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
 
 The page loads at once and, about 4 s later, lists the networks in range; tap one to fill in the name, or type the name of a hidden network. Without JavaScript the list stays empty and the name is typed.
 
-After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well.
+After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well. The page says so and links to the hotspot address `http://192.168.255.249/`, where the Login and Wi-Fi pages are reachable while the hotspot runs.
 
 ## DNS
 

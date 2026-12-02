@@ -7,7 +7,7 @@
 </section>
 <form class="card" method="post" action="/wifi">
 <h2>{{template "icon" "tune"}}Network</h2>
-{{if .Saved}}<p>The clock is joining {{.SSID}}. On that network it has another address; this page is no longer reachable here.</p>{{end}}
+{{if .Saved}}<p>The clock is joining {{.SSID}} and then has another address on that network; this page may become unreachable. Until it is connected, the setup hotspot runs: <a href="http://192.168.255.249/">http://192.168.255.249/</a> leads to the Login and Wi-Fi pages (tap it once you are on the hotspot).</p>{{end}}
 <small id="found">Looking for networks in range, about 4 seconds.</small>
 <div id="networks" class="list"><div class="spinner" role="status" aria-label="Looking for networks"></div></div>
 <noscript><label for="ssid-typed">Network name</label><input id="ssid-typed" name="ssid" value="{{.SSID}}" required autocomplete="off"><small>Without JavaScript, type the name.</small></noscript>
