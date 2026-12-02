@@ -2,6 +2,10 @@
 
 Custom firmware for the Lenovo Smart Clock Essential (model CD-4N341Y, codename `luna`): the clock without Google, and a guide to tinkering with its hardware.
 
+<img src="docs/media/web-ui-demo.avif" width="840" alt="Logging in to the web UI and changing settings, next to the clock">
+
+Web UI login, settings and alarms with the clock updating live. [MP4 at full quality](docs/media/web-ui-demo.mp4)
+
 I wanted to connect my Smart Clock Essential to Home Assistant without Google Assistant listening in, and to have full control over its hardware: the LED clock display, status LEDs, night light, buttons, sensors, speaker and microphones. Others have got root on it before (see credits), but I couldn't find anyone who had built custom firmware for it, so this repo documents how far I got.
 
 As you may notice from the repo, this work is almost all done by a clanker, with me as a meat proxy to verify the leds/sensors. My aim is still to make this a useful resource for humans, and to be as thorough as possible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
@@ -18,13 +22,9 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 - Names are looked up through your router's DNS server, with [Quad9](https://quad9.net/) as the fallback, in place of Google's
 - Documentation of the hardware and the stock firmware, so you can drive all of it yourself from a root shell
 
-![The status page of the web UI](docs/media/web-ui-status.png)
-
-![Logging in to the web UI and changing settings, next to the clock](docs/media/web-ui-demo.avif)
-
-Logging in with the code from the display, then the status, settings and alarm pages. Switching to the 12-hour format and toggling an alarm show on the clock right away ([MP4 at full quality](docs/media/web-ui-demo.mp4)).
-
 Does not feature Google Assistant and casting by design. Home Assistant, Bluetooth audio, and voice assistant are planned, see [Plans](#plans).
+
+<img src="docs/media/web-ui-status.png" width="720" alt="The status page of the web UI">
 
 ## Quick start
 
