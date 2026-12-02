@@ -8,7 +8,7 @@ Web UI login, settings and alarms with the clock updating live. [MP4 at full qua
 
 I wanted to connect my Smart Clock Essential to Home Assistant without Google Assistant listening in, and to have full control over its hardware: the LED clock display, status LEDs, night light, buttons, sensors, speaker and microphones. Others have got root on it before (see credits), but I couldn't find anyone who had built custom firmware for it, so this repo documents how far I got.
 
-As you may notice from the repo, this work is almost all done by a clanker, with me as a meat proxy to verify the leds/sensors. My aim is still to make this a useful resource for humans, and to be as thorough as possible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
+As you may notice from the repo, this work is heavily clanker-assisted. My aim is still to make this a useful resource for humans, with deep research while keeping it accessible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
 
 This repo is not a firmware image to flash. The stock system stays on the clock. `clockd`, a small daemon installed over adb, stops Google's software and replaces the clock face and alarm clock; it starts at boot in place of Lenovo's updater. Uninstalling it and rebooting brings the stock firmware back. It is a work in progress, with Home Assistant integration planned.
 
