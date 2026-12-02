@@ -117,7 +117,7 @@ Behind the top front of the glass: covering that area blocks it. Probably the li
 |------|---------|
 | `in_illuminance_raw` | ambient light |
 | `in_illuminance_scale` | lux per count, one of `6.4 1.6 0.4 0.1` (default 0.1) |
-| `in_illuminance_integration_time` | default 0.094720 s |
+| `in_illuminance_integration_time` | seconds per reading, writable, default 0.094720 |
 | `in_proximity_raw` | reflected infrared, higher is closer |
 | `in_proximity_scale`, `in_proximity_integration_time` | as above |
 
@@ -136,11 +136,16 @@ Measured response:
 
 | Situation | Illuminance raw (scale 0.1) | Proximity raw |
 |-----------|-----------------------------|---------------|
-| room light | ~217 | ~12 |
+| room light, an earlier test in a brighter room | ~217 | ~12 |
+| room light, curtains closed, lamps on | 13 to 25 | |
+| dim room, some light | 5 | |
+| dark room at night, display on at its dimmest | 0 and 1, alternating | |
 | sensor covered by a hand | down to 4 | up to 494 |
 | phone flashlight against the glass | up to 20900 | |
 | hand ~5 cm away | | ~21 |
 | hand moving closer | | 10 to 271 |
+
+The integration time can be set from 0.000185 to 6.06 s. A longer time should give a proportionally higher raw value, but in the dim room 0.76 s still gave 5 raw (8x the default time, ~40 expected) and 1.5 s gave 11. The cause is unknown (?). `clockd` leaves the default.
 
 Proximity only reacts within a few centimetres, so it suits a "hand over the clock" gesture rather than presence detection.
 

@@ -54,6 +54,7 @@ type Place struct {
 func Defaults() Settings {
 	return Settings{
 		TimeFormat:         "24h",
+		DisplayOffBelowLux: 0.5,
 		Volume:             5,
 		SnoozeMinutes:      9,
 		RingTimeoutMinutes: 15,

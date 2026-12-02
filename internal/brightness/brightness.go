@@ -18,15 +18,15 @@ type Step struct {
 
 var Curve = []Step{
 	{0, display.Brightness{Duty: 1, Current: 2}},
-	{0.5, display.Brightness{Duty: 2, Current: 2}},
-	{1, display.Brightness{Duty: 3, Current: 2}},
-	{2, display.Brightness{Duty: 4, Current: 2}},
-	{4, display.Brightness{Duty: 4, Current: 4}},
-	{8, display.Brightness{Duty: 6, Current: 4}},
-	{15, display.Brightness{Duty: 10, Current: 4}},
-	{50, display.Brightness{Duty: 12, Current: 6}},
-	{150, display.Brightness{Duty: 15, Current: 6}},
-	{500, display.Brightness{Duty: 15, Current: 8}},
+	{0.3, display.Brightness{Duty: 2, Current: 2}},
+	{0.4, display.Brightness{Duty: 3, Current: 2}},
+	{0.5, display.Brightness{Duty: 4, Current: 2}},
+	{0.6, display.Brightness{Duty: 4, Current: 4}},
+	{0.8, display.Brightness{Duty: 6, Current: 4}},
+	{1.0, display.Brightness{Duty: 10, Current: 4}},
+	{1.2, display.Brightness{Duty: 12, Current: 6}},
+	{50, display.Brightness{Duty: 15, Current: 6}},
+	{200, display.Brightness{Duty: 15, Current: 8}},
 }
 
 const (
@@ -66,46 +66,57 @@ func readFloat(path string) (float64, error) {
 
 type Controller struct {
 	started   bool
-	step      int
-	candidate int
+	current   state
+	candidate state
 	agreed    int
+}
+
+type state struct {
+	step int
+	off  bool
 }
 
 // Update takes one reading per second and returns the brightness. offset
 // shifts the result by whole steps of Curve; below offBelowLux the display is
 // off, 0 means never.
 func (c *Controller) Update(lux, offBelowLux float64, offset int) display.Brightness {
-	want := wantedStep(c.step, lux, offBelowLux)
+	want := wanted(c.current, lux, offBelowLux)
 	if want != c.candidate {
 		c.candidate, c.agreed = want, 0
 	}
 	c.agreed++
 	if c.agreed >= settleReadings || !c.started {
-		c.step, c.started = want, true
+		c.current, c.started = want, true
 	}
-	if c.step < 0 {
+	if c.current.off {
 		return display.Off
 	}
-	return Curve[min(max(c.step+offset, 0), len(Curve)-1)].Brightness
+	return c.Lit(offset)
 }
 
-// wantedStep is the step for lux, or -1 for off, with hysteresis around the
-// current step.
-func wantedStep(current int, lux, offBelowLux float64) int {
-	want := max(current, 0)
+// Lit is the brightness for the light level, also while it is below the off
+// threshold.
+func (c *Controller) Lit(offset int) display.Brightness {
+	return Curve[min(max(c.current.step+offset, 0), len(Curve)-1)].Brightness
+}
+
+// wanted is the step for lux, with hysteresis around the current state.
+func wanted(current state, lux, offBelowLux float64) state {
+	want := current.step
 	for want+1 < len(Curve) && lux >= Curve[want+1].MinLux*hysteresis {
 		want++
 	}
 	for want > 0 && lux < Curve[want].MinLux/hysteresis {
 		want--
 	}
-	if offBelowLux > 0 && lux < offBelowLux*hysteresis && (current < 0 || lux < offBelowLux) {
-		return -1
-	}
-	return want
+	off := offBelowLux > 0 && lux < offBelowLux*hysteresis && (current.off || lux < offBelowLux)
+	return state{want, off}
 }
 
 // Step is the current step of Curve, or -1 while the display is off.
 func (c *Controller) Step() int {
-	return c.step
+	if c.current.off {
+		return -1
+	}
+	return c.current.step
 }

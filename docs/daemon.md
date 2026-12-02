@@ -100,7 +100,7 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `time_zone` | string | `""` | IANA zone name, for example `"Europe/Amsterdam"`. Empty uses the zone of the location, and without a location the system zone, `/etc/localtime` |
 | `time_server` | string | `""` | host name or address of an NTP server. Empty uses the server from DHCP if there is one, otherwise `pool.ntp.org` |
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
-| `display_off_below_lux` | number | `0` | turns the display off below this light level in lux; 0 never does |
+| `display_off_below_lux` | number | `0.5` | turns the display off below this light level in lux; 0 never does |
 | `volume` | integer | `5` | alarm and button sound volume, 1 to 10, see [Volume](daemon-internals.md#volume) |
 | `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
 | `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
@@ -215,7 +215,11 @@ What the login does and does not cover:
 
 Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)). For 3 s after a button press they show a message: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM. Set mode and the reset countdown take precedence over it.
 
-The brightness follows the light sensor along a fixed curve (see [Brightness](daemon-internals.md#brightness)), shifted by `brightness_offset`; with `display_off_below_lux` set, the display turns off in the dark.
+The brightness follows the light sensor along a fixed curve (see [Brightness](daemon-internals.md#brightness)), shifted by `brightness_offset`.
+
+In the dark the display turns off. A tap on the clock or a button press shows it for 10 s. It also shows while an alarm rings, in set mode and during the reset countdown, but not while an alarm is snoozed.
+
+The display turns off below 0.5 lux by default. Set `display_off_below_lux` to 0 to keep it on. A settings file from an older version of `clockd` keeps the value it has, usually 0; change it on the Settings page.
 
 ## Buttons
 

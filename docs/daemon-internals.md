@@ -402,30 +402,54 @@ time synced with pool.ntp.org: offset -4h18m29.47121s, round trip 7.696ms, clock
 | Step | From lux | Duty | Current | Brightness byte |
 |------|----------|------|---------|-----------------|
 | 0 | 0 | 1/16 | 2/8 | `89` |
-| 1 | 0.5 | 2/16 | 2/8 | `49` |
-| 2 | 1 | 3/16 | 2/8 | `c9` |
-| 3 | 2 | 4/16 | 2/8 | `29` |
-| 4 | 4 | 4/16 | 4/8 | `2d` |
-| 5 | 8 | 6/16 | 4/8 | `6d` |
-| 6 | 15 | 10/16 | 4/8 | `5d` |
-| 7 | 50 | 12/16 | 6/8 | `3b` |
-| 8 | 150 | 15/16 | 6/8 | `fb` |
-| 9 | 500 | 15/16 | 8/8 | `ff` |
+| 1 | 0.3 | 2/16 | 2/8 | `49` |
+| 2 | 0.4 | 3/16 | 2/8 | `c9` |
+| 3 | 0.5 | 4/16 | 2/8 | `29` |
+| 4 | 0.6 | 4/16 | 4/8 | `2d` |
+| 5 | 0.8 | 6/16 | 4/8 | `6d` |
+| 6 | 1.0 | 10/16 | 4/8 | `5d` |
+| 7 | 1.2 | 12/16 | 6/8 | `3b` |
+| 8 | 50 | 15/16 | 6/8 | `fb` |
+| 9 | 200 | 15/16 | 8/8 | `ff` |
 
-The curve is anchored on the measurements in [hardware.md](hardware.md): `5d`, the stock brightness, for room light (217 raw at scale 0.1, ~22 lux, from the light sensor table), `89` ("very dim" in the display section) for a dark room, and `ff` ("clearly brighter") for bright light. The steps in between are ordered by duty x current; whether each one looks brighter than the one before was not checked.
+The curve is based on readings in one room. The light sensor table in [hardware.md](hardware.md#light-and-proximity-sensor-stk3311) has the raw values.
 
-- A step changes only when the level is 25 % past the boundary, so the display does not flicker between two steps.
-- A new step is applied after three readings in a row agree on it. So the display follows a change of light within 3 s, and one or two odd readings, such as a hand passing over the sensor, do not change it.
+| Light | Reading | What was chosen |
+|-------|---------|-----------------|
+| room light, curtains closed, lamps on | 2.0 lux (1.3 to 2.5 lux over an afternoon) | `3b` by eye, so step 7 |
+| a dim room with some light | 0.5 lux | `89`, the dimmest step, was still readable |
+| a dark room at night | 0 to 0.1 lux | display off |
+| bright light | not measured with this curve | `ff`, "clearly brighter" in the display section; where steps 8 and 9 start was not checked by eye (?) |
+
+An earlier curve put the stock brightness `5d` at ~22 lux, a reading from a brighter room. With it the display was too dim in the room light above. The steps in between are ordered by duty x current. Whether each one looks brighter than the one before was not checked.
+
+How the step is chosen:
+
+- The light has to pass a boundary by 25 % before the step changes. A reading that wobbles by one count therefore does not make the display flicker.
+- Three readings in a row must agree on a new step. The display follows a change of light within 3 s, and a hand passing over the sensor does not change it.
 - `brightness_offset` moves the result up or down by whole steps, limited to steps 0 and 9.
-- With `display_off_below_lux` set, the display turns off (brightness byte `01`) below that level and back on once the level is 25 % above it.
 
-The display's own light changes the reading by at most one count (see [hardware.md](hardware.md#light-and-proximity-sensor-stk3311)), so the brightness does not feed back into it.
+Between 0.3 and 0.5 lux the boundaries are only about one count apart, so noise of two counts could still switch steps there. With the default `display_off_below_lux` the display is off at those levels anyway.
 
 Each change of brightness is logged:
 
 ```
-brightness duty 4/16 current 4/8 (light 6.7 lux, step 4, offset 0)
+brightness duty 4/16 current 4/8 (light 0.7 lux, step 4, offset 0)
 ```
+
+### Display off in the dark
+
+Below `display_off_below_lux` (0.5 lux by default) the display is off (brightness byte `01`). It comes back on once the light is 25 % above that level. The sensor counts in steps of 0.1 lux, so with 0.5 the display goes off at 0.4 lux and comes back at 0.7 lux.
+
+Even below that level the display shows, at the step for the current light shifted by `brightness_offset`:
+
+- for 10 s after the last tap or button event (a press or a release); in the dark that is step 0
+- while an alarm rings and is not snoozed
+- in set mode and during the reset countdown
+
+The login code shows at step 9 either way. When the light sensor cannot be read while the display is off, the display comes back on at the last step, so a sensor fault does not leave it dark.
+
+The display's own light changes the reading by at most one count (see [hardware.md](hardware.md#light-and-proximity-sensor-stk3311)). In the dark the reading was 0 to 0.1 lux with the display on at step 0. One more count gives at most 0.2 lux, well below 0.5 lux, so waking the display in the dark does not keep it on. Near the threshold the extra count can matter (?): at 0.6 lux a tap might bring the display on for good, and at 0.4 lux a lit display might stay on. This is worked out from the one-count figure, which was measured with every segment at full brightness, and was not observed.
 
 ## Audio
 

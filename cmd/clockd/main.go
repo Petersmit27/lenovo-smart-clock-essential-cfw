@@ -216,6 +216,8 @@ func main() {
 					log.Printf("brightness %s (light %.1f lux, step %d, offset %d)", b, lux, dimmer.Step(), c.s.BrightnessOffset)
 					level = b
 				}
+			} else if level == display.Off {
+				level = dimmer.Lit(c.s.BrightnessOffset)
 			}
 		}
 		if everySecond {
@@ -245,6 +247,9 @@ func main() {
 		}
 
 		frame, bright := c.frame(now, valid, muted), level
+		if bright == display.Off && c.lit(now) {
+			bright = dimmer.Lit(c.s.BrightnessOffset)
+		}
 		code, showing := ui.login.showing(now, c.busy(), setup)
 		if showing {
 			bright = codeFrame(&frame, code)
@@ -264,6 +269,7 @@ func main() {
 			wakes++
 		case ev := <-keys:
 			debugf("key %s down=%t", ev.Key, ev.Down)
+			c.wakeUntil = ev.Received.Add(wakeTime)
 			if ev.Key == buttons.Mute {
 				muted = ev.Down
 				log.Printf("mute switch %s", onOff(muted))
@@ -274,6 +280,7 @@ func main() {
 			}
 		case t := <-taps:
 			log.Printf("tap")
+			c.wakeUntil = t.Add(wakeTime)
 			c.tap(t)
 		case r := <-weatherResults:
 			c.weatherResult(r)

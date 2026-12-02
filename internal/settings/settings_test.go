@@ -85,9 +85,9 @@ func TestApply(t *testing.T) {
 	if values["volume"] != "5" || values["wake_light"] != "false" || values["time_zone"] != "" || values["last_alarm"] != "" || values["developer_access"] != "false" {
 		t.Fatalf("%v", values)
 	}
-	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"], values["developer_access"] = " Europe/Amsterdam ", "3", "0.5", "on", "on"
+	values["time_zone"], values["volume"], values["display_off_below_lux"], values["wake_light"], values["developer_access"] = " Europe/Amsterdam ", "3", "1.5", "on", "on"
 	changed, problems := Apply(s, values)
-	if problems != nil || changed.Zone.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 0.5 ||
+	if problems != nil || changed.Zone.String() != "Europe/Amsterdam" || changed.Volume != 3 || changed.DisplayOffBelowLux != 1.5 ||
 		!changed.WakeLight || !changed.DeveloperAccess || !changed.LastAlarm.Equal(s.LastAlarm) || len(changed.Alarms) != 3 {
 		t.Errorf("%+v %v", changed, problems)
 	}

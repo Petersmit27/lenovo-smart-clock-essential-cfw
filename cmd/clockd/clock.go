@@ -18,6 +18,7 @@ import (
 const (
 	nightLightPath = "/sys/class/leds/night_light/brightness"
 	messageTime    = 3 * time.Second
+	wakeTime       = 10 * time.Second
 	rampUp         = 30 * time.Second
 	pulsePeriod    = 3 * time.Second
 )
@@ -41,6 +42,7 @@ type alarmClock struct {
 	set          *setMode
 	message      display.Frame
 	messageUntil time.Time
+	wakeUntil    time.Time
 	resetLeft    time.Duration
 	lightOn      bool
 	lightLevel   int
@@ -172,6 +174,11 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 
 // busy: the digits are in use by the person at the clock.
 func (c *alarmClock) busy() bool { return c.set != nil || c.resetLeft > 0 }
+
+// lit: the display shows even when it is off because of the light level.
+func (c *alarmClock) lit(now time.Time) bool {
+	return now.Before(c.wakeUntil) || c.busy() || c.ring != nil && !c.ring.snoozed()
+}
 
 func (c *alarmClock) show(f display.Frame, now time.Time) {
 	c.message, c.messageUntil = f, now.Add(messageTime)
