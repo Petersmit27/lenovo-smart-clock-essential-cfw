@@ -90,6 +90,42 @@ From Linux, `fw_printenv` reads U-Boot's environment (for example `fw_printenv f
 
 Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust. With [clockd](daemon.md#developer-access) installed, both are closed unless its developer access setting is on. adb over USB stays open.
 
+## USB backends
+
+`cmd/unlock` has one USB backend per system, picked at build time. The commands, the polling and the protocol are the same on all three. Only the Linux backend is verified against a clock. When the device is on the bus but cannot be opened for 1.5 s, every backend stops with a hint for its system.
+
+### Linux: usbfs
+
+The tool talks to the kernel's USB device files under `/dev/bus/usb` directly (`cmd/unlock/usbfs_linux.go`). Install the udev rule from the [Cable](#cable) section. This is the path that was verified with `status`, `dump` and `unlock` on the research clock.
+
+### macOS: libusb
+
+The tool loads `libusb-1.0.dylib` at run time through [purego](https://github.com/ebitengine/purego), without cgo (`cmd/unlock/usb_libusb.go`). It looks in `/opt/homebrew/lib` (Apple Silicon), then `/usr/local/lib` (Intel), then the normal library search path. Install it with:
+
+```
+brew install libusb
+```
+
+Without the library the tool stops at once and names this step. Build and run the tool as on Linux.
+
+Verified: the macOS binaries cross-compile from Linux for arm64 and amd64 and pass `go vet`. Nothing was run on a Mac yet. Open: whether libusb opens the burn-mode device on macOS without a codeless kext or a permission prompt (?).
+
+Testing on Linux: `go build -tags libusb -o build/unlock ./cmd/unlock` builds the same code against the system's `libusb-1.0.so.0`, so the libusb path can be tried with the cable on Linux. Run without a clock, that build loaded the library, polled the bus for the wait time and ended with the same `no burn-mode device` message as the usbfs build.
+
+### Windows: WinUSB
+
+The tool talks to the clock through WinUSB, a driver that ships with Windows, and finds the clock by its hardware ID `USB\VID_1B8E&PID_C003` (`cmd/unlock/usb_windows.go`). Nothing ships next to the binary. It builds for 64-bit Windows only (amd64 and arm64):
+
+```
+go build -o build\unlock.exe .\cmd\unlock
+```
+
+Bind WinUSB to the clock once with [Zadig](https://zadig.akeo.ie/): Device, Create New Device, VID `1B8E`, PID `C003`, driver WinUSB, Install. The device is created by hand because the burn-mode device is on the bus for about 2 s, too short to pick it from Zadig's list. The tool then reads the interface GUID that Zadig's driver writes into the device's registry key; that it does so is taken from libwdi's INF template, not measured (?).
+
+After unlocking, `adb shell` needs a driver for the clock's adb interface (`18d1:4e26`) as well, a different device from the burn-mode one. Whether Windows installs one by itself, or Google's USB driver has to be added, is not tested (?).
+
+Verified: the Windows binaries cross-compile from Linux for amd64 and arm64 and pass `go vet`. Nothing was run on Windows yet, the Zadig steps included. Open: whether Windows binds WinUSB fast enough to catch the 2 s window (?), and whether Windows gets a working adb driver for the booted clock (?).
+
 ## adb quirks
 
 The stock adbd is old:

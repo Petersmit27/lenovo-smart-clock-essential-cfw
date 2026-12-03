@@ -21,6 +21,11 @@ const (
 	bulkIn    = 0x81
 )
 
+var (
+	errNoDevice = errors.New("no burn-mode device")
+	errNoUSB    = errors.New("cannot use USB")
+)
+
 type burnMode struct {
 	dev *usbDevice
 }
@@ -29,23 +34,25 @@ func waitForBurnMode(timeout time.Duration) (*burnMode, error) {
 	deadline := time.Now().Add(timeout)
 	var deniedSince time.Time
 	for time.Now().Before(deadline) {
-		if path, ok := findDevice(burnVendor, burnProduct); ok {
-			dev, err := openDevice(path)
-			// udev applies the rule's permissions a moment after the device appears.
-			if errors.Is(err, os.ErrPermission) {
-				if deniedSince.IsZero() {
-					deniedSince = time.Now()
-				} else if time.Since(deniedSince) > 1500*time.Millisecond {
-					return nil, fmt.Errorf("no permission to open %s; add the udev rule from the README", path)
-				}
+		dev, err := openBurnDevice(burnVendor, burnProduct)
+		if errors.Is(err, errNoUSB) {
+			return nil, err
+		}
+		// udev applies the rule's permissions a moment after the device appears,
+		// and Windows may still be installing the driver.
+		if errors.Is(err, os.ErrPermission) {
+			if deniedSince.IsZero() {
+				deniedSince = time.Now()
+			} else if time.Since(deniedSince) > 1500*time.Millisecond {
+				return nil, err
 			}
-			if err == nil {
-				b := &burnMode{dev: dev}
-				if _, err := b.identify(); err == nil {
-					return b, nil
-				}
-				dev.Close()
+		}
+		if err == nil {
+			b := &burnMode{dev: dev}
+			if _, err := b.identify(); err == nil {
+				return b, nil
 			}
+			dev.Close()
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

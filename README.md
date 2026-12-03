@@ -72,7 +72,7 @@ You need a USB-A to USB-C cable (or USB A-to-A), a Linux computer with [Go](http
 4. Run `build/unlock unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
 5. When the clock has booted, `adb shell` gives a root shell.
 
-`build/unlock lock` reverts it, and `build/unlock status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool only runs on Linux, because it talks to the kernel's USB device files directly.
+`build/unlock lock` reverts it, and `build/unlock status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. It also builds for macOS and Windows, but those two are not tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there.
 
 ### Back up the flash
 
