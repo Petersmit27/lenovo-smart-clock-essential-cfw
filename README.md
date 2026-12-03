@@ -1,6 +1,6 @@
 # Lenovo Smart Clock Essential custom firmware
 
-Custom firmware for the Lenovo Smart Clock Essential (model CD-4N341Y, codename `luna`): the clock without Google, and a guide to tinkering with its hardware.
+Custom firmware that runs the Lenovo Smart Clock Essential without Google services, and a guide to tinkering with its hardware. Built for model CD-4N341Y (codename `luna`).
 
 <img src="docs/media/web-ui-demo.avif" width="840" alt="Logging in to the web UI and changing settings, next to the clock">
 
