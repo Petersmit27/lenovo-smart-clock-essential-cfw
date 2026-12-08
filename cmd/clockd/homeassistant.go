@@ -11,6 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +33,12 @@ const (
 	signalEvery       = time.Minute
 	signalChange      = 3
 	syncedFor         = 3 * time.Hour
+	maxStateText      = 255
 )
+
+var commandEvery = 50 * time.Millisecond
+
+var repeatOptions = []string{"once", "weekdays", "weekend", "daily", "custom"}
 
 var (
 	illuminance  = &esphome.Sensor{ID: "illuminance", Name: "Illuminance", Unit: "lx", DeviceClass: "illuminance", Decimals: 1, StateClass: esphome.StateClassMeasurement}
@@ -66,14 +74,53 @@ type homeAssistant struct {
 	lightSent  time.Time
 	signal     int
 	signalRead time.Time
+
+	// apply passes a change to the main loop, as the web UI does.
+	apply      func(request) []string
+	cmdMu      sync.Mutex
+	lastCmd    time.Time
+	nightLight *esphome.Light
+	numbers    []*esphome.Number
+	selects    []*esphome.Select
+	warning    *esphome.TextSensor
+	slots      []alarmSlot
+	pushed     controlStates
+}
+
+type controlStates struct {
+	s       settings.Settings
+	lightOn bool
+	warning string
+}
+
+// alarmSlot is the entities of one alarm slot. Their names are numbered,
+// so a slot keeps its entities in Home Assistant.
+type alarmSlot struct {
+	time   *esphome.Time
+	on     *esphome.Switch
+	repeat *esphome.Select
 }
 
 type homeAssistantFile struct {
 	Key string `json:"noise_psk"`
 }
 
-func loadHomeAssistant(path, addr string, device esphome.Device) *homeAssistant {
-	h := &homeAssistant{path: path, addr: addr, device: device, server: esphome.New(device, entities...)}
+func loadHomeAssistant(path, addr string, device esphome.Device, slots int, apply func(request) []string) *homeAssistant {
+	h := &homeAssistant{path: path, addr: addr, device: device, apply: apply}
+	h.nightLight = &esphome.Light{ID: "night_light", Name: "Night light", Set: h.setNightLight}
+	h.numbers = []*esphome.Number{
+		h.settingNumber("brightness_offset", "Brightness offset", "", settings.MinBrightnessOffset, settings.MaxBrightnessOffset, 1),
+		h.settingNumber("display_off_below_lux", "Display off below", "lx", 0, settings.MaxDisplayOffBelowLux, 0.1),
+		h.settingNumber("volume", "Volume", "", settings.MinVolume, settings.MaxVolume, 1),
+	}
+	h.selects = []*esphome.Select{
+		h.settingSelect("time_format", "Time format", settings.TimeFormats),
+		h.settingSelect("temperature_unit", "Temperature unit", settings.TemperatureUnits),
+		h.settingSelect("weather_alerts", "Weather alerts", settings.WeatherAlerts),
+	}
+	h.warning = &esphome.TextSensor{ID: "weather_warning", Name: "Weather warning"}
+	h.resize(slots)
+	h.server = esphome.New(device, h.entities()...)
 	h.server.Debugf = debugf
 	h.server.OnKey = h.provisioned
 	data, err := os.ReadFile(path)
@@ -247,6 +294,186 @@ func (h *homeAssistant) updateSignal(now time.Time, read func() (int, bool)) {
 }
 
 func abs(n int) int { return max(n, -n) }
+
+func (h *homeAssistant) entities() []esphome.Entity {
+	list := append(slices.Clone(entities), h.nightLight)
+	for _, n := range h.numbers {
+		list = append(list, n)
+	}
+	for _, s := range h.selects {
+		list = append(list, s)
+	}
+	list = append(list, h.warning)
+	for _, s := range h.slots {
+		list = append(list, s.time, s.on, s.repeat)
+	}
+	return list
+}
+
+// resize keeps the entities of the slots that stay, so that their pointers,
+// and with them the server's list, stay the same.
+func (h *homeAssistant) resize(slots int) {
+	for n := len(h.slots); n < slots; n++ {
+		h.slots = append(h.slots, alarmSlot{
+			time:   &esphome.Time{ID: fmt.Sprintf("alarm_%d_time", n+1), Name: fmt.Sprintf("Alarm %d time", n+1), Set: h.setAlarmTime(n)},
+			on:     &esphome.Switch{ID: fmt.Sprintf("alarm_%d", n+1), Name: fmt.Sprintf("Alarm %d", n+1), Set: h.setAlarmOn(n)},
+			repeat: &esphome.Select{ID: fmt.Sprintf("alarm_%d_repeat", n+1), Name: fmt.Sprintf("Alarm %d repeat", n+1), Options: repeatOptions, Set: h.setAlarmRepeat(n)},
+		})
+	}
+	h.slots = h.slots[:slots]
+}
+
+// setControls sends the state of every control, from the main loop each
+// round: whatever changed a setting, the web UI, the buttons, the file or
+// Home Assistant itself, Home Assistant gets the result. Only a round with
+// a change does the work. A changed number of alarm slots changes the
+// entities.
+func (h *homeAssistant) setControls(s settings.Settings, lightOn bool, warning string) {
+	// The buttons and a ringing alarm change c.s.Alarms in place.
+	s.Alarms = slices.Clone(s.Alarms)
+	now := controlStates{s, lightOn, warning}
+	if reflect.DeepEqual(now, h.pushed) {
+		return
+	}
+	h.pushed = now
+	if len(s.Alarms) != len(h.slots) {
+		h.resize(len(s.Alarms))
+		h.server.SetEntities(h.entities()...)
+		log.Printf("home assistant: %d alarm slots, Home Assistant reconnects to list them", len(s.Alarms))
+	}
+	h.server.SetLight(h.nightLight, lightOn, float32(s.NightLightLevel)/settings.MaxNightLightLevel)
+	values := settings.Values(s)
+	for _, n := range h.numbers {
+		v, _ := strconv.ParseFloat(values[n.ID], 32)
+		h.server.SetNumber(n, float32(v))
+	}
+	for _, sel := range h.selects {
+		h.server.SetSelect(sel, values[sel.ID])
+	}
+	h.server.SetText(h.warning, warning)
+	for n, a := range s.Alarms {
+		slot := h.slots[n]
+		h.server.SetTime(slot.time, a.Time.Hour(), a.Time.Minute())
+		h.server.SetSwitch(slot.on, a.Enabled)
+		h.server.SetSelect(slot.repeat, repeatOption(a.Repeat))
+	}
+}
+
+// repeatOption names a repeat rule; a set of days that is none of the rules
+// is custom.
+func repeatOption(d settings.Days) string {
+	name, _ := d.MarshalText()
+	if slices.Contains(repeatOptions, string(name)) {
+		return string(name)
+	}
+	return "custom"
+}
+
+// command passes a change from Home Assistant to the main loop, which checks
+// it like a form from the web UI. A refused change changes nothing, so Home
+// Assistant, which waits for the clock's state, keeps showing the real one.
+// Commands are taken at most every 50 ms, so a client that floods them
+// cannot keep the main loop busy.
+func (h *homeAssistant) command(what string, r request) {
+	h.cmdMu.Lock()
+	defer h.cmdMu.Unlock()
+	time.Sleep(time.Until(h.lastCmd.Add(commandEvery)))
+	h.lastCmd = time.Now()
+	r.homeAssistant = true
+	if problems := h.apply(r); problems != nil {
+		log.Printf("home assistant: %s refused: %s", what, strings.Join(problems, "; "))
+		return
+	}
+	log.Printf("home assistant: %s", what)
+}
+
+func changeSetting(key, value string) func(settings.Settings) (settings.Settings, []string) {
+	return func(s settings.Settings) (settings.Settings, []string) {
+		return settings.Apply(s, map[string]string{key: value})
+	}
+}
+
+func (h *homeAssistant) settingNumber(key, name, unit string, lowest, highest, step float32) *esphome.Number {
+	n := &esphome.Number{ID: key, Name: name, Unit: unit, Min: lowest, Max: highest, Step: step, Config: true}
+	n.Set = func(v float32) {
+		value := strconv.FormatFloat(float64(v), 'g', -1, 32)
+		h.command(key+" "+value, request{change: changeSetting(key, value)})
+	}
+	return n
+}
+
+func (h *homeAssistant) settingSelect(key, name string, options []string) *esphome.Select {
+	s := &esphome.Select{ID: key, Name: name, Options: options, Config: true}
+	s.Set = func(option string) { h.command(key+" "+option, request{change: changeSetting(key, option)}) }
+	return s
+}
+
+// setNightLight is the play button's night light: on and off switch it,
+// and the brightness is night_light_level.
+func (h *homeAssistant) setNightLight(on *bool, brightness *float32) {
+	var r request
+	what := "night light"
+	if brightness != nil {
+		level := strconv.FormatFloat(math.Round(float64(*brightness)*settings.MaxNightLightLevel), 'g', -1, 64)
+		r.change = changeSetting("night_light_level", level)
+		what += " level " + level
+	}
+	if on != nil {
+		r.nightLight = on
+		what += " " + onOff(*on)
+	}
+	if r.change != nil || r.nightLight != nil {
+		h.command(what, r)
+	}
+}
+
+// changeAlarm changes slot n, which may have gone since Home Assistant
+// listed it.
+func changeAlarm(n int, edit func(*settings.Alarm) error) func(settings.Settings) (settings.Settings, []string) {
+	return func(s settings.Settings) (settings.Settings, []string) {
+		if n >= len(s.Alarms) {
+			return s, []string{fmt.Sprintf("there is no alarm %d", n+1)}
+		}
+		s.Alarms = slices.Clone(s.Alarms)
+		if err := edit(&s.Alarms[n]); err != nil {
+			return s, []string{err.Error()}
+		}
+		return s, nil
+	}
+}
+
+// setAlarmTime checks the time as the alarms page does, as HH:MM, so an
+// hour of 24 or more is refused.
+func (h *homeAssistant) setAlarmTime(n int) func(hour, minute uint64) {
+	return func(hour, minute uint64) {
+		hhmm := fmt.Sprintf("%02d:%02d", hour, minute)
+		h.command(fmt.Sprintf("alarm %d time %s", n+1, hhmm), request{change: changeAlarm(n, func(a *settings.Alarm) error {
+			return a.Time.UnmarshalText([]byte(hhmm))
+		})})
+	}
+}
+
+func (h *homeAssistant) setAlarmOn(n int) func(on bool) {
+	return func(on bool) {
+		h.command(fmt.Sprintf("alarm %d %s", n+1, onOff(on)), request{change: changeAlarm(n, func(a *settings.Alarm) error {
+			a.Enabled = on
+			return nil
+		})})
+	}
+}
+
+// setAlarmRepeat takes the named rules. Custom sets of weekdays are made in
+// the web UI, so choosing custom changes nothing.
+func (h *homeAssistant) setAlarmRepeat(n int) func(option string) {
+	return func(option string) {
+		h.command(fmt.Sprintf("alarm %d repeat %s", n+1, option), request{change: changeAlarm(n, func(a *settings.Alarm) error {
+			if option == "custom" {
+				return errors.New("custom weekdays are set on the alarms page of the web UI")
+			}
+			return a.Repeat.UnmarshalText([]byte(option))
+		})})
+	}
+}
 
 type homeAssistantView struct {
 	Paired  bool

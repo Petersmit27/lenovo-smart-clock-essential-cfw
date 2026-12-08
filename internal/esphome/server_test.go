@@ -498,3 +498,94 @@ func TestEventsAndBinarySensors(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsOnlyWithTheKey(t *testing.T) {
+	got := make(chan bool, 4)
+	alarm := &Switch{ID: "alarm_1", Name: "Alarm 1", Set: func(on bool) { got <- on }}
+	s := New(testDevice, testLight, alarm)
+	if err := s.Listen("127.0.0.1:0", nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	addr := s.listener.Addr().String()
+	var on encoder
+	on.fixed32(1, key(alarm))
+	on.bool(2, true)
+
+	plain := dial(t, addr)
+	plain.hello()
+	plain.send(typeSwitchCommand, on)
+	zero := dial(t, addr)
+	if reason := zero.handshake(make([]byte, 32)); reason != "" {
+		t.Fatal(reason)
+	}
+	zero.hello()
+	zero.send(typeSwitchCommand, on)
+	for _, c := range []*client{plain, zero} {
+		c.send(typePingRequest, nil)
+		c.expect(typePingResponse)
+	}
+	if len(got) != 0 {
+		t.Error("a command was taken while pairing")
+	}
+
+	psk := bytes.Repeat([]byte{5}, 32)
+	s.Listen(addr, psk)
+	c := dial(t, addr)
+	if reason := c.handshake(psk); reason != "" {
+		t.Fatal(reason)
+	}
+	c.hello()
+	c.send(typeSwitchCommand, on)
+	var other encoder
+	other.fixed32(1, key(testLight))
+	other.bool(2, true)
+	c.send(typeSwitchCommand, other)
+	c.send(typeNumberCommand, on)
+	c.send(typePingRequest, nil)
+	c.expect(typePingResponse)
+	if len(got) != 1 || !<-got {
+		t.Error("the command was not taken once in the paired session")
+	}
+	c.send(typeSwitchCommand, []byte{0x0d, 1})
+	if !c.closed() {
+		t.Error("a malformed command was taken")
+	}
+}
+
+func TestSetEntities(t *testing.T) {
+	first := &Switch{ID: "alarm_1", Name: "Alarm 1"}
+	second := &Switch{ID: "alarm_2", Name: "Alarm 2"}
+	s := New(testDevice, first, second)
+	if err := s.Listen("127.0.0.1:0", nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	addr := s.listener.Addr().String()
+	s.SetSwitch(second, true)
+	c := dial(t, addr)
+	c.hello()
+	s.SetEntities(first, second)
+	c.send(typePingRequest, nil)
+	c.expect(typePingResponse)
+
+	s.SetEntities(first)
+	c.expect(typeDisconnectRequest)
+	if !c.closed() {
+		t.Error("the session outlived the change of entities")
+	}
+	c = dial(t, addr)
+	c.hello()
+	c.send(typeListEntitiesRequest, nil)
+	if f := c.expect(typeListEntitiesSwitch); string(f[1].bytes) != "alarm_1" {
+		t.Errorf("%+v", f)
+	}
+	c.expect(typeListEntitiesDone)
+	s.SetSwitch(first, false)
+	c.send(typeSubscribeStatesRequest, nil)
+	c.expect(typeSwitchState)
+	c.send(typePingRequest, nil)
+	if kind, f := c.receive(); kind != typePingResponse {
+		t.Errorf("message %d %+v, want only the state of alarm_1", kind, f)
+	}
+}

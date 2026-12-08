@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ func freeAddr(t *testing.T) string {
 func newTestHomeAssistant(t *testing.T) (*homeAssistant, string, string) {
 	t.Helper()
 	path, addr := filepath.Join(t.TempDir(), "homeassistant.json"), freeAddr(t)
-	h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"))
+	h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil)
 	t.Cleanup(h.server.Close)
 	return h, path, addr
 }
@@ -106,7 +107,7 @@ func TestPairingWindow(t *testing.T) {
 	}
 
 	h.server.Close()
-	again := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"))
+	again := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil)
 	t.Cleanup(again.server.Close)
 	if !again.view().Paired || !bytes.Equal(again.key, key) || !portOpen(addr) {
 		t.Error("the key was not loaded at start")
@@ -122,7 +123,7 @@ func TestBadKeyFile(t *testing.T) {
 	for _, bad := range []string{`{"noise_psk": "c2hvcnQ="}`, "", "{", `{"noise_psk": "!!"}`} {
 		path, addr := filepath.Join(t.TempDir(), "homeassistant.json"), freeAddr(t)
 		os.WriteFile(path, []byte(bad), 0o600)
-		h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", ""))
+		h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", ""), 3, nil)
 		t.Cleanup(h.server.Close)
 		if h.view().Paired || portOpen(addr) {
 			t.Errorf("%q counts as paired", bad)
@@ -202,6 +203,13 @@ type apiMessage struct {
 // window, subscribed to the states.
 func plainClient(t *testing.T, h *homeAssistant, addr string) func() apiMessage {
 	t.Helper()
+	read, _ := plainSession(t, h, addr)
+	return read
+}
+
+// plainSession also sends a message.
+func plainSession(t *testing.T, h *homeAssistant, addr string) (func() apiMessage, func(kind byte, body string)) {
+	t.Helper()
 	if err := h.pair(time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +236,7 @@ func plainClient(t *testing.T, h *homeAssistant, addr string) func() apiMessage 
 	if m := read(); m.kind != 2 {
 		t.Fatalf("hello answered with %d", m.kind)
 	}
-	return read
+	return read, func(kind byte, body string) { nc.Write(append([]byte{0, byte(len(body)), kind}, body...)) }
 }
 
 func entityKey(id string) string {
@@ -307,5 +315,178 @@ func TestAlarmEvents(t *testing.T) {
 	c.tick(at.Add(24*time.Hour+15*time.Minute), true)
 	if want := []string{"ringing", "snoozed", "ringing", "dismissed", "ringing", "timeout"}; !slices.Equal(events, want) {
 		t.Errorf("%v, want %v", events, want)
+	}
+}
+
+func floatBody(id string, v float32) string {
+	return entityKey(id) + "\x15" + string(binary.LittleEndian.AppendUint32(nil, math.Float32bits(v)))
+}
+
+func stringBody(id, s string) string {
+	return entityKey(id) + "\x12" + string(rune(len(s))) + s
+}
+
+// TestControls runs the main loop's part: Home Assistant's commands and the
+// web UI's forms go through the same requests, and every change comes back
+// to Home Assistant as a state.
+func TestControls(t *testing.T) {
+	old := commandEvery
+	commandEvery = 0
+	t.Cleanup(func() { commandEvery = old })
+	h, _, addr := newTestHomeAssistant(t)
+	ui := &webUI{requests: make(chan request)}
+	h.apply = ui.apply
+	writes := 0
+	c := &alarmClock{s: settings.Defaults(), save: func() error { writes++; return nil }}
+	now := time.Now()
+	h.setControls(c.s, false, "none")
+	loop := make(chan struct{})
+	go func() {
+		defer close(loop)
+		for r := range ui.requests {
+			problems := c.change(r, now)
+			h.setControls(c.s, c.lightOn, "none")
+			r.done <- problems
+		}
+	}()
+	read, send := plainSession(t, h, addr)
+	states := map[string]bool{}
+	for len(states) < 3+3+1+1+3*3 {
+		states[read().body] = true
+	}
+	for _, want := range []string{floatBody("volume", 5), floatBody("display_off_below_lux", 0.5), entityKey("brightness_offset"),
+		stringBody("time_format", "24h"), stringBody("weather_alerts", "auto"), stringBody("weather_warning", "none"),
+		entityKey("alarm_2_time") + "\x18\x07", entityKey("alarm_3"), stringBody("alarm_1_repeat", "once"),
+		floatBody("night_light", 64.0/255)[:5] + "\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"} {
+		if !states[want] {
+			t.Errorf("no state % x", want)
+		}
+	}
+	nothingMore := func(step string) {
+		t.Helper()
+		send(7, "")
+		if m := read(); m.kind != 8 {
+			t.Errorf("%s: message %d % x, want no state", step, m.kind, m.body)
+		}
+	}
+
+	send(51, floatBody("volume", 3))
+	nothingMore("a command over plaintext while pairing")
+	volume, offLux, timeFormat, slot := h.numbers[2], h.numbers[1], h.selects[0], h.slots[1]
+	for _, v := range []float32{11, 0, 7.5, float32(math.NaN()), float32(math.Inf(1)), 1e30} {
+		volume.Set(v)
+	}
+	offLux.Set(-0.1)
+	offLux.Set(settings.MaxDisplayOffBelowLux + 1)
+	slot.time.Set(24, 0)
+	slot.time.Set(99, 0)
+	slot.time.Set(7, 60)
+	slot.time.Set(1<<32+6, 0)
+	slot.repeat.Set("custom")
+	nothingMore("refused commands")
+	if c.s.Volume != 5 || c.s.DisplayOffBelowLux != 0.5 || c.s.Alarms[1] != settings.Defaults().Alarms[1] || !c.saveAt.IsZero() {
+		t.Errorf("refused commands changed the settings: %+v", c.s)
+	}
+
+	for v := float32(1); v <= 7; v++ {
+		volume.Set(v)
+	}
+	offLux.Set(0.1)
+	timeFormat.Set("12h")
+	slot.time.Set(6, 45)
+	slot.on.Set(true)
+	slot.repeat.Set("weekend")
+	want := []apiMessage{{50, floatBody("volume", 7)}, {50, floatBody("display_off_below_lux", 0.1)}, {53, stringBody("time_format", "12h")},
+		{104, entityKey("alarm_2_time") + "\x18\x06\x20\x2d"}, {26, entityKey("alarm_2") + "\x10\x01"},
+		{53, stringBody("alarm_2_repeat", "weekend")}}
+	last := map[string]apiMessage{}
+	for _, w := range want {
+		for last[w.body[:5]] != w {
+			m := read()
+			last[m.body[:5]] = m
+		}
+	}
+	if c.s.Volume != 7 || c.s.DisplayOffBelowLux != 0.1 || c.s.TimeFormat != "12h" || c.s.Alarms[1] != (settings.Alarm{Time: 6*60 + 45, Repeat: settings.Weekend, Enabled: true}) {
+		t.Errorf("settings %+v", c.s)
+	}
+	if writes != 1 || !c.saveAt.Equal(now.Add(homeAssistantSave)) {
+		t.Errorf("%d writes, a save due at %s", writes, c.saveAt)
+	}
+	c.saveDue(now.Add(homeAssistantSave - time.Second))
+	c.saveDue(now.Add(homeAssistantSave))
+	c.saveDue(now.Add(homeAssistantSave + time.Second))
+	if writes != 2 {
+		t.Errorf("%d writes for the burst, want 2", writes)
+	}
+
+	on := true
+	brightness := float32(128.0 / 255)
+	h.nightLight.Set(&on, &brightness)
+	if got := read(); got.kind != 24 || !c.lightOn || c.s.NightLightLevel != 128 {
+		t.Errorf("night light: %d % x, on %t, level %d", got.kind, got.body, c.lightOn, c.s.NightLightLevel)
+	}
+	off, zero := false, float32(0)
+	h.nightLight.Set(&off, &zero)
+	nothingMore("night light at brightness 0")
+	h.nightLight.Set(&off, nil)
+	if got := read(); got.kind != 24 || c.lightOn || c.s.NightLightLevel != 128 {
+		t.Errorf("night light off: % x", got.body)
+	}
+
+	if problems := ui.apply(request{change: func(s settings.Settings) (settings.Settings, []string) {
+		return settings.Apply(s, map[string]string{"volume": "3"})
+	}}); problems != nil || writes != 3 {
+		t.Errorf("web UI: %v, %d writes", problems, writes)
+	}
+	if got := read(); got != (apiMessage{50, floatBody("volume", 3)}) {
+		t.Errorf("web UI change: %d % x", got.kind, got.body)
+	}
+
+	ui.apply(request{change: func(s settings.Settings) (settings.Settings, []string) {
+		s.Alarms = s.Alarms[:2]
+		return s, nil
+	}})
+	if got := read(); got.kind != 5 {
+		t.Errorf("a slot fewer: message %d, want a disconnect request", got.kind)
+	}
+	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*3 {
+		t.Errorf("%d entities", ids)
+	}
+	h.resize(3)
+	h.slots[2].on.Set(true)
+	if c.s.Alarms[1].Enabled != true || len(c.s.Alarms) != 2 {
+		t.Errorf("a command for a removed slot changed %+v", c.s.Alarms)
+	}
+	close(ui.requests)
+	<-loop
+}
+
+func TestRepeatOption(t *testing.T) {
+	for days, want := range map[settings.Days]string{settings.Once: "once", settings.Weekdays: "weekdays", settings.Weekend: "weekend",
+		settings.Daily: "daily", 1<<time.Monday | 1<<time.Friday: "custom", 1 << time.Sunday: "custom"} {
+		if got := repeatOption(days); got != want {
+			t.Errorf("%07b: %s, want %s", days, got, want)
+		}
+	}
+}
+
+func TestControlsFollowTheButtons(t *testing.T) {
+	h, _, addr := newTestHomeAssistant(t)
+	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }}
+	h.setControls(c.s, c.lightOn, "none")
+	read := plainClient(t, h, addr)
+	now := time.Now()
+	for _, step := range []struct {
+		press buttons.Press
+		want  apiMessage
+	}{
+		{buttons.Press{Key: buttons.Alarm}, apiMessage{26, entityKey("alarm_1") + "\x10\x01"}},
+		{buttons.Press{Key: buttons.Play}, apiMessage{24, floatBody("night_light", 64.0/255)[:5] + "\x10\x01\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"}},
+		{buttons.Press{Key: buttons.Alarm}, apiMessage{26, entityKey("alarm_1")}},
+	} {
+		c.press(step.press, now)
+		h.setControls(c.s, c.lightOn, "none")
+		for m := read(); m != step.want; m = read() {
+		}
 	}
 }

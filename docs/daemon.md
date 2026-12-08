@@ -100,7 +100,7 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `time_zone` | string | `""` | IANA zone name, for example `"Europe/Amsterdam"`. Empty uses the zone of the location, and without a location the system zone, `/etc/localtime` |
 | `time_server` | string | `""` | host name or address of an NTP server. Empty uses the server from DHCP if there is one, otherwise `pool.ntp.org` |
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
-| `display_off_below_lux` | number | `0.5` | turns the display off below this light level in lux; 0 never does |
+| `display_off_below_lux` | number | `0.5` | turns the display off below this light level in lux, 0 to 50; 0 never does |
 | `volume` | integer | `5` | alarm and button sound volume, 1 to 10, see [Volume](daemon-internals.md#volume) |
 | `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
 | `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
@@ -124,7 +124,7 @@ adb pull /data/cfw/settings.json
 adb push settings.json /data/cfw/settings.json
 ```
 
-`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes, an alarm rings (`last_alarm`), or `location` is resolved (the `location_` keys).
+`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes, an alarm rings (`last_alarm`), `location` is resolved (the `location_` keys), or [Home Assistant](#home-assistant) changes a setting or an alarm. A change from Home Assistant is saved at once, like one from the web UI. Only when Home Assistant changes something again within 5 seconds of its last save does the clock wait: it saves 5 seconds after that save, together with whatever came in between. A power cut in those seconds loses those changes.
 
 The time zone is `time_zone` when set, otherwise the location's (`location_time_zone`), otherwise the system zone: what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). Any IANA zone name works.
 
@@ -335,7 +335,7 @@ To pair:
 
 If the clock does not show up as discovered, add it by hand within the 5 minutes: Add integration, ESPHome, and enter the clock's address as the host, with port 6053. Its name, `luna.local`, should work there as well (?).
 
-In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has these entities:
+In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has these sensors and events:
 
 | Entity | Type | What it shows |
 |--------|------|---------------|
@@ -347,6 +347,7 @@ In Home Assistant the device is named after the clock, made by Lenovo, model Sma
 | Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
 | Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
 | Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
+| Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. See [Weather](#weather) |
 
 For an event entity, Home Assistant shows the time of the last event as its state, and the event's type in the attribute `event_type`.
 
@@ -354,11 +355,38 @@ A button gives its event whatever the clock does with the press. For example, th
 
 An event that happens while Home Assistant is not connected is lost: Home Assistant does not get it later. So an automation that waits for `dismissed` after `ringing` can wait forever, for example when the clock restarts while an alarm rings. Use the Alarm ringing sensor for that: it always shows what the clock does now.
 
+The device also has these controls:
+
+| Entity | Type | What it does |
+|--------|------|--------------|
+| Night light | light with brightness | switches the night light on and off, as the play button does. The brightness is `night_light_level` and is saved |
+| Brightness offset | number, -9 to 9, configuration | `brightness_offset` |
+| Display off below | number, 0 to 50 lux in steps of 0.1, configuration | `display_off_below_lux` |
+| Volume | number, 1 to 10, configuration | `volume` |
+| Time format | select, `24h` or `12h`, configuration | `time_format` |
+| Temperature unit | select, `C` or `F`, configuration | `temperature_unit` |
+| Weather alerts | select, `auto`, `on` or `off`, configuration | `weather_alerts` |
+| Alarm 1 time, Alarm 2 time, ... | time | the alarm's time. Seconds are ignored |
+| Alarm 1, Alarm 2, ... | switch | the alarm on or off |
+| Alarm 1 repeat, Alarm 2 repeat, ... | select: `once`, `weekdays`, `weekend`, `daily`, `custom` | the alarm's repeat rule, see [Alarms](#alarms) |
+
+Home Assistant lists the configuration entities in their own section of the device page.
+
+- Each control changes the same setting as the web UI, with the same rules. A value the clock does not take, such as a volume of 2.5, changes nothing, and Home Assistant keeps showing the clock's value. The clock's log says why.
+- A setting changed anywhere else, in the web UI, with the buttons or in the settings file, shows in Home Assistant within a second.
+- The night light entity shows the play button's state, not the light itself. The [wake-up light](#night-light) and the breathing during a login code work as before, and the light shows the brighter of them, so the entity can be off while the light is on.
+- Alarm 1 is the button alarm: the alarm button switches it on and off, and [set mode](#set-mode) sets it.
+- An alarm set to `once` switches itself off when it rings, and its switch goes off in Home Assistant.
+- `custom` means a set of weekdays that is none of the other rules, such as `mon,wed,fri`. Such sets are made on the alarms page of the web UI. Choosing `custom` in Home Assistant changes nothing.
+- There is one set of alarm entities per alarm slot. When the number of slots changes in the web UI, Home Assistant reconnects to the clock and lists the entities again. For about 5 seconds every entity of the clock shows as unavailable. The entities of a removed slot are removed from Home Assistant, and automations that use them stop working. Adding the slot again brings them back under the same names.
+
 The Home Assistant page shows whether Home Assistant is connected now. Unpair, on the same page, removes the key; Home Assistant then shows the device as unavailable. A [reset](#reset-and-setup-hotspot) removes the key too.
 
 To pair with the same Home Assistant again, press Pair. Home Assistant reports that the device needs to be re-authenticated, because encryption was removed. Confirm, and it pairs again. Or delete the device in Home Assistant and pair as above.
 
 Once paired, the clock talks to Home Assistant only encrypted, with that key. When it is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time anyone on the network could pair with the clock before Home Assistant does.
+
+Only Home Assistant, with the key it set when pairing, can change settings and alarms. During the 5 minutes of pairing, any device on the network can connect and read the clock's states, such as the alarm times, but it cannot change them.
 
 Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
 

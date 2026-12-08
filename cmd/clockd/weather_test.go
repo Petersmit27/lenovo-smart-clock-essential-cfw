@@ -85,3 +85,28 @@ func TestLocationText(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestWarningText(t *testing.T) {
+	now := time.Date(2026, 12, 2, 7, 0, 0, 0, time.UTC)
+	alert := func(headline string, from, to time.Duration) weather.Alert {
+		return weather.Alert{Headline: headline, Onset: now.Add(from), Expires: now.Add(to)}
+	}
+	a := weather.Alerts{Received: now.Add(-time.Minute), Alerts: []weather.Alert{
+		alert("Wind", -time.Hour, time.Hour), alert("Ice", time.Hour, 2*time.Hour), alert("Wind", -time.Hour, 3*time.Hour), alert("Fog", -2*time.Hour, 0),
+		alert("Rain", 0, time.Hour)}}
+	for _, tc := range []struct {
+		name     string
+		a        weather.Alerts
+		alertsOn bool
+		want     string
+	}{
+		{"in force now", a, true, "Wind; Rain"},
+		{"alerts off", a, false, "none"},
+		{"old data", weather.Alerts{Received: now.Add(-weatherMaxAge), Alerts: a.Alerts}, true, "none"},
+		{"long", weather.Alerts{Received: now, Alerts: []weather.Alert{alert(strings.Repeat("é", 300), 0, time.Hour)}}, true, strings.Repeat("é", 255)},
+	} {
+		if got := warningText(tc.a, tc.alertsOn, now); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

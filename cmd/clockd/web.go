@@ -55,13 +55,17 @@ type status struct {
 	Alerts     weather.Alerts
 }
 
-// request is a change the main loop applies: change, startSetup or setTime.
-// The loop answers with the problems, none when it was applied.
+// request is a change the main loop applies: change and nightLight,
+// startSetup or setTime. The loop answers with the problems, none when it
+// was applied. Changes from Home Assistant are saved at most every few
+// seconds.
 type request struct {
-	change     func(settings.Settings) (settings.Settings, []string)
-	startSetup bool
-	setTime    time.Time
-	done       chan []string
+	change        func(settings.Settings) (settings.Settings, []string)
+	nightLight    *bool
+	homeAssistant bool
+	startSetup    bool
+	setTime       time.Time
+	done          chan []string
 }
 
 type webUI struct {
@@ -378,13 +382,13 @@ type field struct {
 
 var settingCards = []card{
 	{Title: "Clock", Icon: "clock", Fields: []field{
-		{Key: "time_format", Label: "Time format", Type: "select", Options: []string{"24h", "12h"}},
+		{Key: "time_format", Label: "Time format", Type: "select", Options: settings.TimeFormats},
 		{Key: "time_zone", Label: "Time zone", Type: "text", Hint: "IANA name such as Europe/Amsterdam; empty uses the location's zone, or the system zone"},
 		{Key: "time_server", Label: "Time server", Type: "text", Hint: "host name or address; empty uses the one from DHCP, or pool.ntp.org"},
 	}},
 	{Title: "Display", Icon: "display", Fields: []field{
 		{Key: "brightness_offset", Label: "Brightness offset", Type: "number", Hint: "-9 to 9 steps"},
-		{Key: "display_off_below_lux", Label: "Display off below", Type: "decimal", Hint: "lux; 0 keeps the display on"},
+		{Key: "display_off_below_lux", Label: "Display off below", Type: "decimal", Hint: "lux, 0 to 50; 0 keeps the display on"},
 	}},
 	{Title: "Alarm sound", Icon: "bell", Fields: []field{
 		{Key: "volume", Label: "Volume", Type: "number", Hint: "1 to 10"},
@@ -398,8 +402,8 @@ var settingCards = []card{
 	}},
 	{Title: "Weather", Icon: "cloud", Fields: []field{
 		{Key: "location", Label: "Location", Type: "text", Hint: "place name, optionally with a country code: Utrecht, NL"},
-		{Key: "temperature_unit", Label: "Temperature unit", Type: "select", Options: []string{"C", "F"}},
-		{Key: "weather_alerts", Label: "Weather alerts", Type: "select", Hint: "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", Options: []string{"auto", "on", "off"}},
+		{Key: "temperature_unit", Label: "Temperature unit", Type: "select", Options: settings.TemperatureUnits},
+		{Key: "weather_alerts", Label: "Weather alerts", Type: "select", Hint: "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", Options: settings.WeatherAlerts},
 	}},
 	{Title: "Network", Icon: "wifi", Fields: []field{
 		{Key: "device_name", Label: "Name", Type: "text", Hint: "lowercase letters, digits and hyphens, at most 31 characters"},

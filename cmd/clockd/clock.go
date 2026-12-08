@@ -21,6 +21,9 @@ const (
 	wakeTime       = 10 * time.Second
 	rampUp         = 30 * time.Second
 	pulsePeriod    = 3 * time.Second
+	// homeAssistantSave is the least time between two saves for changes
+	// from Home Assistant, so that a burst of them writes the flash twice.
+	homeAssistantSave = 5 * time.Second
 )
 
 // alarmClock is the behaviour on top of the hardware: alarms, ringing, the
@@ -49,6 +52,8 @@ type alarmClock struct {
 	lightLevel   int
 	pulseStop    chan struct{}
 	pulseDone    chan struct{}
+	saveAt       time.Time
+	savedAt      time.Time
 	weather      weather.Current
 	alerts       weather.Alerts
 }
@@ -168,7 +173,7 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 		c.show(clockFrame(clockText(a.Time.Hour(), a.Time.Minute(), c.hour12()), a.Time.Hour(), c.hour12()), now)
 		c.message.SetIcon("alarm", a.Enabled)
 	case p.Key == buttons.Plus || p.Key == buttons.Minus:
-		c.s.Volume = min(max(c.s.Volume+plusMinus(p.Key), 1), 10)
+		c.s.Volume = min(max(c.s.Volume+plusMinus(p.Key), settings.MinVolume), settings.MaxVolume)
 		c.save()
 		log.Printf("volume %d", c.s.Volume)
 		var f display.Frame
@@ -181,6 +186,48 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 	case p.Key == buttons.Play:
 		c.lightOn = !c.lightOn
 		log.Printf("night light %s", onOff(c.lightOn))
+	}
+}
+
+// change applies a change from the web UI or Home Assistant, checked by
+// r.change. The web UI's is saved at once. Home Assistant's is saved at once
+// too, unless its last save is less than homeAssistantSave ago: then it is
+// saved that long after the last one, with any that follow it.
+func (c *alarmClock) change(r request, now time.Time) []string {
+	s := c.s
+	if r.change != nil {
+		var problems []string
+		if s, problems = r.change(c.s); problems != nil {
+			return problems
+		}
+	}
+	c.s = s
+	if r.nightLight != nil {
+		c.lightOn = *r.nightLight
+	}
+	switch {
+	case r.change == nil:
+	case r.homeAssistant:
+		if c.saveAt.IsZero() {
+			c.saveAt = c.savedAt.Add(homeAssistantSave)
+		}
+		c.saveDue(now)
+	default:
+		err := c.save()
+		log.Printf("settings changed in the web UI")
+		logSettings(c.s)
+		if err != nil {
+			return []string{"saving the settings failed: " + err.Error()}
+		}
+	}
+	return nil
+}
+
+// saveDue saves a change from Home Assistant once it is due.
+func (c *alarmClock) saveDue(now time.Time) {
+	if !c.saveAt.IsZero() && !now.Before(c.saveAt) {
+		c.save()
+		c.saveAt, c.savedAt = time.Time{}, now
 	}
 }
 

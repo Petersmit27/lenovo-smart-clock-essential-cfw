@@ -40,6 +40,10 @@ func TestParse(t *testing.T) {
 		t.Errorf("%+v %v", s, problems)
 	}
 
+	if s, problems, _ := parse([]byte(`{"display_off_below_lux": 50.5}`)); len(problems) != 1 || s.DisplayOffBelowLux != 0.5 {
+		t.Errorf("display_off_below_lux above 50: %g %v", s.DisplayOffBelowLux, problems)
+	}
+
 	for _, broken := range []string{`{"time_format": `, `{"brightness_offset": "1"}`,
 		`{"alarms": [{"time": "24:00"}]}`, `{"alarms": [{"repeat": "mon,funday"}]}`} {
 		if _, _, err := parse([]byte(broken)); err == nil {

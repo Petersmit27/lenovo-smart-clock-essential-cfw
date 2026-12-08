@@ -287,7 +287,7 @@ Not tried (?): a real mDNS client on the clock's network (a browser opening `lun
 The protocol was read on 2026-12-08 in three places:
 
 - aioesphomeapi 46.30.0, the client library of Home Assistant 2026.12.1: `_frame_helper/noise.py`, `_frame_helper/plain_text.py`, `connection.py`, `client.py`, and the message definitions in `api_pb2.py`;
-- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `entry_data.py`, `sensor.py`, `binary_sensor.py`, `event.py`;
+- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `entry_data.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `light.py`, `number.py`, `select.py`, `switch.py`, `time.py`;
 - ESPHome's `dev` branch of that day: `api_frame_helper_noise.cpp`, `api_frame_helper_plaintext.cpp`, `api_connection.cpp`, `api_server.cpp`, `api.proto`, `mdns_component.cpp` and `noise.h`.
 
 ### Framing
@@ -321,8 +321,9 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 | 5 | `DisconnectRequest` | `DisconnectResponse` (6), then closes |
 | 7 | `PingRequest` | `PingResponse` (8) |
 | 9 | `DeviceInfoRequest` | `DeviceInfoResponse` (10), below |
-| 11 | `ListEntitiesRequest` | one `ListEntitiesBinarySensorResponse` (12), `ListEntitiesSensorResponse` (16) or `ListEntitiesEventResponse` (107) per [entity](#entities), then `ListEntitiesDoneResponse` (19) |
-| 20 | `SubscribeStatesRequest` | a `BinarySensorStateResponse` (21) or `SensorStateResponse` (25) for each state it has, another one at every change, and an `EventResponse` (108) for each event from then on |
+| 11 | `ListEntitiesRequest` | one list message per [entity](#entities): `ListEntitiesBinarySensorResponse` (12), `...LightResponse` (15), `...SensorResponse` (16), `...SwitchResponse` (17), `...TextSensorResponse` (18), `...NumberResponse` (49), `...SelectResponse` (52), `...TimeResponse` (103) or `...EventResponse` (107); then `ListEntitiesDoneResponse` (19) |
+| 20 | `SubscribeStatesRequest` | a state message for each state it has, another one at every change: `BinarySensorStateResponse` (21), `LightStateResponse` (24), `SensorStateResponse` (25), `SwitchStateResponse` (26), `TextSensorStateResponse` (27), `NumberStateResponse` (50), `SelectStateResponse` (53) or `TimeStateResponse` (104); and an `EventResponse` (108) for each event from then on |
+| 32, 33, 51, 54, 105 | `LightCommandRequest`, `SwitchCommandRequest`, `NumberCommandRequest`, `SelectCommandRequest`, `TimeCommandRequest` | passes the command to the entity, only in a session encrypted with the key; see [Controls](#controls) |
 | 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
 | other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 and 38 (subscriptions to its actions and states) after connecting; neither needs an answer |
 
@@ -357,8 +358,9 @@ With `friendly_name` empty, Home Assistant names the device after `name`, with a
 | `alarm_ringing` | binary sensor | | | | |
 | `time_synced` | binary sensor | | | diagnostic | |
 | `wifi_signal` | sensor | `signal_strength` | dBm, 0, measurement | diagnostic | |
+| `weather_warning` | text sensor | | | | |
 
-The names are the object ids in words: `Illuminance`, `Mute switch`, `Alarm button`, `Wi-Fi signal` and so on. An entity's key in the API is the 32-bit FNV-1 hash of its object id, so it stays the same across restarts. Home Assistant 2026.12.1 builds the entity's unique id from the device's MAC and the entity's name (`build_unique_id` in aioesphomeapi's `model.py`, version 3: `<MAC>/0/sensor/Illuminance`), so renaming an entity in `clockd` would give Home Assistant a new entity and orphan the old one. Home Assistant calls them `sensor.luna_illuminance`, `binary_sensor.luna_mute_switch`, `event.luna_alarm_button` and so on.
+The names are the object ids in words: `Illuminance`, `Mute switch`, `Alarm button`, `Wi-Fi signal` and so on. The controls are listed in [Controls](#controls). An entity's key in the API is the 32-bit FNV-1 hash of its object id, so it stays the same across restarts. Home Assistant 2026.12.1 builds the entity's unique id from the device's MAC and the entity's name (`build_unique_id` in aioesphomeapi's `model.py`, version 3: `<MAC>/0/sensor/Illuminance`), so renaming an entity in `clockd` would give Home Assistant a new entity and orphan the old one. Home Assistant calls them `sensor.luna_illuminance`, `binary_sensor.luna_mute_switch`, `event.luna_alarm_button` and so on.
 
 States and events are sent differently, as in ESPHome:
 
@@ -377,7 +379,45 @@ What feeds them:
 - `tap`: every tap that the [tap detector](#tap-detection) reports, whether or not an alarm rings. Moving or picking up the clock is not reported: the detector takes it as one long spike and drops it, so there is no movement event.
 - `alarm`: `ringing` when an alarm starts and when a snooze ends, `snoozed` on a tap while it rings, `dismissed` on the alarm button while it rings or is snoozed, `timeout` after `ring_timeout_minutes`. A [reset](#reset) while it rings stops it without an event; the reset unpairs anyway.
 - `time_synced`: on while the last successful sync with the [time server](#time-server) is less than 3 hours old (a sync every hour, so two may fail). A time set from a browser does not count.
+- `weather_warning`: the headlines of the [MeteoAlarm](#meteoalarm) warnings in force now, as long as the warning icon would show them (`weather_alerts` on, data less than an hour old), each headline once, joined with `; ` and cut to 255 characters, Home Assistant's limit for a state. `none` otherwise.
 - `wifi_signal`: the level of `wlan0` in `/proc/net/wireless` (the fourth column, `-56.` for -56 dBm), read once a minute and sent when it moved by 3 dB or more from the last value sent; no value while the line is missing or not negative, and Home Assistant keeps the last one. The web UI's status page reads the same file. On the clock that value matched `wpa_cli signal_poll`'s `RSSI` in 6 readings 3 s apart (-56 to -60 dBm). It also changes without `wpa_cli`, by 1 to 5 dB from one reading to the next 4 s later. Reading it costs a file read a minute, also when the clock is not paired.
+
+### Controls
+
+| Object id | Type | Range, options | Category | Setting |
+|-----------|------|----------------|----------|---------|
+| `night_light` | light, color mode brightness (3) | brightness 0 to 1 | | on: the play button's state; brightness: `night_light_level` / 255 |
+| `brightness_offset` | number | -9 to 9, step 1 | config | `brightness_offset` |
+| `display_off_below_lux` | number, lx | 0 to 50, step 0.1 | config | `display_off_below_lux` |
+| `volume` | number | 1 to 10, step 1 | config | `volume` |
+| `time_format` | select | `24h`, `12h` | config | `time_format` |
+| `temperature_unit` | select | `C`, `F` | config | `temperature_unit` |
+| `weather_alerts` | select | `auto`, `on`, `off` | config | `weather_alerts` |
+| `alarm_<n>_time` | time | hour and minute | | slot n's time |
+| `alarm_<n>` | switch | | | slot n's enabled flag |
+| `alarm_<n>_repeat` | select | `once`, `weekdays`, `weekend`, `daily`, `custom` | | slot n's repeat rule |
+
+The ranges and options are the constants and lists of `internal/settings` that the settings file and the web UI check, so there is one copy of them. `display_off_below_lux` got its upper limit of 50 lux with the controls, because a number in Home Assistant needs one. Before, any value from 0 up was taken. 50 lux is where the second-brightest step of the [brightness curve](#brightness) starts; room light with lamps on reads about 2 lux. A settings file with more than 50 gets the default, 0.5, with a line in the log, and the web UI refuses it. The light lists only the color mode brightness: with API 1.10, Home Assistant reads `supported_color_modes` and ignores the legacy flags (`supported_color_modes_compat` in aioesphomeapi's `model.py`); it sends the brightness as 0 to 1. Home Assistant offers flash and transition for every ESPHome light with brightness; the clock ignores both. `weather_alerts` is a select rather than a switch, because `auto` is a third state that a switch cannot show.
+
+The command path:
+
+1. The session's reader gets the command. In a plaintext session or a Noise session with the zero key, that is while pairing, it is refused and logged at most once a minute. A command for an unknown key, or of the wrong kind for its entity, is ignored with a line in the `-debug` log. A select command with an option that is not in the list is ignored.
+2. The entity's callback in `cmd/clockd/homeassistant.go` turns it into the text the web UI's forms send: a number as its shortest decimal (`7`, `0.1`, `NaN`), the light's brightness as `round(brightness × 255)`, an alarm time as `HH:MM`. Seconds of a time are dropped.
+3. It goes to the main loop as a `request` on the same channel as the web UI's forms, and the loop checks it with `settings.Apply` for settings and with `MinuteOfDay.UnmarshalText` and `Days.UnmarshalText` for alarms, as the forms are checked. NaN, infinities, a volume of 2.5, an hour of 24 or more, an alarm slot that no longer exists: all are refused there.
+4. A refused command changes nothing and is logged with the reason. Home Assistant does not change its state for a command (its `number.py`, `select.py`, `switch.py`, `light.py` and `time.py` only send the command and wait for a state), so it keeps showing the clock's value. Sending the same state again would not help: `entry_data.py` drops a state equal to the last one.
+5. An accepted command changes the settings at once and is saved at once, unless the last save for a command is less than 5 s old. Then the save waits until 5 s after that one and takes every change that came in the meantime. A save for any other reason (a button, the web UI, a ringing alarm) also saves a waiting change, `SIGTERM` saves it before `clockd` exits, and a change of the settings file on disk drops it; Home Assistant then gets the file's values.
+
+`custom` in the repeat select stands for any set of days that is not one of the four rules. Choosing it from Home Assistant is refused, and the select keeps its state.
+
+States go the other way through one call: every round of the main loop (twice a second, and after each request) calls `setControls` with the settings, the night light's state and the warning text. When they differ from the last round's, it builds every control's state and the server sends the ones that changed; otherwise it only compares (15 µs on the clock, against 0.45 ms for building the states; Go benchmarks run on the clock). So a change from the web UI, the buttons, set mode, the settings file, a `once` alarm that switches itself off, or Home Assistant itself reaches Home Assistant the same way.
+
+The alarm entities follow the number of slots in the settings. When it changes, the server gets the new list and sends a `DisconnectRequest` to every session, as when the key is set. Home Assistant lists the entities only when it connects (`device_info_and_list_entities` in `manager.py`); when it reconnects, `async_static_info_updated` in `entity.py` adds the new ones and removes from its entity registry the ones that are no longer listed. The unique id comes from the name (`<MAC>/0/switch/Alarm 4`), so a slot that comes back gets its old entity ids again.
+
+Limits for the controls, against a client that has the key and misbehaves:
+
+- commands are taken one at a time, at most every 50 ms over all sessions; the reader of the session waits, so a flood fills the socket buffers and delays the commands, Home Assistant's included, but not the main loop;
+- commands write the settings file at most once per 5 s, also under a steady flood. The file is about 1 KB. `/data` is UBIFS on 476 erase blocks of 248 KiB with 4 KiB pages; the highest erase count in `/sys/class/ubi/ubi8/max_ec` was 240 on 2026-12-08. How many erase cycles the NAND takes is not known (?), so the limit guards against an automation that loops, not against normal use;
+- out-of-range and non-finite values, unknown options and keys and long strings are refused before or in the main loop, as above. Messages stay below the 8 KiB limit of every session.
 
 ### Pairing
 
@@ -447,6 +487,31 @@ The sensors and events were checked the same way on 2026-12-08, with a script in
 | an alarm snoozed twice with taps, then the alarm button while snoozed (second check, same day) | `ringing`, `snoozed`, `ringing`, `snoozed`, then `press` for the alarm button and `dismissed` |
 | `clockd` stopped with `killall` 6 s into a ring; the start script started it again 4 s later | the entities went `unavailable`, then back; the `alarm` entity came back with its last event, `ringing`. The new `clockd` did not ring that alarm again, so no further `alarm` event came |
 
+The controls were checked on 2026-12-08 against the same Home Assistant, through its REST API (service calls and states), with the same `state_changed` script running, and on the clock with the settings file, the log and `/sys/class/leds/night_light/brightness`.
+
+| Step | Result |
+|------|--------|
+| the encoding | the Go tests compare every new list and state message with aioesphomeapi 46.30.0's `api_pb2` for the same values, and decode the command messages its client builds (`light_command` with brightness and transition, `number_command` with 7 and NaN, `select_command`, `switch_command`, `time_command` 06:45:30 and 99:00). The message ids and field numbers were read from the same classes |
+| `clockd` started with the controls | Home Assistant reconnected by itself and added 17 entities (3 slots), with the ranges, steps, unit, options and categories of the table above, and states equal to the settings file; no new line in Home Assistant's log |
+| `number.set_value` volume 3, brightness offset -2, display off below 1.3; `select.select_option` 12h, F, alerts off | each in the log (`home assistant: volume 3`), in the settings file, and back in Home Assistant's state; the display showed the time without a leading zero and the temperature in °F |
+| `light.turn_on` with brightness 128, `light.turn_off`, `light.turn_on` without brightness, `light.turn_on` with `brightness_pct` 10 and a transition | the LED at 128, 0, 128, 26; Home Assistant's state on 128, off, on 128, on 26; the transition was ignored |
+| `time.set_value` 06:45:30 for alarm 3, its repeat to `weekend`, alarm 2's repeat to `custom` | alarm 3 at 06:45, weekend; `custom` refused in the log, Home Assistant kept `once` |
+| out of range through Home Assistant | volume 11, display off below 1e30, time 25:00, option `36h`: refused by Home Assistant itself (HTTP 400). Volume 2.5 and NaN reached the clock and were refused there; Home Assistant kept 3. Brightness 300 was cut to 255 by Home Assistant and taken |
+| a client with Home Assistant's key, through aioesphomeapi: NaN, ±infinity, ±1e38, 0.5 and 11 for the volume and the display-off level; an option of 8000 characters and one with a NUL; times 99:00, 4294967295:4294967295, 23:60, 24:00; switch commands for unknown keys and a number command for a switch; brightness NaN, -1 and 1e38 | all refused with a log line, the long and the NUL option ignored in silence, the unknown keys in the `-debug` log; 0.5 and 11 lux were valid and taken. `clockd` kept running, `VmRSS` 15.2 MB before and after |
+| the settings page of the web UI: volume 8, 24h, C, brightness offset 1, display off 0.5, alerts auto | Home Assistant followed within the second |
+| minus twice, alarm short twice, injected | volume 7, then 6, alarm 1 on, then off, each in Home Assistant in the same second as the log line |
+| with `setControls` skipping unchanged rounds: minus, alarm short, play, alarm short, play, injected; a whole settings file with another volume pushed, moved in place and synced | each in Home Assistant within 2 s of the injection (the REST API read 1 s after); the volume from the file within 2 s |
+| set mode, injected: alarm held 3 s, plus, play three times | `Alarm 1 time` 08:00 and `Alarm 1` on in Home Assistant |
+| the alarms page, 3 slots to 4 and back to 3 | the clock sent a disconnect; Home Assistant reconnected 5 s later and had `switch.luna_alarm_4` and the other two; back to 3, they were gone from the entity registry. Every entity of the clock was `unavailable` for those 5 s; no new line in Home Assistant's log |
+| alarm 2 set from Home Assistant to two minutes ahead and switched on, volume 1, `snooze_minutes` 1; a tap 12 s into the ring, the alarm button 5 s after the snooze ended | `alarm_ringing` on 0.5 s after the `ringing` event, `Alarm 2` off at the same moment (a `once` alarm), `alarm_ringing` off with `snoozed`, on 0.5 s after the second `ringing`, off with `dismissed` |
+| 100 `number.set_value` calls for the volume; Home Assistant took them in 0.5 s | taken at 20 a second over 5 s. The settings file was replaced twice (its inode, polled every 0.2 s on the clock): with the first command, and 5 s later with the last value. In the `-debug` log the light sensor was read once a second and the display written twice a second (the colon), as without commands |
+| volume 3, then 2, from Home Assistant within a second; `clockd` killed with `kill -9` right after | the file had 3, saved with the first command; the 2 was lost. The start script started `clockd` again, and Home Assistant showed 3 when it reconnected 2 s later |
+| 1000 commands from a client with the key in 0.05 s, with the first build of the controls (saves 5 s after a change) | taken at 20 a second over 50 s, the settings file written every 5 s (10 times), `VmRSS` 15.2 to 15.6 MB |
+
+`alarm_ringing` comes 0.5 s after the `ringing` event because the main loop sets it at the start of a round, before the round that starts the alarm ends.
+
+Each command wakes the main loop for a round. Before a fix on 2026-12-08, a round woken by anything but the half-second timer counted as a once-a-second round whenever the timer's count was even. Key events and commands then made the loop read the light sensor and write the display again, up to 20 times a second during the flood of the first build. A press and release of a button could also count as two of the three readings that a new brightness step needs (?, not measured). Now only the timer's rounds count, as the 100 calls above show.
+
 Without the ping from the clock, Home Assistant lost the connection every 2 minutes while the light level changed between 0.0 and 0.1 lux every 10 to 15 s: the sensor's history showed `unavailable` at each drop. With it, one session stayed up for 8 minutes, until the next restart of `clockd`, and the next one for 5 minutes, while the value changed 12 times; `unavailable` showed only at the restart.
 
 Against a peer on the network, measured from another computer while paired: 300 connections in 18 s, each sending one of ten malformed starts (no bytes, varints of 11 bytes, lengths of 65535, a client hello of 129 bytes, random handshake bytes, an HTTP request) and then closing or waiting 0.5 s. `clockd` had 15 open files and 14.9 MB resident before and after. A Noise client sending one byte a second was closed after 20 s. With Home Assistant connected and 6 silent connections opened, 3 were taken; aioesphomeapi with the key then connected, and one silent connection was closed for it. A client name with `<script>`, a newline, an escape character and 5000 more characters showed escaped on the Home Assistant page, without the control characters and cut to 64 characters, and so in the log. A hello of more than 8 KiB ends the session.
@@ -455,13 +520,13 @@ In a pairing window, aioesphomeapi 46.30.0: a key sent over plaintext was refuse
 
 Home Assistant's own log had one warning during each pairing, "Connection requires encryption", about 5 s after the key was set: a plaintext attempt by Home Assistant just before the Noise sessions that worked (?, which part of Home Assistant makes it was not looked into).
 
-The unit tests cover the protobuf encoding, the framing, a full handshake with `flynn/noise` as the client, pairing, the refusals, the limits, the window expiry, the key file and Unpair. A reset with a key was not run on the clock: it calls the same Unpair, which the unit tests cover.
+The unit tests cover the protobuf encoding, the framing, a full handshake with `flynn/noise` as the client, pairing, the refusals, the limits, the window expiry, the key file and Unpair; for the controls, commands refused over plaintext and the zero key and taken with the key, a changed entity list ending the sessions, and the path through the main loop: a command over plaintext refused, commands checked, applied, saved at once and then once more for the rest of a burst, and sent back as states, refused ones changing nothing, a web UI change and button presses sent as states, a command for a removed slot refused. A reset with a key was not run on the clock: it calls the same Unpair, which the unit tests cover.
 
 Not tried (?): discovery by a Home Assistant that sees the clock's mDNS, `luna.local` as the host in the manual step, a change of `device_name` after pairing, the Visit link, and Home Assistant versions other than 2026.12.1.
 
 ## Settings file
 
-`clockd` checks the file's modification time and size every second and reloads it when either changes. It writes the file atomically: a temporary file in the same directory, `fsync`, rename. When it writes the file, it writes every key, so a file that lacked some keys has all of them afterwards.
+`clockd` checks the file's modification time and size every second and reloads it when either changes. It writes the file atomically: a temporary file in the same directory, `fsync`, rename. When it writes the file, it writes every key, so a file that lacked some keys has all of them afterwards. Changes from Home Assistant are written at once, and at most once per 5 s, see [Controls](#controls).
 
 A named time zone comes from the clock's `/usr/share/zoneinfo` (2022 data) when it is there, and from the time zone database embedded in `clockd` otherwise, so any IANA name works.
 
@@ -923,9 +988,11 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 1926 s, location in the Netherlands, weather and warnings every 15 minutes | 42.0 s | 2.2 % | 14.6 to 15.3 MB from the first minute to the 32nd, peak (`VmHWM`) 15.5 MB |
 | 600 s from 10 s after a start, with the mDNS responder, weather as above; 27 mDNS packets from other devices arrived in a 7-minute sample of the same network | 10.2 s (user 5.1 s, system 5.1 s) | 1.7 %; the build before it, running for days, used 1.6 % over 90 s the same hour | 14.2 MB at the start, 15.3 MB after 10 minutes, peak 15.6 MB |
 | 605 s from 11 s after a start, with the Home Assistant entities, Home Assistant connected, weather as above, no button pressed | 10.5 s (user 5.7 s, system 4.8 s) | 1.7 % | 14.3 MB at the start, 15.5 MB after 10 minutes, peak 15.8 MB |
+| 602 s from 10 s after a start, with the Home Assistant controls (3 alarm slots), Home Assistant connected, weather as above, no button pressed | 11.7 s (user 7.5 s, system 4.2 s) | 1.9 % | 14.9 MB at the start, 15.6 MB after 10 minutes, peak 16.0 MB |
+| 300 s from about 30 s after a start, the same with `setControls` skipping unchanged rounds | 5.2 s (user 3.0 s, system 2.2 s) | 1.7 % | 15.6 MB at the end |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
-- Threads: 9 to 11. Binary size: 10.4 MB, and 10.9 MB with the mDNS responder.
+- Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, and 11.1 MB with the Home Assistant controls.
 - Most of the CPU time goes to reading the accelerometer's ~120 reports per second (the 620 s run). During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
 - Web UI response times, measured with `curl -w '%{time_total}'` while polled: median 27 ms, 95 % below 130 ms, slowest 0.98 s. A single page load takes 10 to 40 ms.
 - The weather polls were 15 minutes apart in the log. The Dutch feed is about 70 kB. The German feed is 3.4 MB and is read into memory whole: after fetching it, `VmRSS` was 17.9 MB, with a peak of 21.1 MB.
@@ -942,8 +1009,8 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
 | `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
-| `cmd/clockd/homeassistant.go` | pairing with Home Assistant: the key file, the pairing window, the illuminance sensor, the Home Assistant page |
-| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities |
+| `cmd/clockd/homeassistant.go` | Home Assistant: the key file, the pairing window, the entities and what feeds them, the commands of the controls, the Home Assistant page |
+| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls |
 | `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
@@ -951,7 +1018,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `internal/tap` | accelerometer events and the tap detector |
 | `internal/brightness` | light sensor and brightness curve |
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |
-| `internal/settings` | settings file and the alarm model |
+| `internal/settings` | settings file, its limits and the alarm model |
 | `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching |
 | `internal/wifi` | `wpa_supplicant` configuration, `wpa_cli` status and scan, the hotspot through `net_mgr` |
 | `scripts/clockd_push.sh` | build, copy to `/data/cfw` and restart |

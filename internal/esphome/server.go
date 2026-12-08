@@ -43,9 +43,8 @@ type Server struct {
 	// returns an error the key is refused.
 	OnKey func(key []byte) error
 
-	entities []Entity
-
 	mu          sync.Mutex
+	entities    []Entity
 	device      Device
 	key         []byte
 	listener    net.Listener
@@ -64,6 +63,27 @@ type state struct {
 
 func New(device Device, entities ...Entity) *Server {
 	return &Server{device: device, entities: entities, conns: map[*conn]bool{}, states: map[uint32]state{}}
+}
+
+// SetEntities replaces the entities. Home Assistant lists them only when
+// it connects, so a changed list ends the sessions and it connects again.
+func (s *Server) SetEntities(entities ...Entity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.EqualFunc(entities, s.entities, func(a, b Entity) bool { return a == b }) {
+		return
+	}
+	s.entities = entities
+	keys := map[uint32]bool{}
+	for _, e := range entities {
+		keys[key(e)] = true
+	}
+	for k := range s.states {
+		if !keys[k] {
+			delete(s.states, k)
+		}
+	}
+	s.disconnectAll()
 }
 
 func (s *Server) SetDevice(d Device) {
@@ -364,7 +384,10 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 	case typeDeviceInfoRequest:
 		return c.write(typeDeviceInfoResponse, deviceInfo(device, c.key == nil))
 	case typeListEntitiesRequest:
-		for _, e := range c.s.entities {
+		c.s.mu.Lock()
+		entities := c.s.entities
+		c.s.mu.Unlock()
+		for _, e := range entities {
 			if !c.write(e.listEntities(key(e))) {
 				return false
 			}
@@ -381,6 +404,8 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 		return true
 	case typeSetNoiseKeyRequest:
 		return c.setKey(body)
+	case typeLightCommand, typeSwitchCommand, typeNumberCommand, typeSelectCommand, typeTimeCommand:
+		return c.command(kind, body)
 	}
 	c.s.debugf("esphome: message type %d from %s ignored", kind, c.name)
 	return true
@@ -428,15 +453,48 @@ func (c *conn) setKey(body []byte) bool {
 		if c.s.listener == nil || c.s.opened != opened {
 			return
 		}
-		for other := range c.s.conns {
-			go func() {
-				other.write(typeDisconnectRequest, nil)
-				other.close()
-			}()
-		}
+		c.s.disconnectAll()
 		c.s.key = psk
 	})
 	return ok
+}
+
+// disconnectAll asks every client to disconnect and ends the sessions.
+func (s *Server) disconnectAll() {
+	for c := range s.conns {
+		go func() {
+			c.write(typeDisconnectRequest, nil)
+			c.close()
+		}()
+	}
+}
+
+// command passes a command to its entity, only in a session encrypted with
+// the key: not over plaintext and not with the zero key while pairing.
+func (c *conn) command(kind uint16, body []byte) bool {
+	fields, err := decode(body)
+	if err != nil {
+		return false
+	}
+	f := fieldMap(fields)
+	k := uint32(f[1].value)
+	c.s.mu.Lock()
+	var target control
+	for _, e := range c.s.entities {
+		if ctl, ok := e.(control); ok && key(e) == k && ctl.commandType() == kind {
+			target = ctl
+		}
+	}
+	c.s.mu.Unlock()
+	switch {
+	case c.key == nil:
+		c.s.refused("command from %s refused: only taken in a session encrypted with the key", c.name)
+	case target == nil:
+		c.s.debugf("esphome: command %d for unknown entity %08x from %s ignored", kind, k, c.name)
+	default:
+		target.command(f)
+	}
+	return true
 }
 
 // printable keeps a client's name to 64 printable characters, for the log

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,4 +157,20 @@ func (c *alarmClock) weatherResult(r weatherResult) {
 	case r.alerts != nil:
 		c.alerts = *r.alerts
 	}
+}
+
+// warningText is the headlines of the warnings that light the warning icon,
+// cut to the length of a state in Home Assistant.
+func warningText(a weather.Alerts, alertsOn bool, now time.Time) string {
+	var headlines []string
+	for _, al := range a.Alerts {
+		if alertsOn && fresh(a.Received, now) && !now.Before(al.Onset) && now.Before(al.Expires) && !slices.Contains(headlines, al.Headline) {
+			headlines = append(headlines, al.Headline)
+		}
+	}
+	if headlines == nil {
+		return "none"
+	}
+	text := []rune(strings.Join(headlines, "; "))
+	return string(text[:min(len(text), maxStateText)])
 }

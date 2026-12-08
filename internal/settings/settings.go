@@ -71,6 +71,22 @@ func Defaults() Settings {
 
 var defaultAlarm = Alarm{Time: 7 * 60}
 
+// The limits that Home Assistant's controls share with the file and the web UI.
+const (
+	MinBrightnessOffset   = -9
+	MaxBrightnessOffset   = 9
+	MaxDisplayOffBelowLux = 50
+	MinVolume             = 1
+	MaxVolume             = 10
+	MaxNightLightLevel    = 255
+)
+
+var (
+	TimeFormats      = []string{"24h", "12h"}
+	TemperatureUnits = []string{"C", "F"}
+	WeatherAlerts    = []string{"auto", "on", "off"}
+)
+
 // SetPlace stores the resolved location. Its time zone applies while time_zone
 // is empty.
 func (s *Settings) SetPlace(p Place) {
@@ -126,7 +142,7 @@ func parse(data []byte) (Settings, []string, error) {
 		}
 		return bad
 	}
-	if check(s.TimeFormat != "24h" && s.TimeFormat != "12h", "time_format %q is not \"24h\" or \"12h\"", s.TimeFormat) {
+	if check(!slices.Contains(TimeFormats, s.TimeFormat), "time_format %q is not \"24h\" or \"12h\"", s.TimeFormat) {
 		s.TimeFormat = d.TimeFormat
 	}
 	if s.TimeZone != "" {
@@ -146,22 +162,22 @@ func parse(data []byte) (Settings, []string, error) {
 		s.Place = Place{}
 	}
 	s.SetPlace(s.Place)
-	if check(s.TemperatureUnit != "C" && s.TemperatureUnit != "F", "temperature_unit %q is not \"C\" or \"F\"", s.TemperatureUnit) {
+	if check(!slices.Contains(TemperatureUnits, s.TemperatureUnit), "temperature_unit %q is not \"C\" or \"F\"", s.TemperatureUnit) {
 		s.TemperatureUnit = d.TemperatureUnit
 	}
-	if check(!slices.Contains([]string{"auto", "on", "off"}, s.WeatherAlerts), "weather_alerts %q is not \"auto\", \"on\" or \"off\"", s.WeatherAlerts) {
+	if check(!slices.Contains(WeatherAlerts, s.WeatherAlerts), "weather_alerts %q is not \"auto\", \"on\" or \"off\"", s.WeatherAlerts) {
 		s.WeatherAlerts = d.WeatherAlerts
 	}
 	if check(!validHost(s.TimeServer), "time_server %q is not a host name or address", s.TimeServer) {
 		s.TimeServer = d.TimeServer
 	}
-	if check(s.BrightnessOffset < -9 || s.BrightnessOffset > 9, "brightness_offset %d is outside -9 to 9", s.BrightnessOffset) {
+	if check(s.BrightnessOffset < MinBrightnessOffset || s.BrightnessOffset > MaxBrightnessOffset, "brightness_offset %d is outside %d to %d", s.BrightnessOffset, MinBrightnessOffset, MaxBrightnessOffset) {
 		s.BrightnessOffset = d.BrightnessOffset
 	}
-	if check(s.DisplayOffBelowLux < 0, "display_off_below_lux %g is negative", s.DisplayOffBelowLux) {
+	if check(s.DisplayOffBelowLux < 0 || s.DisplayOffBelowLux > MaxDisplayOffBelowLux, "display_off_below_lux %g is outside 0 to %d", s.DisplayOffBelowLux, MaxDisplayOffBelowLux) {
 		s.DisplayOffBelowLux = d.DisplayOffBelowLux
 	}
-	if check(s.Volume < 1 || s.Volume > 10, "volume %d is outside 1 to 10", s.Volume) {
+	if check(s.Volume < MinVolume || s.Volume > MaxVolume, "volume %d is outside %d to %d", s.Volume, MinVolume, MaxVolume) {
 		s.Volume = d.Volume
 	}
 	if check(s.SnoozeMinutes < 1 || s.SnoozeMinutes > 60, "snooze_minutes %d is outside 1 to 60", s.SnoozeMinutes) {
@@ -170,7 +186,7 @@ func parse(data []byte) (Settings, []string, error) {
 	if check(s.RingTimeoutMinutes < 1 || s.RingTimeoutMinutes > 120, "ring_timeout_minutes %d is outside 1 to 120", s.RingTimeoutMinutes) {
 		s.RingTimeoutMinutes = d.RingTimeoutMinutes
 	}
-	if check(s.NightLightLevel < 1 || s.NightLightLevel > 255, "night_light_level %d is outside 1 to 255", s.NightLightLevel) {
+	if check(s.NightLightLevel < 1 || s.NightLightLevel > MaxNightLightLevel, "night_light_level %d is outside 1 to %d", s.NightLightLevel, MaxNightLightLevel) {
 		s.NightLightLevel = d.NightLightLevel
 	}
 	if check(s.WakeLightMinutes < 1 || s.WakeLightMinutes > 120, "wake_light_minutes %d is outside 1 to 120", s.WakeLightMinutes) {

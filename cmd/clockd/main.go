@@ -62,6 +62,7 @@ func main() {
 	c := &alarmClock{s: loadSettings(settings.Defaults()), chime: chime(), beep: beep(), lightLevel: -1}
 	settingsStamp := fileStamp(settingsPath)
 	c.save = func() error {
+		c.saveAt = time.Time{}
 		err := settings.Save(settingsPath, c.s)
 		if err != nil {
 			log.Printf("settings: %v", err)
@@ -106,7 +107,7 @@ func main() {
 	}
 	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath), scan: wifi.Scan}
 	mac := wlanMAC()
-	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac))
+	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac), len(c.s.Alarms), ui.apply)
 	ui.ha = ha
 	c.alarmEvent = ha.alarm
 	c.unlock = ui.login.unlock
@@ -208,7 +209,7 @@ func main() {
 	}
 	publish()
 	go ui.serve()
-	for wakes := 0; ; {
+	for wakes, ticked := 0, true; ; {
 		now = time.Now()
 		if jump := now.Round(0).Sub(last.Round(0)) - now.Sub(last); jump.Abs() > 2*time.Second && !justSynced {
 			log.Printf("system time jumped by %s, syncing", jump.Round(time.Millisecond))
@@ -220,7 +221,8 @@ func main() {
 			log.Printf("time valid: %t", valid)
 		}
 
-		everySecond := wakes%2 == 0
+		everySecond := ticked && wakes%2 == 0
+		ticked = false
 		if everySecond && sensor != "" {
 			var err error
 			lux, err = brightness.ReadLux(sensor)
@@ -239,7 +241,7 @@ func main() {
 		}
 		if everySecond {
 			if stamp := fileStamp(settingsPath); stamp != settingsStamp {
-				settingsStamp = stamp
+				settingsStamp, c.saveAt = stamp, time.Time{}
 				old := c.s
 				c.s = loadSettings(c.s)
 				if c.s.TimeServer != old.TimeServer {
@@ -247,6 +249,7 @@ func main() {
 				}
 			}
 		}
+		c.saveDue(now)
 		access.apply(c.s.DeveloperAccess)
 		if mac == "" {
 			mac = wlanMAC()
@@ -255,6 +258,7 @@ func main() {
 		ha.setSynced(now, lastSync)
 		ha.setRinging(c.ring != nil && !c.ring.snoozed())
 		ha.updateSignal(now, wifi.Signal)
+		ha.setControls(c.s, c.lightOn, warningText(c.alerts, c.s.AlertsOn(), now))
 		pairing := ha.tick(now)
 		if svc := services(); c.s.DeviceName != announced || !reflect.DeepEqual(svc, announcedServices) {
 			announced, announcedServices = c.s.DeviceName, svc
@@ -299,6 +303,7 @@ func main() {
 		select {
 		case <-wake.C:
 			wakes++
+			ticked = true
 		case ev := <-keys:
 			debugf("key %s down=%t", ev.Key, ev.Down)
 			c.wakeUntil = ev.Received.Add(wakeTime)
@@ -328,18 +333,11 @@ func main() {
 			trusted, justSynced, lastSync = true, true, time.Now()
 		case r := <-ui.requests:
 			var problems []string
-			if r.change != nil {
-				var s settings.Settings
-				if s, problems = r.change(c.s); problems == nil {
-					if s.TimeServer != c.s.TimeServer {
-						replace(resync, s.TimeServer)
-					}
-					c.s = s
-					if err := c.save(); err != nil {
-						problems = []string{"saving the settings failed: " + err.Error()}
-					}
-					log.Printf("settings changed in the web UI")
-					logSettings(c.s)
+			if r.change != nil || r.nightLight != nil {
+				server := c.s.TimeServer
+				problems = c.change(r, time.Now())
+				if c.s.TimeServer != server {
+					replace(resync, c.s.TimeServer)
 				}
 			} else if r.startSetup {
 				startSetup("Wi-Fi network changed")
@@ -354,6 +352,9 @@ func main() {
 			r.done <- problems
 		case sig := <-stop:
 			log.Printf("%s, clearing the display, switching off the night light and the amplifier", sig)
+			if !c.saveAt.IsZero() {
+				c.save()
+			}
 			disp.Show(display.Frame{}, display.Off)
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
