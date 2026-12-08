@@ -149,3 +149,4 @@ The clock would also take the weather and weather warnings from Home Assistant w
 ## License
 
 Everything in this repository, code and documentation, is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+
