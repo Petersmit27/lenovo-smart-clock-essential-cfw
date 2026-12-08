@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	maxConns = 4
+	maxConns     = 4
+	queuedEvents = 16
 
 	idleTimeout     = 2 * time.Minute
 	writeTimeout    = 10 * time.Second
@@ -132,6 +133,32 @@ func (s *Server) SetSensor(e *Sensor, value float32) {
 	s.setState(k, typeSensorState, sensorState(k, value))
 }
 
+// SetBinarySensor records the binary sensor's state and sends it to the
+// subscribed clients when it changed.
+func (s *Server) SetBinarySensor(e *BinarySensor, on bool) {
+	k := key(e)
+	s.setState(k, typeBinarySensorState, binarySensorState(k, on))
+}
+
+// Fire sends the event to the clients subscribed now. It is not kept for
+// clients that subscribe later, and it is dropped for a client that has
+// fallen behind, so it never waits for the network.
+func (s *Server) Fire(e *Event, eventType string) {
+	body := eventMessage(key(e), eventType)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		if !c.subscribed {
+			continue
+		}
+		select {
+		case c.events <- body:
+		default:
+			s.debugf("esphome: event %s %s for %s dropped, the client is behind", e.ID, eventType, c.name)
+		}
+	}
+}
+
 func (s *Server) setState(k uint32, kind uint16, body []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,7 +187,7 @@ func (s *Server) accept(l net.Listener) {
 			nc.Close()
 			continue
 		}
-		c := &conn{s: s, nc: nc, name: nc.RemoteAddr().String(), key: s.key, wake: make(chan struct{}, 1), done: make(chan struct{}), sent: map[uint32]uint64{}}
+		c := &conn{s: s, nc: nc, name: nc.RemoteAddr().String(), key: s.key, wake: make(chan struct{}, 1), events: make(chan []byte, queuedEvents), done: make(chan struct{}), sent: map[uint32]uint64{}}
 		s.conns[c] = false
 		s.mu.Unlock()
 		go c.serve()
@@ -202,20 +229,23 @@ func (s *Server) debugf(format string, args ...any) {
 }
 
 // conn is one client session. Its reader runs in serve; a second goroutine
-// writes state changes while the client is subscribed.
+// writes state changes and events while the client is subscribed.
 type conn struct {
-	s    *Server
-	nc   net.Conn
-	name string
-	key  []byte
-	wake chan struct{}
-	done chan struct{}
-	once sync.Once
+	s      *Server
+	nc     net.Conn
+	name   string
+	key    []byte
+	wake   chan struct{}
+	events chan []byte
+	done   chan struct{}
+	once   sync.Once
 
-	wmu        sync.Mutex
-	t          transport
+	// subscribed is guarded by s.mu, sent by pushStates.
 	subscribed bool
 	sent       map[uint32]uint64
+
+	wmu sync.Mutex
+	t   transport
 }
 
 func (c *conn) close() {
@@ -341,9 +371,9 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 		}
 		return c.write(typeListEntitiesDone, nil)
 	case typeSubscribeStatesRequest:
-		c.wmu.Lock()
+		c.s.mu.Lock()
 		c.subscribed = true
-		c.wmu.Unlock()
+		c.s.mu.Unlock()
 		select {
 		case c.wake <- struct{}{}:
 		default:
@@ -432,7 +462,7 @@ func (c *conn) write(kind uint16, body []byte) bool {
 }
 
 // pushStates sends every state the client has not seen yet, whenever a
-// state changes or the client subscribes. It also pings the client, because
+// state changes or the client subscribes, and the events. It also pings the client, because
 // aioesphomeapi does not ping while it receives states, and the session
 // ends after idleTimeout without a message from the client.
 func (c *conn) pushStates() {
@@ -448,18 +478,18 @@ func (c *conn) pushStates() {
 				return
 			}
 			continue
-		case <-c.wake:
-		}
-		c.wmu.Lock()
-		subscribed := c.subscribed
-		c.wmu.Unlock()
-		if !subscribed {
+		case body := <-c.events:
+			if !c.write(typeEvent, body) {
+				c.close()
+				return
+			}
 			continue
+		case <-c.wake:
 		}
 		c.s.mu.Lock()
 		var pending []state
 		for k, st := range c.s.states {
-			if st.version > c.sent[k] {
+			if c.subscribed && st.version > c.sent[k] {
 				pending = append(pending, st)
 				c.sent[k] = st.version
 			}

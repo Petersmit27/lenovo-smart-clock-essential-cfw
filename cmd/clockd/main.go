@@ -108,6 +108,7 @@ func main() {
 	mac := wlanMAC()
 	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac))
 	ui.ha = ha
+	c.alarmEvent = ha.alarm
 	c.unlock = ui.login.unlock
 	c.dismiss = ui.login.dismiss
 	c.reset = func() {
@@ -135,6 +136,8 @@ func main() {
 		ui.keypad = keypad
 		if muted, err = buttons.IsDown(keypad, buttons.Mute); err != nil {
 			log.Printf("buttons: %v", err)
+		} else {
+			ha.setMuted(muted)
 		}
 		go func() { log.Printf("buttons: %v", buttons.Read(keypad, keys)) }()
 	}
@@ -249,6 +252,9 @@ func main() {
 			mac = wlanMAC()
 		}
 		ha.setDevice(homeAssistantDevice(c.s.DeviceName, mac))
+		ha.setSynced(now, lastSync)
+		ha.setRinging(c.ring != nil && !c.ring.snoozed())
+		ha.updateSignal(now, wifi.Signal)
 		pairing := ha.tick(now)
 		if svc := services(); c.s.DeviceName != announced || !reflect.DeepEqual(svc, announcedServices) {
 			announced, announcedServices = c.s.DeviceName, svc
@@ -257,6 +263,7 @@ func main() {
 
 		for _, p := range presses.Held(now) {
 			debugf("press %s %s", p.Key, p.Kind)
+			ha.press(p)
 			c.press(p, now)
 		}
 		c.resetLeft, _ = presses.ResetLeft(now)
@@ -298,14 +305,17 @@ func main() {
 			if ev.Key == buttons.Mute {
 				muted = ev.Down
 				log.Printf("mute switch %s", onOff(muted))
+				ha.setMuted(muted)
 			}
 			for _, p := range presses.Event(ev) {
 				debugf("press %s %s", p.Key, p.Kind)
+				ha.press(p)
 				c.press(p, ev.Received)
 			}
 		case t := <-taps:
 			log.Printf("tap")
 			c.wakeUntil = t.Add(wakeTime)
+			ha.tap()
 			c.tap(t)
 		case r := <-weatherResults:
 			c.weatherResult(r)

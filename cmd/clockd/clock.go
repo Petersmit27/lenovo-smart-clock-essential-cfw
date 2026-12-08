@@ -26,14 +26,15 @@ const (
 // alarmClock is the behaviour on top of the hardware: alarms, ringing, the
 // buttons, the volume and the night light.
 type alarmClock struct {
-	s       settings.Settings
-	save    func() error
-	reset   func()
-	unlock  func(now time.Time)
-	dismiss func()
-	player  *audio.Player
-	chime   []float32
-	beep    []float32
+	s          settings.Settings
+	save       func() error
+	reset      func()
+	unlock     func(now time.Time)
+	dismiss    func()
+	alarmEvent func(what string)
+	player     *audio.Player
+	chime      []float32
+	beep       []float32
 
 	// checkedUntil is the end of the last search for due alarms; zero while
 	// the time is not valid.
@@ -80,10 +81,12 @@ func (c *alarmClock) tick(now time.Time, valid bool) {
 		log.Printf("alarm %d: snooze over", r.slot+1)
 		r.started, r.snoozedUntil = now, time.Time{}
 		c.playAlarm()
+		c.event("ringing")
 	}
 	if r := c.ring; r != nil && !r.snoozed() && now.Sub(r.started) >= time.Duration(c.s.RingTimeoutMinutes)*time.Minute {
 		log.Printf("alarm %d: stopped after %d minutes", r.slot+1, c.s.RingTimeoutMinutes)
 		c.stopRinging()
+		c.event("timeout")
 	}
 	if c.set != nil && c.set.expired(now) {
 		log.Printf("set mode: left without saving")
@@ -102,10 +105,17 @@ func (c *alarmClock) startRinging(slot int, at, now time.Time) {
 	c.ring = &ringing{slot: slot, started: now}
 	c.set = nil
 	c.playAlarm()
+	c.event("ringing")
 }
 
 func (c *alarmClock) playAlarm() {
 	c.player.Play(audio.Sound{Clip: c.chime, Gain: volumeGain(c.s.Volume), Loop: true, RampUp: rampUp})
+}
+
+func (c *alarmClock) event(what string) {
+	if c.alarmEvent != nil {
+		c.alarmEvent(what)
+	}
 }
 
 func (c *alarmClock) stopRinging() {
@@ -122,6 +132,7 @@ func (c *alarmClock) tap(now time.Time) {
 	r.snoozedUntil = now.Add(time.Duration(c.s.SnoozeMinutes) * time.Minute)
 	log.Printf("alarm %d: snoozed for %d minutes", r.slot+1, c.s.SnoozeMinutes)
 	c.player.Stop()
+	c.event("snoozed")
 }
 
 func (c *alarmClock) press(p buttons.Press, now time.Time) {
@@ -132,6 +143,7 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 	case c.ring != nil && p.Key == buttons.Alarm:
 		log.Printf("alarm %d: dismissed", c.ring.slot+1)
 		c.stopRinging()
+		c.event("dismissed")
 	case c.ring != nil && !c.ring.snoozed():
 	case c.set != nil:
 		if done, save := c.set.press(p, now); done {

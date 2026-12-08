@@ -72,3 +72,20 @@ func TestUnescape(t *testing.T) {
 		}
 	}
 }
+
+func TestSignal(t *testing.T) {
+	wireless := `Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+ wlan0: 0000    5.  -56.  -94.       0      0      0      0      0        0
+  uap0: 0000    5.   -2.  -94.       0      0      0      0      0        0
+`
+	if dbm, ok := signal(wireless); dbm != -56 || !ok {
+		t.Errorf("%d %t", dbm, ok)
+	}
+	if _, ok := signal(strings.Replace(wireless, "-56.", "0.", 1)); ok {
+		t.Error("a level of 0 taken as a signal")
+	}
+	if _, ok := signal(wireless[:strings.Index(wireless, " wlan0")]); ok {
+		t.Error("a signal without wlan0")
+	}
+}

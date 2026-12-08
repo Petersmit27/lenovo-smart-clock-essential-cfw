@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its light sensor. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
+`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its sensors, buttons and alarms. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
 Installed, it starts at boot in place of Lenovo's updater. It can also run by hand over adb without being installed; a reboot then brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
 
@@ -325,7 +325,7 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 
 ## Home Assistant
 
-The clock can join [Home Assistant](https://www.home-assistant.io/) through Home Assistant's own ESPHome integration. It then shows up there as one device with the light level as a sensor. Nothing needs to be installed in Home Assistant, and no key needs to be copied.
+The clock can join [Home Assistant](https://www.home-assistant.io/) through Home Assistant's own ESPHome integration. It then shows up there as one device with the clock's sensors, buttons and alarms. Nothing needs to be installed in Home Assistant, and no key needs to be copied.
 
 To pair:
 
@@ -335,7 +335,24 @@ To pair:
 
 If the clock does not show up as discovered, add it by hand within the 5 minutes: Add integration, ESPHome, and enter the clock's address as the host, with port 6053. Its name, `luna.local`, should work there as well (?).
 
-In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has one sensor, Illuminance, in lux. The clock sends a new value when the light changes by at least 0.2 lux and a tenth, at most every 10 seconds.
+In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has these entities:
+
+| Entity | Type | What it shows |
+|--------|------|---------------|
+| Illuminance | sensor, lux | the light level. A new value comes when the light changes by at least 0.2 lux and a tenth, at most every 10 seconds |
+| Mute switch | binary sensor | on while the mute switch is set to mute |
+| Alarm button, Play button, Plus button, Minus button | event | `press`: the button was pressed and let go within 2 seconds. `hold`: the button was held for 2 seconds. `hold` comes after the 2 seconds, while the button is still down |
+| Tap | event | `tap`: the clock was tapped, the same tap that snoozes an alarm |
+| Alarm | event | `ringing`: an alarm starts to ring, and again when a snooze is over. `snoozed`: a tap snoozed it. `dismissed`: the alarm button stopped it. `timeout`: it stopped by itself after `ring_timeout_minutes` |
+| Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
+| Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
+| Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
+
+For an event entity, Home Assistant shows the time of the last event as its state, and the event's type in the attribute `event_type`.
+
+A button gives its event whatever the clock does with the press. For example, the alarm button that dismisses an alarm gives `press` as well as the alarm's `dismissed`. Two buttons pressed together give no event, so the [reset](#reset-and-setup-hotspot) gives none.
+
+An event that happens while Home Assistant is not connected is lost: Home Assistant does not get it later. So an automation that waits for `dismissed` after `ringing` can wait forever, for example when the clock restarts while an alarm rings. Use the Alarm ringing sensor for that: it always shows what the clock does now.
 
 The Home Assistant page shows whether Home Assistant is connected now. Unpair, on the same page, removes the key; Home Assistant then shows the device as unavailable. A [reset](#reset-and-setup-hotspot) removes the key too.
 
@@ -343,7 +360,7 @@ To pair with the same Home Assistant again, press Pair. Home Assistant reports t
 
 Once paired, the clock talks to Home Assistant only encrypted, with that key. When it is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time anyone on the network could pair with the clock before Home Assistant does.
 
-Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), and a change of the clock's name after pairing.
+Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
 
 ## Stock services
 

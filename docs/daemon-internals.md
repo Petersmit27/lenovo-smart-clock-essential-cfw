@@ -282,12 +282,12 @@ Not tried (?): a real mDNS client on the clock's network (a browser opening `lun
 
 ## Home Assistant
 
-`clockd` speaks the ESPHome native API on TCP port 6053, so Home Assistant's ESPHome integration takes the clock for an ESPHome device. `internal/esphome` is the server: framing, the Noise handshake, the protobuf subset, the messages and the entities. `cmd/clockd/homeassistant.go` holds the key, the pairing window, the illuminance sensor and the web UI page.
+`clockd` speaks the ESPHome native API on TCP port 6053, so Home Assistant's ESPHome integration takes the clock for an ESPHome device. `internal/esphome` is the server: framing, the Noise handshake, the protobuf subset, the messages and the entities. `cmd/clockd/homeassistant.go` holds the key, the pairing window, the entities with what feeds them, and the web UI page.
 
 The protocol was read on 2026-12-08 in three places:
 
 - aioesphomeapi 46.30.0, the client library of Home Assistant 2026.12.1: `_frame_helper/noise.py`, `_frame_helper/plain_text.py`, `connection.py`, `client.py`, and the message definitions in `api_pb2.py`;
-- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `sensor.py`;
+- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `entry_data.py`, `sensor.py`, `binary_sensor.py`, `event.py`;
 - ESPHome's `dev` branch of that day: `api_frame_helper_noise.cpp`, `api_frame_helper_plaintext.cpp`, `api_connection.cpp`, `api_server.cpp`, `api.proto`, `mdns_component.cpp` and `noise.h`.
 
 ### Framing
@@ -321,8 +321,8 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 | 5 | `DisconnectRequest` | `DisconnectResponse` (6), then closes |
 | 7 | `PingRequest` | `PingResponse` (8) |
 | 9 | `DeviceInfoRequest` | `DeviceInfoResponse` (10), below |
-| 11 | `ListEntitiesRequest` | one `ListEntitiesSensorResponse` (16) per sensor, then `ListEntitiesDoneResponse` (19) |
-| 20 | `SubscribeStatesRequest` | a `SensorStateResponse` (25) for each value it has, and another one at every change |
+| 11 | `ListEntitiesRequest` | one `ListEntitiesBinarySensorResponse` (12), `ListEntitiesSensorResponse` (16) or `ListEntitiesEventResponse` (107) per [entity](#entities), then `ListEntitiesDoneResponse` (19) |
+| 20 | `SubscribeStatesRequest` | a `BinarySensorStateResponse` (21) or `SensorStateResponse` (25) for each state it has, another one at every change, and an `EventResponse` (108) for each event from then on |
 | 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
 | other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 and 38 (subscriptions to its actions and states) after connecting; neither needs an answer |
 
@@ -345,7 +345,39 @@ The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, 
 
 With `friendly_name` empty, Home Assistant names the device after `name`, with a capital: `Luna`. `project_name` stays empty because Home Assistant splits it at the first dot into the manufacturer and the model it shows (`async_get_manufacturer_model` in `manager.py`); a project name would replace Lenovo and Smart Clock Essential, and one without a dot fails there (?, read in the source, not tried).
 
-The illuminance sensor: object id `illuminance`, name `Illuminance`, unit `lx`, device class `illuminance`, 1 decimal, state class measurement. Its key is the 32-bit FNV-1 hash of the object id, so it stays the same across restarts. Home Assistant calls it `sensor.luna_illuminance`. `clockd` sends the light level rounded to 0.1 lux when it changed by at least 0.2 lux and by a tenth of the last value sent, and at most every 10 s. Without that margin a dark room, where the reading moves between 0.0 and 0.1 lux, gave Home Assistant a new value every 10 to 15 s. The value is a 32-bit float, so Home Assistant stores 0.6 as `0.600000023841858` and shows it with one decimal.
+### Entities
+
+| Object id | Type | Device class | Unit, decimals, state class | Category | Event types |
+|-----------|------|--------------|-----------------------------|----------|-------------|
+| `illuminance` | sensor | `illuminance` | lx, 1, measurement | | |
+| `mute` | binary sensor | | | | |
+| `alarm_button`, `play_button`, `plus_button`, `minus_button` | event | `button` | | | `press`, `hold` |
+| `tap` | event | | | | `tap` |
+| `alarm` | event | | | | `ringing`, `snoozed`, `dismissed`, `timeout` |
+| `alarm_ringing` | binary sensor | | | | |
+| `time_synced` | binary sensor | | | diagnostic | |
+| `wifi_signal` | sensor | `signal_strength` | dBm, 0, measurement | diagnostic | |
+
+The names are the object ids in words: `Illuminance`, `Mute switch`, `Alarm button`, `Wi-Fi signal` and so on. An entity's key in the API is the 32-bit FNV-1 hash of its object id, so it stays the same across restarts. Home Assistant 2026.12.1 builds the entity's unique id from the device's MAC and the entity's name (`build_unique_id` in aioesphomeapi's `model.py`, version 3: `<MAC>/0/sensor/Illuminance`), so renaming an entity in `clockd` would give Home Assistant a new entity and orphan the old one. Home Assistant calls them `sensor.luna_illuminance`, `binary_sensor.luna_mute_switch`, `event.luna_alarm_button` and so on.
+
+States and events are sent differently, as in ESPHome:
+
+- A state (sensor, binary sensor) is kept by the server. A client gets each state when it subscribes and then every change; a value equal to the last one is not sent again.
+- An event is not kept. It goes to the sessions subscribed at that moment, in the order of firing, and is lost for a client that is not connected. Home Assistant's `entry_data.py` passes on every `EventResponse`, also one equal to the previous (it skips equal states, but not events).
+- Each session has a queue of 16 events. When it is full, because the client does not read, further events for that session are dropped, with a line in the `-debug` log. Firing an event never waits for the network, so the buttons and the alarms behave the same whether Home Assistant is connected, slow or gone.
+- One goroutine per session sends both. Events keep their order among themselves, and so do states, but an event and a state change that come at the same moment may arrive in either order.
+
+Because events are lost while Home Assistant is not connected, the `alarm` event alone cannot tell whether an alarm rings now: after a restart of `clockd` during a ring, Home Assistant's last `alarm` event stays `ringing` (measured, see [Verification](#verification-2)). The binary sensor `alarm_ringing` is there for that: the main loop sets it every round from the alarm's state, and as a state it is sent again at every connect.
+
+What feeds them:
+
+- `illuminance`: the light level rounded to 0.1 lux, sent when it changed by at least 0.2 lux and by a tenth of the last value sent, and at most every 10 s. Without that margin a dark room, where the reading moves between 0.0 and 0.1 lux, gave Home Assistant a new value every 10 to 15 s. The value is a 32-bit float, so Home Assistant stores 0.6 as `0.600000023841858` and shows it with one decimal.
+- `mute`: the switch read with `EVIOCGKEY` at start, then each key event of the switch (see [hardware.md](hardware.md#mute-switch)). It has no state when the keypad cannot be opened.
+- the button events: the presses of [`buttons.Presses`](#button-presses), a short press as `press` and a long press as `hold`, before the main loop acts on them. A long press is reported at 2 s while the key is still down. The reset chord and presses of two keys together give none.
+- `tap`: every tap that the [tap detector](#tap-detection) reports, whether or not an alarm rings. Moving or picking up the clock is not reported: the detector takes it as one long spike and drops it, so there is no movement event.
+- `alarm`: `ringing` when an alarm starts and when a snooze ends, `snoozed` on a tap while it rings, `dismissed` on the alarm button while it rings or is snoozed, `timeout` after `ring_timeout_minutes`. A [reset](#reset) while it rings stops it without an event; the reset unpairs anyway.
+- `time_synced`: on while the last successful sync with the [time server](#time-server) is less than 3 hours old (a sync every hour, so two may fail). A time set from a browser does not count.
+- `wifi_signal`: the level of `wlan0` in `/proc/net/wireless` (the fourth column, `-56.` for -56 dBm), read once a minute and sent when it moved by 3 dB or more from the last value sent; no value while the line is missing or not negative, and Home Assistant keeps the last one. The web UI's status page reads the same file. On the clock that value matched `wpa_cli signal_poll`'s `RSSI` in 6 readings 3 s apart (-56 to -60 dBm). It also changes without `wpa_cli`, by 1 to 5 dB from one reading to the next 4 s later. Reading it costs a file read a minute, also when the clock is not paired.
 
 ### Pairing
 
@@ -374,7 +406,8 @@ Against a peer on the network that does not follow the protocol:
 - after the hello, a session ends after 2 minutes without a message. `clockd` pings each session every minute, as ESPHome does. aioesphomeapi pings only after 20 s without a message from the clock, so while the light level changes it does not ping at all;
 - a write that takes more than 10 s ends the session;
 - handshake frames of at most 128 bytes and messages of at most 8 KiB, as ESPHome's limits for the handshake and for small devices; a larger length ends the session before anything is read;
-- two goroutines per session, one reading, one sending state changes and pings;
+- two goroutines per session, one reading, one sending state changes, events and pings;
+- at most 16 events queued per session, see [Entities](#entities);
 - refused sessions are logged at most once a minute.
 
 ### Verification
@@ -395,6 +428,24 @@ Against Home Assistant 2026.12.1 in a container on another computer, which reach
 | Pair, and no pairing for 5 minutes | `home assistant: pairing window closed without pairing, port 6053 closed` exactly 5 minutes later, a goodbye, no PTR answer, the time back on the digits. During the window Home Assistant, which still had the old key, got `Handshake MAC failure`, fetched the device info in plaintext and started a re-authentication flow, step `reauth_encryption_removed_confirm` |
 | Pair, and that flow confirmed | `reauth_successful`; the clock got a key over the zero-key session and Home Assistant reconnected with it |
 | discovery | the entry deleted, Unpair, Pair. A small test integration in that Home Assistant started the ESPHome flow with source `zeroconf` (`hass.config_entries.flow.async_init`) with the host name, port and TXT records that `dig` read from the clock. The flow stopped at `discovery_confirm`, titled `luna`, with the MAC as unique id; confirmed, it created the entry and paired as above |
+
+The sensors and events were checked the same way on 2026-12-08, with a script in the container that printed every `state_changed` of the clock's entities from Home Assistant's WebSocket API. Buttons were injected with `sendevent` into `/dev/input/event0`, taps with `rawwrite` into `/dev/input/event1` (see [hardware.md](hardware.md#accelerometer-mir3da)).
+
+| Step | Result |
+|------|--------|
+| the encoding | the Go tests compare the list, state and event messages with the bytes that aioesphomeapi 46.30.0's `api_pb2` classes give for the same values, one per entity type; the message ids 12, 21, 107 and 108 and the field numbers were read from the same classes |
+| `clockd` started with the new entities | Home Assistant reconnected by itself and added the 9 new entities, with the device classes, units, categories and event types of the table above; no new line in Home Assistant's log |
+| plus held 3 s, then minus, play twice, alarm twice, short presses (150 ms) | `hold` for the plus button 2 s after the key went down, then `press` for each of the others, each in the same second as its press line in the `-debug` log (the log has whole seconds) |
+| alarm held 3 s | `hold`; set mode opened and closed by itself 30 s later |
+| a tap | `tap` |
+| an alarm with `snooze_minutes` and `ring_timeout_minutes` 1, volume 1: a tap 10 s after it started, the alarm button 10 s after the snooze ended; a second alarm left alone | `ringing`, `tap` and `snoozed`, `ringing` 60 s later, `press` for the alarm button and `dismissed`; then `ringing` and `timeout` 60 s later. Each in the same second as its line in the clock's log |
+| mute | `off` with the switch as it is. A key-down of the switch (`KEY_POWER`, 116) injected with `sendevent`, then a key-up 3 s later: `on`, then `off`. Flipping the real switch was not tried |
+| Wi-Fi signal | -56, -61, -55, -59 dBm over 10 minutes; by hand, `/proc/net/wireless` and `wpa_cli signal_poll` both read -57 |
+| time synced | `on` |
+| a second client, paired with Home Assistant's key through aioesphomeapi, subscribed and then stopped with `SIGSTOP`; 40 play presses, 300 ms apart | all 40 handled in the clock's log at the usual pace (the night light on and off), all 40 events in Home Assistant, none dropped for the stopped client (they fit in the socket buffers); the stopped client's session ended when it was killed |
+| `clockd` restarted | the same 10 entities in Home Assistant's entity registry, none twice; the event entities kept the time of their last event; no new line in Home Assistant's log |
+| an alarm snoozed twice with taps, then the alarm button while snoozed (second check, same day) | `ringing`, `snoozed`, `ringing`, `snoozed`, then `press` for the alarm button and `dismissed` |
+| `clockd` stopped with `killall` 6 s into a ring; the start script started it again 4 s later | the entities went `unavailable`, then back; the `alarm` entity came back with its last event, `ringing`. The new `clockd` did not ring that alarm again, so no further `alarm` event came |
 
 Without the ping from the clock, Home Assistant lost the connection every 2 minutes while the light level changed between 0.0 and 0.1 lux every 10 to 15 s: the sensor's history showed `unavailable` at each drop. With it, one session stayed up for 8 minutes, until the next restart of `clockd`, and the next one for 5 minutes, while the value changed 12 times; `unavailable` showed only at the restart.
 
@@ -871,6 +922,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 601 s, web UI polled (`/status.json` every 2 s, status page every 10 s, 291 requests from another computer on the Wi-Fi, none failed) | 13.8 s (user 5.9 s, system 8.0 s) | 2.3 % | 9.0 MB to 12.7 MB |
 | 1926 s, location in the Netherlands, weather and warnings every 15 minutes | 42.0 s | 2.2 % | 14.6 to 15.3 MB from the first minute to the 32nd, peak (`VmHWM`) 15.5 MB |
 | 600 s from 10 s after a start, with the mDNS responder, weather as above; 27 mDNS packets from other devices arrived in a 7-minute sample of the same network | 10.2 s (user 5.1 s, system 5.1 s) | 1.7 %; the build before it, running for days, used 1.6 % over 90 s the same hour | 14.2 MB at the start, 15.3 MB after 10 minutes, peak 15.6 MB |
+| 605 s from 11 s after a start, with the Home Assistant entities, Home Assistant connected, weather as above, no button pressed | 10.5 s (user 5.7 s, system 4.8 s) | 1.7 % | 14.3 MB at the start, 15.5 MB after 10 minutes, peak 15.8 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
 - Threads: 9 to 11. Binary size: 10.4 MB, and 10.9 MB with the mDNS responder.

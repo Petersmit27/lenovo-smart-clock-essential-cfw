@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
+	"hash/fnv"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"smart-clock-cfw/internal/audio"
+	"smart-clock-cfw/internal/buttons"
+	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/wifi"
 )
 
@@ -182,5 +190,122 @@ func TestHomeAssistantPage(t *testing.T) {
 	h.ServeHTTP(rw, r)
 	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "/wifi" || ui.ha.tick(time.Now()) {
 		t.Errorf("pair from the hotspot: %d %s", rw.Code, rw.Header().Get("Location"))
+	}
+}
+
+type apiMessage struct {
+	kind uint16
+	body string
+}
+
+// plainClient is Home Assistant on a plaintext session in the pairing
+// window, subscribed to the states.
+func plainClient(t *testing.T, h *homeAssistant, addr string) func() apiMessage {
+	t.Helper()
+	if err := h.pair(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	nc, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nc.Close() })
+	r := bufio.NewReader(nc)
+	read := func() apiMessage {
+		t.Helper()
+		nc.SetReadDeadline(time.Now().Add(2 * time.Second))
+		indicator, err := r.ReadByte()
+		size, err2 := binary.ReadUvarint(r)
+		kind, err3 := binary.ReadUvarint(r)
+		body := make([]byte, size)
+		_, err4 := io.ReadFull(r, body)
+		if err := errors.Join(err, err2, err3, err4); err != nil || indicator != 0 {
+			t.Fatalf("reading a message: %v", err)
+		}
+		return apiMessage{uint16(kind), string(body)}
+	}
+	nc.Write([]byte{0, 0, 1, 0, 0, 20})
+	if m := read(); m.kind != 2 {
+		t.Fatalf("hello answered with %d", m.kind)
+	}
+	return read
+}
+
+func entityKey(id string) string {
+	h := fnv.New32()
+	h.Write([]byte(id))
+	return string(binary.LittleEndian.AppendUint32([]byte{0x0d}, h.Sum32()))
+}
+
+func eventBody(id, eventType string) string {
+	return entityKey(id) + "\x12" + string(rune(len(eventType))) + eventType
+}
+
+func TestHomeAssistantEvents(t *testing.T) {
+	h, _, addr := newTestHomeAssistant(t)
+	read := plainClient(t, h, addr)
+	now := time.Now()
+	for _, step := range []struct {
+		name string
+		do   func()
+		want apiMessage
+	}{
+		{"mute on", func() { h.setMuted(true) }, apiMessage{21, entityKey("mute") + "\x10\x01"}},
+		{"short play", func() { h.press(buttons.Press{Key: buttons.Play, Kind: buttons.Short}) }, apiMessage{108, eventBody("play_button", "press")}},
+		{"long alarm", func() { h.press(buttons.Press{Key: buttons.Alarm, Kind: buttons.Long}) }, apiMessage{108, eventBody("alarm_button", "hold")}},
+		{"reset chord, then a tap", func() {
+			h.press(buttons.Press{Key: buttons.Alarm, Kind: buttons.Reset})
+			h.tap()
+		}, apiMessage{108, eventBody("tap", "tap")}},
+		{"minus", func() { h.press(buttons.Press{Key: buttons.Minus, Kind: buttons.Short}) }, apiMessage{108, eventBody("minus_button", "press")}},
+		{"alarm snoozed", func() { h.alarm("snoozed") }, apiMessage{108, eventBody("alarm", "snoozed")}},
+		{"never synced", func() { h.setSynced(now, time.Time{}) }, apiMessage{21, entityKey("time_synced")}},
+		{"synced an hour ago", func() { h.setSynced(now, now.Add(-time.Hour)) }, apiMessage{21, entityKey("time_synced") + "\x10\x01"}},
+		{"synced 3 hours ago", func() { h.setSynced(now, now.Add(-syncedFor)) }, apiMessage{21, entityKey("time_synced")}},
+		{"signal", func() { h.updateSignal(now, func() (int, bool) { return -56, true }) }, apiMessage{25, entityKey("wifi_signal") + "\x15\x00\x00\x60\xc2"}},
+	} {
+		step.do()
+		if got := read(); got != step.want {
+			t.Errorf("%s: %d % x, want %d % x", step.name, got.kind, got.body, step.want.kind, step.want.body)
+		}
+	}
+}
+
+func TestSignalRate(t *testing.T) {
+	h, _, _ := newTestHomeAssistant(t)
+	now := time.Now()
+	var sent []int
+	for i, dbm := range []int{-56, -58, -70, -68, -53, 0} {
+		h.updateSignal(now.Add(time.Duration(i)*signalEvery), func() (int, bool) { return dbm, dbm != 0 })
+		sent = append(sent, h.signal)
+	}
+	h.updateSignal(now.Add(5*signalEvery+time.Second), func() (int, bool) { return -80, true })
+	if want := []int{-56, -56, -70, -70, -53, -53}; !slices.Equal(sent, want) || h.signal != -53 {
+		t.Errorf("sent %v then %d, want %v then -53 and not -80 a second later", sent, h.signal, want)
+	}
+}
+
+func TestAlarmEvents(t *testing.T) {
+	var events []string
+	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, dismiss: func() {}, player: audio.Start(),
+		alarmEvent: func(what string) { events = append(events, what) }}
+	c.s.Zone = time.UTC
+	c.s.Alarms[0] = settings.Alarm{Time: 7 * 60, Repeat: settings.Once, Enabled: true}
+	at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
+	c.checkedUntil = at.Add(-time.Second)
+
+	c.tick(at, true)
+	c.tap(at.Add(time.Second))
+	c.tap(at.Add(2 * time.Second))
+	c.tick(at.Add(10*time.Minute), true)
+	c.press(buttons.Press{Key: buttons.Plus, Kind: buttons.Short}, at.Add(11*time.Minute))
+	c.press(buttons.Press{Key: buttons.Alarm, Kind: buttons.Short}, at.Add(11*time.Minute))
+	c.s.Alarms[0].Enabled = true
+	c.s.LastAlarm = time.Time{}
+	c.checkedUntil = at.Add(24*time.Hour - time.Second)
+	c.tick(at.Add(24*time.Hour), true)
+	c.tick(at.Add(24*time.Hour+15*time.Minute), true)
+	if want := []string{"ringing", "snoozed", "ringing", "dismissed", "ringing", "timeout"}; !slices.Equal(events, want) {
+		t.Errorf("%v, want %v", events, want)
 	}
 }

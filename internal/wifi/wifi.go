@@ -141,6 +141,27 @@ func Status() map[string]string {
 
 func Connected() bool { return Status()["wpa_state"] == "COMPLETED" }
 
+// Signal is wlan0's signal level in dBm from /proc/net/wireless; ok is false
+// when there is none.
+func Signal() (dbm int, ok bool) {
+	data, err := os.ReadFile("/proc/net/wireless")
+	if err != nil {
+		return 0, false
+	}
+	return signal(string(data))
+}
+
+func signal(wireless string) (int, bool) {
+	for line := range strings.Lines(wireless) {
+		f := strings.Fields(line)
+		if len(f) >= 4 && f[0] == "wlan0:" {
+			dbm, err := strconv.Atoi(strings.TrimSuffix(f[3], "."))
+			return dbm, err == nil && dbm < 0
+		}
+	}
+	return 0, false
+}
+
 type Network struct {
 	SSID   string
 	Signal int

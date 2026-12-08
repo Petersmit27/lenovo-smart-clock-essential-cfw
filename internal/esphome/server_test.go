@@ -435,3 +435,66 @@ func TestPing(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestEventsAndBinarySensors(t *testing.T) {
+	button := &Event{ID: "play_button", Name: "Play button", DeviceClass: "button", Types: []string{"press", "hold"}}
+	mute := &BinarySensor{ID: "mute", Name: "Mute switch"}
+	s := New(testDevice, mute, button)
+	if err := s.Listen("127.0.0.1:0", nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	addr := s.listener.Addr().String()
+
+	s.Fire(button, "press")
+	s.SetBinarySensor(mute, true)
+	c := dial(t, addr)
+	c.hello()
+	c.send(typeListEntitiesRequest, nil)
+	if f := c.expect(typeListEntitiesBinarySensor); string(f[1].bytes) != "mute" || uint32(f[2].value) != key(mute) {
+		t.Errorf("binary sensor %+v", f)
+	}
+	if f := c.expect(typeListEntitiesEvent); string(f[1].bytes) != "play_button" || string(f[8].bytes) != "button" {
+		t.Errorf("event %+v", f)
+	}
+	c.expect(typeListEntitiesDone)
+	s.Fire(button, "hold")
+	c.send(typeSubscribeStatesRequest, nil)
+	if f := c.expect(typeBinarySensorState); uint32(f[1].value) != key(mute) || f[2].value != 1 {
+		t.Errorf("state %+v", f)
+	}
+
+	s.Fire(button, "press")
+	s.Fire(button, "press")
+	s.SetBinarySensor(mute, false)
+	var events int
+	for range 3 {
+		switch kind, f := c.receive(); {
+		case kind == typeEvent && uint32(f[1].value) == key(button) && string(f[2].bytes) == "press":
+			events++
+		case kind != typeBinarySensorState || f[2].value != 0:
+			t.Errorf("message %d %+v", kind, f)
+		}
+	}
+	if events != 2 {
+		t.Errorf("%d press events, want 2", events)
+	}
+
+	behind := dial(t, addr)
+	behind.hello()
+	behind.send(typeSubscribeStatesRequest, nil)
+	behind.expect(typeBinarySensorState)
+	start := time.Now()
+	for range 100_000 {
+		s.Fire(button, strings.Repeat("x", 1000))
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("Fire waited for a client that does not read")
+	}
+	c.send(typePingRequest, nil)
+	for {
+		if kind, _ := c.receive(); kind == typePingResponse {
+			break
+		}
+	}
+}

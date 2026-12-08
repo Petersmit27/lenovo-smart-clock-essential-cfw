@@ -607,20 +607,12 @@ func alarmsFromForm(r *http.Request) ([]settings.Alarm, []slotView, []string) {
 
 var defaultSlot = settings.Defaults().Alarms[0]
 
-// wifiSignal reads the signal level of wlan0 from /proc/net/wireless.
 func wifiSignal() string {
-	data, _ := os.ReadFile("/proc/net/wireless")
-	for line := range strings.Lines(string(data)) {
-		if f := strings.Fields(line); len(f) > 3 && f[0] == "wlan0:" {
-			level := strings.TrimSuffix(f[3], ".")
-			dBm, err := strconv.Atoi(level)
-			if err != nil {
-				return level + " dBm"
-			}
-			return fmt.Sprintf("%d dBm (%s)", dBm, signalWord(dBm))
-		}
+	dBm, ok := wifi.Signal()
+	if !ok {
+		return "not connected"
 	}
-	return "not connected"
+	return fmt.Sprintf("%d dBm (%s)", dBm, signalWord(dBm))
 }
 
 func wrongCodesText(n int) string {
