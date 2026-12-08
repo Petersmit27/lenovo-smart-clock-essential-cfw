@@ -147,7 +147,7 @@ func TestLoginBudget(t *testing.T) {
 
 func TestLoginSessions(t *testing.T) {
 	l, path := newTestLogin(t)
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Now()
 	l.show(now, false, false)
 	session, _ := l.guess(shownCode(t, l, now), now, false, false, "test")
 	if ok, _ := l.valid("", now); ok {
