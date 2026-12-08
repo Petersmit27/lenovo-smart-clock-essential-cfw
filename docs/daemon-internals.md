@@ -6,7 +6,7 @@ How each part of `clockd` works and how it was verified on the clock. How to ins
 
 The main loop in `cmd/clockd` wakes every half second. Each time it looks for due alarms and writes the display when anything on it changed; every second it also reads the light sensor, checks the settings file for changes and writes both display chips. Button events and taps are handled as they arrive.
 
-The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines. They read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer). They send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler. The [login](#login) state (the code on the display, the sessions, the lock) is one struct under a mutex. The loop asks it for the code at every wake-up and tells it about the play button, and the handlers call it from their goroutines.
+The main loop in `cmd/clockd/main.go` is the single owner of the settings and the clock's state. The web handlers run in other goroutines. They read a snapshot of the status that the loop publishes after every wake-up, so at least twice a second (an atomic pointer). They send changes to the loop on a channel; the loop applies and saves them and replies. The time sync, the weather poller, the button reader, the accelerometer reader and the setup hotspot are goroutines that report to the loop through channels; the loop sends sounds to the audio player through its channel. The Wi-Fi and Update pages change files that the loop does not own (the Wi-Fi configuration and the binary) directly from the handler. The [login](#login) state (the code on the display, the sessions, the lock) is one struct under a mutex. The loop asks it for the code at every wake-up and tells it about the play button, and the handlers call it from their goroutines. The [Home Assistant](#home-assistant) pairing is another struct under a mutex, used the same way; its server runs each session in goroutines of its own.
 
 ```
 +----------------+                 +------------------------------------+
@@ -124,6 +124,7 @@ The reset chord comes from `internal/buttons` (see [Button presses](#button-pres
 - stops a ringing alarm, leaves set mode and switches the night light off;
 - writes the default settings;
 - removes `/data/cfw/sessions.json` and clears the [login](#login) state in memory: every browser is logged out, and the count of wrong codes is 0;
+- removes the [Home Assistant](#home-assistant) key and closes port 6053;
 - starts the setup hotspot.
 
 Verified with `CLOCKD_WIFI_CONF` on a scratch file and alarm and minus held for 13 s with `sendevent` into `/dev/input/event0`: the `-debug` log showed the time digits `12`, `11`, ... `1` for one second each, then
@@ -227,7 +228,7 @@ With the name `luna` and the web UI as its only service, the clock has these rec
 | `luna._http._tcp.local` | SRV | 120 s | port 80 at `luna.local` |
 | `luna._http._tcp.local` | TXT | 4500 s | one empty string |
 
-The services are a list that `clockd` can change while it runs (`Responder.Set`); the Home Assistant work will add `_esphomelib._tcp` to it. Every service gets the same four kinds of record, with the device name as the instance name.
+The services are a list that `clockd` can change while it runs (`Responder.Set`); it adds `_esphomelib._tcp` while it waits to pair with [Home Assistant](#home-assistant) and while it is paired. Every service gets the same four kinds of record, with the device name as the instance name.
 
 ### Answers
 
@@ -278,6 +279,134 @@ On the clock, with `-debug` (a line per answered query), `dig` on another comput
 The address handling was tried on the build computer instead, with the responder on one end of a veth pair between two network namespaces and a listener on the other end. The interface had no address at the start: no packets. 5 s after an address was added the listener got the two announcements, 1 s apart, with IP TTL 255. After the address was replaced by another, it got two announcements with the new address, and queries to the group were answered from it. After the address was removed the log said `mdns: va has no address, not answering`, and after it came back the responder announced again.
 
 Not tried (?): a real mDNS client on the clock's network (a browser opening `luna.local`, `avahi-browse`, Home Assistant's discovery), the clock losing and getting its Wi-Fi address, a boot, and the responder while the setup hotspot runs. The message building, the answers and the goodbyes are also in the unit tests of `internal/mdns`.
+
+## Home Assistant
+
+`clockd` speaks the ESPHome native API on TCP port 6053, so Home Assistant's ESPHome integration takes the clock for an ESPHome device. `internal/esphome` is the server: framing, the Noise handshake, the protobuf subset, the messages and the entities. `cmd/clockd/homeassistant.go` holds the key, the pairing window, the illuminance sensor and the web UI page.
+
+The protocol was read on 2026-12-08 in three places:
+
+- aioesphomeapi 46.30.0, the client library of Home Assistant 2026.12.1: `_frame_helper/noise.py`, `_frame_helper/plain_text.py`, `connection.py`, `client.py`, and the message definitions in `api_pb2.py`;
+- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `sensor.py`;
+- ESPHome's `dev` branch of that day: `api_frame_helper_noise.cpp`, `api_frame_helper_plaintext.cpp`, `api_connection.cpp`, `api_server.cpp`, `api.proto`, `mdns_component.cpp` and `noise.h`.
+
+### Framing
+
+| Session | Frame |
+|---------|-------|
+| plaintext | `00`, the body length as a varint, the message type as a varint, the protobuf body |
+| Noise | `01`, the payload length as 2 bytes big-endian, the payload. After the handshake the payload is encrypted; inside it are the message type (2 bytes), the body length (2 bytes) and the body |
+
+The first byte of a connection decides. `01` starts a Noise handshake. `00` is a plaintext session, taken only while the clock waits to pair. A paired clock answers `00` with the Noise frame `01` `Bad indicator byte`, as ESPHome's Noise code does; aioesphomeapi reports that as "Connection requires encryption". Any other first byte closes the connection.
+
+The Noise handshake is `Noise_NNpsk0_25519_ChaChaPoly_SHA256`, done with `github.com/flynn/noise`:
+
+1. The client sends a hello frame. aioesphomeapi sends it empty, `01 00 00`. Its length (2 bytes) and its payload follow `NoiseAPIInit` in the prologue, which is therefore `NoiseAPIInit\0\0`.
+2. The clock answers with its hello: `01` (the protocol it chose), the device name, `00`, the MAC of `wlan0` as 12 lowercase hex digits, `00`. aioesphomeapi reads the name and MAC from it, also when the handshake then fails.
+3. The client sends `00` and the first handshake message (its ephemeral key and a tag, 48 bytes).
+4. The clock answers `00` and the second message (48 bytes). From then on the client sends with the first cipher state of the split, the clock with the second.
+
+A handshake that fails gets a frame with `01` and the reason, then the connection closes. `Handshake MAC failure`, the reason for a wrong key, is the text aioesphomeapi reports as "Invalid encryption key".
+
+### Protobuf
+
+`internal/esphome/proto.go` encodes varints, length-delimited fields (strings, bytes) and fixed32 fields (floats, entity keys), and leaves out zero values, as proto3 does. The decoder also skips fixed64 fields. There is no generated code and no protobuf library.
+
+### Messages
+
+| Type | Message from the client | The clock |
+|------|-------------------------|-----------|
+| 1 | `HelloRequest` | `HelloResponse` (2): API version 1.10, `clockd <build date>`, the device name |
+| 3 | `AuthenticationRequest` | ignores it. Home Assistant 2026.12.1 still sends it; ESPHome dropped passwords in 2026.1 |
+| 5 | `DisconnectRequest` | `DisconnectResponse` (6), then closes |
+| 7 | `PingRequest` | `PingResponse` (8) |
+| 9 | `DeviceInfoRequest` | `DeviceInfoResponse` (10), below |
+| 11 | `ListEntitiesRequest` | one `ListEntitiesSensorResponse` (16) per sensor, then `ListEntitiesDoneResponse` (19) |
+| 20 | `SubscribeStatesRequest` | a `SensorStateResponse` (25) for each value it has, and another one at every change |
+| 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
+| other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 and 38 (subscriptions to its actions and states) after connecting; neither needs an answer |
+
+Before the hello only a ping or a disconnect is taken; anything else closes the connection.
+
+The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, below 1.6 lights use the old color fields, and below 1.10 the voice assistant features come from an old field. From 1.14 on the object id may be left out. From 1.15 on Home Assistant asks for `DeviceCapabilities` (149) after the device info and waits for the answer, which `clockd` does not give. So 1.10 covers the lights and the voice planned for the clock, and stays below 1.15.
+
+`DeviceInfoResponse`:
+
+| Field | Value |
+|-------|-------|
+| `name` | `device_name` |
+| `mac_address` | the MAC of `wlan0`, in capitals with colons; Home Assistant's unique id for the device |
+| `esphome_version` | the build date of `clockd`; Home Assistant shows it as the firmware |
+| `model`, `manufacturer` | `Smart Clock Essential`, `Lenovo` |
+| `webserver_port` | 80, which gives the device a Visit link to the web UI |
+| `api_encryption_supported` | true |
+| `api_encryption_provisionable` | true while the clock is not paired |
+| `friendly_name`, `project_name` | empty |
+
+With `friendly_name` empty, Home Assistant names the device after `name`, with a capital: `Luna`. `project_name` stays empty because Home Assistant splits it at the first dot into the manufacturer and the model it shows (`async_get_manufacturer_model` in `manager.py`); a project name would replace Lenovo and Smart Clock Essential, and one without a dot fails there (?, read in the source, not tried).
+
+The illuminance sensor: object id `illuminance`, name `Illuminance`, unit `lx`, device class `illuminance`, 1 decimal, state class measurement. Its key is the 32-bit FNV-1 hash of the object id, so it stays the same across restarts. Home Assistant calls it `sensor.luna_illuminance`. `clockd` sends the light level rounded to 0.1 lux when it changed by at least 0.2 lux and by a tenth of the last value sent, and at most every 10 s. Without that margin a dark room, where the reading moves between 0.0 and 0.1 lux, gave Home Assistant a new value every 10 to 15 s. The value is a 32-bit float, so Home Assistant stores 0.6 as `0.600000023841858` and shows it with one decimal.
+
+### Pairing
+
+| State | Port 6053 | Takes | `_esphomelib._tcp` TXT records |
+|-------|-----------|-------|--------------------------------|
+| not paired | closed | nothing | not announced |
+| pairing window, 5 minutes | open | plaintext, and Noise with the all-zero key | `version=<build date>`, `mac=<12 hex digits>`, `network=wifi`, `api_encryption_supported=Noise_NNpsk0_25519_ChaChaPoly_SHA256`, `api_provisioning=zero-psk` |
+| paired | open | Noise with the key | `version`, `mac` and `network` as above, `api_encryption=Noise_NNpsk0_25519_ChaChaPoly_SHA256` |
+
+These are the TXT records of ESPHome's `mdns_component.cpp` that Home Assistant reads, without the ones that describe ESPHome firmware (`config_hash`, `platform`, `board`). The service goes into the [mDNS](#mdns) responder's list when a window opens or the clock is paired, and leaves it otherwise; a change of the TXT records sends a goodbye for the old record and announces the new one.
+
+The key is only taken from a `NoiseEncryptionSetKeyRequest` in a Noise session with the zero key, while the window is open: base64 of 32 bytes that are not all zero. Over plaintext it is refused, so the key never crosses the network unencrypted; ESPHome still takes it there, with a warning that this ends in 2027.2.0, and Home Assistant 2026.12.1 uses the zero-key session when the device info says `api_encryption_provisionable`. A paired session cannot change the key either.
+
+When the key is taken, `clockd` writes `/data/cfw/homeassistant.json` with the key in base64 (`{"noise_psk": "..."}`, mode 600, through a temporary file, `fsync` and rename like the [settings file](#settings-file)), closes the window and answers success. 100 ms later it sends a `DisconnectRequest` to every session, closes them, and from then on takes only the new key, as ESPHome's `api_server.cpp` does. At start a file that cannot be read, or whose key is not 32 bytes, is logged and counts as not paired.
+
+Unpair in the web UI, a [reset](#reset) and the end of a window without pairing all close the port and end the sessions. Unpair and the reset also remove the file. The window opens only from the web UI, behind the [login](#login), and not on the setup hotspot, which serves only the Login and Wi-Fi pages.
+
+Home Assistant's `config_flow.py` has two ways in, and both end in the same key exchange. Discovery (`async_step_zeroconf`) aborts without a `mac` TXT record. It takes the unique id from `mac` and the name from `friendly_name` or the host name; with `api_encryption` in the TXT records it skips plaintext. The manual step (`async_step_user`) takes the host and port. Both go on to `_async_try_fetch_device_info`. Without `api_encryption`, it fetches the device info in plaintext and creates the entry. The integration then sends the key itself (`_handle_dynamic_encryption_key` in `manager.py`).
+
+### Limits
+
+Against a peer on the network that does not follow the protocol:
+
+- at most 4 sessions at a time. A fifth connection ends a session that has not said hello yet, so silent connections cannot keep Home Assistant out; when all 4 have said hello, the new connection is closed at once;
+- the handshake and the hello within 20 s of the connection;
+- after the hello, a session ends after 2 minutes without a message. `clockd` pings each session every minute, as ESPHome does. aioesphomeapi pings only after 20 s without a message from the clock, so while the light level changes it does not ping at all;
+- a write that takes more than 10 s ends the session;
+- handshake frames of at most 128 bytes and messages of at most 8 KiB, as ESPHome's limits for the handshake and for small devices; a larger length ends the session before anything is read;
+- two goroutines per session, one reading, one sending state changes and pings;
+- refused sessions are logged at most once a minute.
+
+### Verification
+
+Against Home Assistant 2026.12.1 in a container on another computer, which reached the clock through a router and a VPN, so without mDNS. The flows were driven through Home Assistant's REST and WebSocket API, the web UI with `curl` and the login code read from the `-debug` log.
+
+| Step | Result |
+|------|--------|
+| not paired, no window | `dig @<address> -p 5353 _esphomelib._tcp.local PTR` got no answer, `_services._dns-sd._udp.local PTR` only `_http._tcp.local.`; port 6053 closed |
+| Pair in the web UI | 303 back to the page, which said "Waiting for Home Assistant" and the end time; `home assistant: pairing window open for 5m0s`; the next display write `73 77 30 50 00 00 / 00 00 00 00 00 00, control ff`: `PAIr`, no icons, full brightness; `netstat` showed 6053 |
+| `dig` in the window | PTR `luna._esphomelib._tcp.local.`, SRV `0 0 6053 luna.local.`, TXT with the records in the table above |
+| Home Assistant's manual step with the address and port 6053 | `create_entry`, title `luna`. In the clock's log: a plaintext session of the flow; a plaintext session of the integration; a Noise session with the zero key; `key set`; the sessions closed; 6 s later a Noise session with the key that stayed. The page said Paired, with Home Assistant connected; the TXT record had `api_encryption`; the digits showed the time again; the file had mode 600 |
+| the device in Home Assistant | name `Luna`, manufacturer Lenovo, model Smart Clock Essential, firmware `2026-12-08`, configuration URL `http://<address>:80`; entity `sensor.luna_illuminance` in lx, device class illuminance |
+| values | 0.0 lux in the dark room; with a login code on the display the night light breathes and the sensor read 0.5 to 0.6 lux; Home Assistant's history had 0.0, 0.6, 0.5, 0.6, 11 s apart |
+| aioesphomeapi 46.30.0 inside the container, paired | plaintext: `RequiresEncryptionAPIError` "Connection requires encryption"; the zero key: `InvalidEncryptionKeyAPIError` with `received_name=luna` and the MAC; Home Assistant's key: API 1.10, the device info above, the sensor and a state |
+| `killall clockd`, restarted by the start script | `home assistant: paired, listening on port 6053`, and Home Assistant connected with its key 1 s after the start. A restart of Home Assistant reconnected as well |
+| Unpair in the web UI | the file gone, port 6053 closed, a goodbye for the 4 records of the service; Home Assistant showed the sensor `unavailable` |
+| Pair, and no pairing for 5 minutes | `home assistant: pairing window closed without pairing, port 6053 closed` exactly 5 minutes later, a goodbye, no PTR answer, the time back on the digits. During the window Home Assistant, which still had the old key, got `Handshake MAC failure`, fetched the device info in plaintext and started a re-authentication flow, step `reauth_encryption_removed_confirm` |
+| Pair, and that flow confirmed | `reauth_successful`; the clock got a key over the zero-key session and Home Assistant reconnected with it |
+| discovery | the entry deleted, Unpair, Pair. A small test integration in that Home Assistant started the ESPHome flow with source `zeroconf` (`hass.config_entries.flow.async_init`) with the host name, port and TXT records that `dig` read from the clock. The flow stopped at `discovery_confirm`, titled `luna`, with the MAC as unique id; confirmed, it created the entry and paired as above |
+
+Without the ping from the clock, Home Assistant lost the connection every 2 minutes while the light level changed between 0.0 and 0.1 lux every 10 to 15 s: the sensor's history showed `unavailable` at each drop. With it, one session stayed up for 8 minutes, until the next restart of `clockd`, and the next one for 5 minutes, while the value changed 12 times; `unavailable` showed only at the restart.
+
+Against a peer on the network, measured from another computer while paired: 300 connections in 18 s, each sending one of ten malformed starts (no bytes, varints of 11 bytes, lengths of 65535, a client hello of 129 bytes, random handshake bytes, an HTTP request) and then closing or waiting 0.5 s. `clockd` had 15 open files and 14.9 MB resident before and after. A Noise client sending one byte a second was closed after 20 s. With Home Assistant connected and 6 silent connections opened, 3 were taken; aioesphomeapi with the key then connected, and one silent connection was closed for it. A client name with `<script>`, a newline, an escape character and 5000 more characters showed escaped on the Home Assistant page, without the control characters and cut to 64 characters, and so in the log. A hello of more than 8 KiB ends the session.
+
+In a pairing window, aioesphomeapi 46.30.0: a key sent over plaintext was refused; two zero-key sessions setting different keys at the same time: one was taken, the other refused; after that the zero key and plaintext were refused, the first key connected and the second did not.
+
+Home Assistant's own log had one warning during each pairing, "Connection requires encryption", about 5 s after the key was set: a plaintext attempt by Home Assistant just before the Noise sessions that worked (?, which part of Home Assistant makes it was not looked into).
+
+The unit tests cover the protobuf encoding, the framing, a full handshake with `flynn/noise` as the client, pairing, the refusals, the limits, the window expiry, the key file and Unpair. A reset with a key was not run on the clock: it calls the same Unpair, which the unit tests cover.
+
+Not tried (?): discovery by a Home Assistant that sees the clock's mDNS, `luna.local` as the host in the manual step, a change of `device_name` after pairing, the Visit link, and Home Assistant versions other than 2026.12.1.
 
 ## Settings file
 
@@ -761,6 +890,8 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
 | `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
+| `cmd/clockd/homeassistant.go` | pairing with Home Assistant: the key file, the pairing window, the illuminance sensor, the Home Assistant page |
+| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities |
 | `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |

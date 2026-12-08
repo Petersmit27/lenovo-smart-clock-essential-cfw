@@ -269,6 +269,11 @@ func toMap(s Settings) map[string]any {
 // WriteFile replaces path atomically: it writes and syncs a temporary file in
 // the same directory, renames it over path and syncs the directory.
 func WriteFile(path string, data []byte) error {
+	return WriteFileMode(path, data, 0o644)
+}
+
+// WriteFileMode is WriteFile with the file's permissions.
+func WriteFileMode(path string, data []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
@@ -282,7 +287,7 @@ func WriteFile(path string, data []byte) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Chmod(tmp.Name(), 0o644)
+		err = os.Chmod(tmp.Name(), mode)
 	}
 	if err == nil {
 		err = os.Rename(tmp.Name(), path)

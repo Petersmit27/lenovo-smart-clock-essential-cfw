@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -104,6 +105,9 @@ func main() {
 		startSetup("no Wi-Fi network configured")
 	}
 	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath), scan: wifi.Scan}
+	mac := wlanMAC()
+	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac))
+	ui.ha = ha
 	c.unlock = ui.login.unlock
 	c.dismiss = ui.login.dismiss
 	c.reset = func() {
@@ -119,6 +123,7 @@ func main() {
 		c.save()
 		logSettings(c.s)
 		ui.login.reset()
+		ha.unpair("reset")
 		startSetup("reset")
 	}
 
@@ -167,8 +172,9 @@ func main() {
 	var sentInput weatherInput
 
 	webService := mdns.Service{Type: "_http._tcp", Port: 80}
-	announced := c.s.DeviceName
-	responder := mdns.New("wlan0", announced, webService)
+	services := func() []mdns.Service { return append([]mdns.Service{webService}, ha.services()...) }
+	announced, announcedServices := c.s.DeviceName, services()
+	responder := mdns.New("wlan0", announced, announcedServices...)
 	responder.Debugf = debugf
 	go responder.Run()
 
@@ -223,6 +229,7 @@ func main() {
 					log.Printf("brightness %s (light %.1f lux, step %d, offset %d)", b, lux, dimmer.Step(), c.s.BrightnessOffset)
 					level = b
 				}
+				ha.setLight(now, lux)
 			} else if level == display.Off {
 				level = dimmer.Lit(c.s.BrightnessOffset)
 			}
@@ -238,9 +245,14 @@ func main() {
 			}
 		}
 		access.apply(c.s.DeveloperAccess)
-		if c.s.DeviceName != announced {
-			announced = c.s.DeviceName
-			responder.Set(announced, webService)
+		if mac == "" {
+			mac = wlanMAC()
+		}
+		ha.setDevice(homeAssistantDevice(c.s.DeviceName, mac))
+		pairing := ha.tick(now)
+		if svc := services(); c.s.DeviceName != announced || !reflect.DeepEqual(svc, announcedServices) {
+			announced, announcedServices = c.s.DeviceName, svc
+			responder.Set(announced, svc...)
 		}
 
 		for _, p := range presses.Held(now) {
@@ -264,6 +276,8 @@ func main() {
 		code, showing := ui.login.showing(now, c.busy(), setup)
 		if showing {
 			bright = codeFrame(&frame, code)
+		} else if pairing && !c.busy() {
+			bright = codeFrame(&frame, pairText)
 		}
 		c.updateNightLight(now, valid, showing)
 		if frame != shown || bright != shownLevel || everySecond {

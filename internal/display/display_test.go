@@ -16,6 +16,9 @@ func TestStockFrames(t *testing.T) {
 	if f != want {
 		t.Errorf("% x, want % x", f, want)
 	}
+	if f.SetTime("PAIr"); f[0] != [6]byte{0x73, 0x77, 0x30, 0x50} {
+		t.Errorf("PAIr: % x", f[0])
+	}
 	if f.SetTime("12a4") == nil || f.SetTime("123") == nil {
 		t.Error("invalid time text accepted")
 	}

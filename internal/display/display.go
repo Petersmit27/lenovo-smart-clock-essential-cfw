@@ -12,6 +12,7 @@ var glyphs = map[rune]byte{
 	'0': 0x3f, '1': 0x06, '2': 0x5b, '3': 0x4f, '4': 0x66,
 	'5': 0x6d, '6': 0x7d, '7': 0x07, '8': 0x7f, '9': 0x6f,
 	' ': 0x00, '-': 0x40,
+	'A': 0x77, 'I': 0x30, 'P': 0x73, 'r': 0x50,
 }
 
 func digit(d int) byte {
@@ -44,7 +45,8 @@ func (f *Frame) SetColon(on bool) {
 	f.SetIcon("colon_bottom", on)
 }
 
-// SetTime shows four digits, spaces or dashes on the time digits.
+// SetTime shows four digits, spaces, dashes or the letters of PAIr on the
+// time digits.
 func (f *Frame) SetTime(text string) error {
 	runes := []rune(text)
 	if len(runes) != 4 {

@@ -33,7 +33,7 @@ var webFiles embed.FS
 var pages = map[string]*template.Template{}
 
 func init() {
-	for _, page := range []string{"status", "settings", "alarms", "wifi", "update", "login"} {
+	for _, page := range []string{"status", "settings", "alarms", "wifi", "update", "login", "homeassistant"} {
 		pages[page] = template.Must(template.ParseFS(webFiles, "web/layout.html", "web/"+page+".html"))
 	}
 }
@@ -68,6 +68,7 @@ type webUI struct {
 	status   atomic.Pointer[status]
 	requests chan request
 	login    *login
+	ha       *homeAssistant
 	scan     func() []wifi.Network
 	upload   atomic.Pointer[upload]
 	keypad   *os.File
@@ -95,6 +96,9 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /wifi", w.wifiPage)
 	mux.HandleFunc("GET /wifi/networks", w.networksJSON)
 	mux.HandleFunc("POST /wifi", w.wifiPage)
+	mux.HandleFunc("GET /homeassistant", w.homeAssistantPage)
+	mux.HandleFunc("POST /homeassistant/pair", w.homeAssistantPage)
+	mux.HandleFunc("POST /homeassistant/unpair", w.homeAssistantPage)
 	mux.HandleFunc("GET /update", w.updatePage)
 	mux.HandleFunc("POST /update/install", w.installUpdate)
 	mux.HandleFunc("POST /update/cancel", w.cancelUpdate)

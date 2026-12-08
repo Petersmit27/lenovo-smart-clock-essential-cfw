@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
+`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its light sensor. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
 Installed, it starts at boot in place of Lenovo's updater. It can also run by hand over adb without being installed; a reboot then brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
 
@@ -88,7 +88,7 @@ The build date is used to recognise a clock that lost its time (see [Time validi
 
 When `clockd` is installed, the start script waits while the one started by hand runs, and starts `/data/cfw/clockd` again when it exits.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown, web UI login and announcement of the name. With `-debug` it gets about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown, web UI login, announcement of the name and Home Assistant connection. With `-debug` it gets about three lines per second. `killall clockd` stops it.
 
 ## Settings
 
@@ -143,6 +143,7 @@ The pages are plain HTML with one stylesheet, all embedded in `clockd`; nothing 
 | Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, and the weekdays it repeats on; the number of slots, 1 to 10 |
 | Wi-Fi | `/wifi` | the network the clock is connected to, the signal and the address; a form to join another network, see [Wi-Fi](#wi-fi) |
+| Home Assistant | `/homeassistant` | pairing with Home Assistant, see [Home Assistant](#home-assistant) |
 | Update | `/update` | the running binary and its build date; a form to upload a new binary, see [Updates](#updates) |
 
 Each page groups its values into cards, in one column on a phone and two on a wide screen. The settings page has one form with one Save button below the cards:
@@ -227,7 +228,7 @@ What the login does and does not cover:
 | weather icons | sun, cloudy, fog, rain, snow, thunderstorm and wind, see [Weather](#weather) |
 | warning | while a weather warning is in force, see [Weather](#weather) |
 
-Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)). For 3 s after a button press they show a message: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM. Set mode and the reset countdown take precedence over it.
+Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)). For 3 s after a button press they show a message: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM. Set mode and the reset countdown take precedence over it. While the clock waits for [Home Assistant](#home-assistant) to pair, the digits show `PAIr` in the same way, unless a login code shows.
 
 The brightness follows the light sensor along a fixed curve (see [Brightness](daemon-internals.md#brightness)), shifted by `brightness_offset`.
 
@@ -322,6 +323,28 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 - When both apply, the brighter one wins.
 - While a [login](#login) code shows, the light breathes, from off to full brightness and back every 3 seconds, and goes back to the state above when the code goes.
 
+## Home Assistant
+
+The clock can join [Home Assistant](https://www.home-assistant.io/) through Home Assistant's own ESPHome integration. It then shows up there as one device with the light level as a sensor. Nothing needs to be installed in Home Assistant, and no key needs to be copied.
+
+To pair:
+
+1. Open the Home Assistant page of the [web UI](#web-ui) and press Pair. For 5 minutes the clock shows `PAIr` on its digits and waits for Home Assistant.
+2. In Home Assistant, open Settings, then Devices & services. The clock should show up as discovered, under its [name](#the-clocks-name) (?). Press Add.
+3. Home Assistant adds the device and gives the clock a key. `PAIr` goes away, and the web UI page says Paired.
+
+If the clock does not show up as discovered, add it by hand within the 5 minutes: Add integration, ESPHome, and enter the clock's address as the host, with port 6053. Its name, `luna.local`, should work there as well (?).
+
+In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has one sensor, Illuminance, in lux. The clock sends a new value when the light changes by at least 0.2 lux and a tenth, at most every 10 seconds.
+
+The Home Assistant page shows whether Home Assistant is connected now. Unpair, on the same page, removes the key; Home Assistant then shows the device as unavailable. A [reset](#reset-and-setup-hotspot) removes the key too.
+
+To pair with the same Home Assistant again, press Pair. Home Assistant reports that the device needs to be re-authenticated, because encryption was removed. Confirm, and it pairs again. Or delete the device in Home Assistant and pair as above.
+
+Once paired, the clock talks to Home Assistant only encrypted, with that key. When it is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time anyone on the network could pair with the clock before Home Assistant does.
+
+Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), and a change of the clock's name after pairing.
+
 ## Stock services
 
 At startup `clockd` stops:
@@ -350,6 +373,7 @@ Holding alarm and minus together for 12 s resets the clock. The digits count dow
 - writes the empty Wi-Fi configuration (no network) and removes `wpa_supplicant.conf.bak`, so the clock leaves its network;
 - resets the settings and alarms to the defaults, which switches [developer access](#developer-access) off;
 - logs every browser out of the web UI and clears the count of wrong login codes;
+- removes the [Home Assistant](#home-assistant) key;
 - starts the setup hotspot.
 
 It does not format `/data`: `clockd`, its log and the rest of `/data` stay. Unlike the stock reset, it does not reboot and does not touch Cast's data.

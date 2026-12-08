@@ -1,0 +1,26 @@
+{{define "title"}}Home Assistant{{end}}
+{{define "content"}}
+<div class="cards">
+{{if .Paired}}<form class="card" method="post" action="/homeassistant/unpair">
+<h2>{{template "icon" "home"}}Paired</h2>
+<p>The clock is paired with Home Assistant.</p>
+<dl><dt>Connected now</dt><dd>{{range .Clients}}{{.}}<br>{{else}}no{{end}}</dd></dl>
+<p>Unpair removes the key. Home Assistant then shows the clock as unavailable; delete the device there too.</p>
+<button>Unpair</button>
+</form>
+{{else if .Until}}<form class="card" method="post" action="/homeassistant/unpair">
+<h2>{{template "icon" "home"}}Waiting for Home Assistant</h2>
+<p>The clock shows PAIr and waits until {{.Until}}.</p>
+<p>In Home Assistant, open Settings, then Devices &amp; services. The clock shows up there as discovered: press Add.</p>
+<p>If it does not show up: Add integration, ESPHome, and enter {{.Host}} as the host.</p>
+<button class="plain">Cancel</button>
+</form>
+<script>setTimeout(() => location.reload(), 5000)</script>
+{{else}}<form class="card" method="post" action="/homeassistant/pair">
+<h2>{{template "icon" "home"}}Not paired</h2>
+<p>Pair the clock with Home Assistant to see its light sensor there.</p>
+<p>Press Pair, then add the clock in Home Assistant within 5 minutes.</p>
+<button>Pair</button>
+</form>
+{{end}}</div>
+{{end}}
