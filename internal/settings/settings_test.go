@@ -178,3 +178,42 @@ func TestDeviceName(t *testing.T) {
 		t.Errorf("%q %v", s.DeviceName, problems)
 	}
 }
+
+func TestEntities(t *testing.T) {
+	s, problems := Apply(Defaults(), map[string]string{"weather_entity": "weather.forecast_home", "alert_entity": "binary_sensor.storm_2"})
+	if problems != nil || s.WeatherEntity != "weather.forecast_home" || s.AlertEntity != "binary_sensor.storm_2" {
+		t.Fatalf("%v %q %q", problems, s.WeatherEntity, s.AlertEntity)
+	}
+	if s, problems := Apply(s, map[string]string{"weather_entity": "", "alert_entity": ""}); problems != nil || s.WeatherEntity != "" || s.AlertEntity != "" {
+		t.Errorf("clearing: %v", problems)
+	}
+	for _, values := range []map[string]string{
+		{"weather_entity": "sensor.temperature"},
+		{"weather_entity": "weather"},
+		{"weather_entity": "Weather.Home"},
+		{"alert_entity": "binary_sensor.storm warning"},
+		{"alert_entity": "binary_sensor."},
+		{"alert_entity": ".storm"},
+		{"alert_entity": "a.b.c"},
+		{"alert_entity": "_sensor.storm"},
+		{"alert_entity": "sensor.storm_"},
+		{"alert_entity": "sensor.<script>"},
+		{"alert_entity": "sensor." + strings.Repeat("a", 249)},
+		{"alert_entity": "sensor.luna_weather_warning"},
+		{"device_name": "my-clock", "alert_entity": "sensor.my_clock_weather_warning"},
+	} {
+		if unchanged, problems := Apply(Defaults(), values); len(problems) != 1 || unchanged.WeatherEntity != "" || unchanged.AlertEntity != "" {
+			t.Errorf("%v: %v", values, problems)
+		}
+	}
+	if _, problems := Apply(Defaults(), map[string]string{"alert_entity": "sensor." + strings.Repeat("a", 248)}); problems != nil {
+		t.Errorf("255 characters: %v", problems)
+	}
+	s, _ = Apply(Defaults(), map[string]string{"alert_entity": "sensor.kitchen_weather_warning"})
+	if _, problems := Apply(s, map[string]string{"device_name": "kitchen"}); len(problems) != 1 {
+		t.Errorf("renaming the clock after its alert entity: %v", problems)
+	}
+	if s, problems, _ := parse([]byte(`{"weather_entity": "sensor.x", "alert_entity": "sensor.luna_weather_warning"}`)); s.WeatherEntity != "" || s.AlertEntity != "" || len(problems) != 2 {
+		t.Errorf("file: %q %q %v", s.WeatherEntity, s.AlertEntity, problems)
+	}
+}

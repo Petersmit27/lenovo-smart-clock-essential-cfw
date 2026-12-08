@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 const (
@@ -53,6 +52,8 @@ type Server struct {
 	states      map[uint32]state
 	version     uint64
 	lastRefusal time.Time
+	subs        []Subscription
+	received    map[Subscription]string
 }
 
 type state struct {
@@ -62,7 +63,7 @@ type state struct {
 }
 
 func New(device Device, entities ...Entity) *Server {
-	return &Server{device: device, entities: entities, conns: map[*conn]bool{}, states: map[uint32]state{}}
+	return &Server{device: device, entities: entities, conns: map[*conn]bool{}, states: map[uint32]state{}, received: map[Subscription]string{}}
 }
 
 // SetEntities replaces the entities. Home Assistant lists them only when
@@ -260,8 +261,9 @@ type conn struct {
 	done   chan struct{}
 	once   sync.Once
 
-	// subscribed is guarded by s.mu, sent by pushStates.
+	// subscribed and asked are guarded by s.mu, sent by pushStates.
 	subscribed bool
+	asked      bool
 	sent       map[uint32]uint64
 
 	wmu sync.Mutex
@@ -281,6 +283,7 @@ func (c *conn) serve() {
 		c.s.mu.Lock()
 		hello := c.s.conns[c]
 		delete(c.s.conns, c)
+		c.s.forget(c)
 		c.s.mu.Unlock()
 		if hello {
 			log.Printf("esphome: %s disconnected", c.name)
@@ -404,6 +407,10 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 		return true
 	case typeSetNoiseKeyRequest:
 		return c.setKey(body)
+	case typeSubscribeHomeAssistantStates:
+		return c.subscribe()
+	case typeHomeAssistantState:
+		return c.homeAssistantState(body)
 	case typeLightCommand, typeSwitchCommand, typeNumberCommand, typeSelectCommand, typeTimeCommand:
 		return c.command(kind, body)
 	}
@@ -499,18 +506,7 @@ func (c *conn) command(kind uint16, body []byte) bool {
 
 // printable keeps a client's name to 64 printable characters, for the log
 // and the web UI.
-func printable(b []byte) string {
-	name := strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return -1
-	}, string(b))
-	if r := []rune(name); len(r) > 64 {
-		name = string(r[:64])
-	}
-	return name
-}
+func printable(b []byte) string { return clean(b, 64) }
 
 func (c *conn) write(kind uint16, body []byte) bool {
 	c.wmu.Lock()

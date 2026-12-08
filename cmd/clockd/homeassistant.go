@@ -22,6 +22,7 @@ import (
 	"smart-clock-cfw/internal/esphome"
 	"smart-clock-cfw/internal/mdns"
 	"smart-clock-cfw/internal/settings"
+	"smart-clock-cfw/internal/weather"
 )
 
 const (
@@ -85,6 +86,7 @@ type homeAssistant struct {
 	warning    *esphome.TextSensor
 	slots      []alarmSlot
 	pushed     controlStates
+	subs       []esphome.Subscription
 }
 
 type controlStates struct {
@@ -475,6 +477,27 @@ func (h *homeAssistant) setAlarmRepeat(n int) func(option string) {
 	}
 }
 
+// states asks Home Assistant for the weather entity, with the attributes
+// the clock reads, and the alert entity, and gives what it sent. A change
+// makes Home Assistant reconnect, because it asks for the list only then.
+func (h *homeAssistant) states(weatherEntity, alertEntity string) (map[esphome.Subscription]string, bool) {
+	var subs []esphome.Subscription
+	if weatherEntity != "" {
+		for _, a := range weather.HomeAssistantAttributes {
+			subs = append(subs, esphome.Subscription{EntityID: weatherEntity, Attribute: a})
+		}
+	}
+	if alert := (esphome.Subscription{EntityID: alertEntity}); alertEntity != "" && !slices.Contains(subs, alert) {
+		subs = append(subs, alert)
+	}
+	if !slices.Equal(subs, h.subs) {
+		h.subs = subs
+		h.server.SetSubscriptions(subs...)
+		log.Printf("home assistant: asking for %d states (weather %q, alerts %q), Home Assistant reconnects to get the list", len(subs), weatherEntity, alertEntity)
+	}
+	return h.server.HomeAssistantStates()
+}
+
 type homeAssistantView struct {
 	Paired  bool
 	Until   time.Time
@@ -503,6 +526,7 @@ func homeAssistantDevice(name, mac string) esphome.Device {
 
 func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 	var problems []string
+	var posted map[string]string
 	switch r.URL.Path {
 	case "/homeassistant/pair":
 		if err := w.ha.pair(time.Now()); err != nil {
@@ -510,6 +534,14 @@ func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 		}
 	case "/homeassistant/unpair":
 		w.ha.unpair("unpaired in the web UI")
+	case "/homeassistant/weather":
+		r.ParseForm()
+		changes := map[string]string{}
+		for _, key := range []string{"weather_entity", "alert_entity"} {
+			changes[key] = strings.ToLower(strings.TrimSpace(r.PostForm.Get(key)))
+		}
+		problems = w.apply(request{change: func(s settings.Settings) (settings.Settings, []string) { return settings.Apply(s, changes) }})
+		posted = changes
 	}
 	if r.Method == http.MethodPost && problems == nil {
 		http.Redirect(rw, r, "/homeassistant", http.StatusSeeOther)
@@ -518,9 +550,16 @@ func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 	if problems != nil {
 		rw.WriteHeader(http.StatusBadRequest)
 	}
-	st := w.status.Load().Settings
+	full := w.status.Load()
+	st := full.Settings
 	v := w.ha.view()
-	data := map[string]any{"Errors": problems, "Paired": v.Paired, "Clients": v.Clients, "Host": st.DeviceName + ".local"}
+	data := map[string]any{"Errors": problems, "Paired": v.Paired, "Clients": v.Clients, "Host": st.DeviceName + ".local",
+		"WeatherEntity": st.WeatherEntity, "AlertEntity": st.AlertEntity}
+	if posted != nil {
+		data["WeatherEntity"], data["AlertEntity"] = posted["weather_entity"], posted["alert_entity"]
+	} else {
+		data["WeatherNote"], data["AlertNote"] = feedNotes(full, time.Now())
+	}
 	if !v.Until.IsZero() {
 		layout := "15:04"
 		if st.TimeFormat == "12h" {

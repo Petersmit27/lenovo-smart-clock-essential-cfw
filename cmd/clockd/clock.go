@@ -56,6 +56,8 @@ type alarmClock struct {
 	savedAt      time.Time
 	weather      weather.Current
 	alerts       weather.Alerts
+	haWeather    haFeed
+	haAlerts     haFeed
 }
 
 type ringing struct {
@@ -267,7 +269,8 @@ func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
 	}
 	f.SetIcon("mic_muted", muted)
 	if valid {
-		showWeather(&f, c.weather, c.alerts, c.s.AlertsOn(), c.s.TemperatureUnit, now)
+		w, a, alertsOn := c.shownWeather(now)
+		showWeather(&f, w, a, alertsOn, c.s.TemperatureUnit, now)
 	}
 	return f
 }

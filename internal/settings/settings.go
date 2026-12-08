@@ -38,6 +38,8 @@ type Settings struct {
 	WeatherAlerts   string `json:"weather_alerts"`
 	DeveloperAccess bool   `json:"developer_access"`
 	DeviceName      string `json:"device_name"`
+	WeatherEntity   string `json:"weather_entity"`
+	AlertEntity     string `json:"alert_entity"`
 	// Zone is loaded from TimeZone, else from the place, else the system zone.
 	Zone *time.Location `json:"-"`
 }
@@ -195,6 +197,16 @@ func parse(data []byte) (Settings, []string, error) {
 	if check(!validDeviceName(s.DeviceName), "device_name %q is not 1 to 31 lowercase letters, digits or hyphens, without a hyphen at the start or the end", s.DeviceName) {
 		s.DeviceName = d.DeviceName
 	}
+	if check(!validEntityID(s.WeatherEntity) || s.WeatherEntity != "" && !strings.HasPrefix(s.WeatherEntity, "weather."),
+		"weather_entity %q is not the id of a weather entity, such as weather.home", s.WeatherEntity) {
+		s.WeatherEntity = d.WeatherEntity
+	}
+	if check(!validEntityID(s.AlertEntity), "alert_entity %q is not an entity id such as binary_sensor.storm_warning", s.AlertEntity) {
+		s.AlertEntity = d.AlertEntity
+	}
+	if check(s.AlertEntity != "" && s.AlertEntity == OwnWarningEntity(s.DeviceName), "alert_entity %q is this clock's own Weather warning", s.AlertEntity) {
+		s.AlertEntity = d.AlertEntity
+	}
 	if check(len(s.Alarms) == 0, "alarms is empty, slot 1 is the button alarm") {
 		s.Alarms = d.Alarms
 	}
@@ -218,6 +230,24 @@ func validHost(h string) bool {
 func validDeviceName(name string) bool {
 	return name != "" && len(name) <= 31 && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") == "" &&
 		name[0] != '-' && name[len(name)-1] != '-'
+}
+
+// validEntityID takes a Home Assistant entity id, domain.object_id, of
+// lowercase letters, digits and underscores, not starting or ending with an
+// underscore, or nothing.
+func validEntityID(id string) bool {
+	domain, object, found := strings.Cut(id, ".")
+	valid := func(part string) bool {
+		return part != "" && strings.Trim(part, "abcdefghijklmnopqrstuvwxyz0123456789_") == "" &&
+			part[0] != '_' && part[len(part)-1] != '_'
+	}
+	return id == "" || found && valid(domain) && valid(object) && len(id) <= 255
+}
+
+// OwnWarningEntity is the id Home Assistant gives the clock's Weather
+// warning sensor.
+func OwnWarningEntity(deviceName string) string {
+	return "sensor." + strings.ReplaceAll(deviceName, "-", "_") + "_weather_warning"
 }
 
 // Values gives the settings other than the alarms as text, keyed like the file.

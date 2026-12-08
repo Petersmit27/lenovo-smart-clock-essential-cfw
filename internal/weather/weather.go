@@ -15,13 +15,16 @@ import (
 	"smart-clock-cfw/internal/settings"
 )
 
-// Current is the weather at the location; Code is a WMO weather code.
+// Current is the weather at the location: a WMO weather code from
+// Open-Meteo, or a condition from Home Assistant. Celsius and WindKmh are
+// NaN when Home Assistant does not give them.
 type Current struct {
-	Celsius  float64
-	Code     int
-	WindKmh  float64
-	Source   string
-	Received time.Time
+	Celsius   float64
+	Code      int
+	Condition string
+	WindKmh   float64
+	Source    string
+	Received  time.Time
 }
 
 const userAgent = "smart-clock-cfw clockd"

@@ -198,8 +198,10 @@ func main() {
 	last, justSynced := now, false
 	var lastSync time.Time
 	publish := func() {
+		w, a, _ := c.shownWeather(now)
 		st := &status{Valid: valid, LastSync: lastSync, Lux: lux, Step: dimmer.Step(), Brightness: level,
-			Muted: muted, NightLight: c.lightLevel, Setup: setup, Busy: c.busy(), Settings: c.s, Weather: c.weather, Alerts: c.alerts}
+			Muted: muted, NightLight: c.lightLevel, Setup: setup, Busy: c.busy(), Settings: c.s, Weather: w, Alerts: a,
+			WeatherFeed: c.haWeather, AlertFeed: c.haAlerts}
 		st.Settings.Alarms = slices.Clone(c.s.Alarms)
 		if c.ring != nil {
 			r := *c.ring
@@ -258,7 +260,10 @@ func main() {
 		ha.setSynced(now, lastSync)
 		ha.setRinging(c.ring != nil && !c.ring.snoozed())
 		ha.updateSignal(now, wifi.Signal)
-		ha.setControls(c.s, c.lightOn, warningText(c.alerts, c.s.AlertsOn(), now))
+		states, live := ha.states(c.s.WeatherEntity, c.s.AlertEntity)
+		c.updateFeeds(states, live, now)
+		_, shownAlerts, alertsOn := c.shownWeather(now)
+		ha.setControls(c.s, c.lightOn, warningText(shownAlerts, alertsOn, now))
 		pairing := ha.tick(now)
 		if svc := services(); c.s.DeviceName != announced || !reflect.DeepEqual(svc, announcedServices) {
 			announced, announcedServices = c.s.DeviceName, svc
@@ -272,7 +277,8 @@ func main() {
 		}
 		c.resetLeft, _ = presses.ResetLeft(now)
 		c.tick(now, valid)
-		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid}); in != sentInput {
+		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid, c.haWeather.active(now), c.haAlerts.active(now)}); in != sentInput {
+			logSources(in, sentInput, c.s)
 			if in.location != sentInput.location {
 				c.weather, c.alerts = weather.Current{}, weather.Alerts{}
 			}
@@ -408,8 +414,8 @@ func logSettings(s settings.Settings) {
 		s.TimeFormat, s.TimeZone, s.Zone, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
 	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
 		s.Volume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
-	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t, device_name %s",
-		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess, s.DeviceName)
+	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t, device_name %s, weather_entity %q, alert_entity %q",
+		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess, s.DeviceName, s.WeatherEntity, s.AlertEntity)
 	for i, a := range s.Alarms {
 		log.Printf("settings: alarm %d %s", i+1, describe(a))
 	}

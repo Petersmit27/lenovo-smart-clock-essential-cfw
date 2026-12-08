@@ -115,6 +115,8 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `weather_alerts` | string | `"auto"` | the warning icon for MeteoAlarm warnings: `"on"`, `"off"`, or `"auto"`, which is on for a location in the Netherlands and off elsewhere |
 | `developer_access` | boolean | `false` | adb as root on port 5555 and a root shell over SSH on port 22, open to the network; see [Developer access](#developer-access) |
 | `device_name` | string | `"luna"` | the clock's name on the network, `<name>.local`; see [The clock's name](#the-clocks-name) for the rules |
+| `weather_entity` | string | `""` | a Home Assistant weather entity, such as `"weather.home"`, shown in place of Open-Meteo's weather. Empty uses Open-Meteo. See [Weather from Home Assistant](#weather-from-home-assistant) |
+| `alert_entity` | string | `""` | a Home Assistant entity, such as `"binary_sensor.storm_warning"`, that lights the warning icon in place of MeteoAlarm. Empty uses MeteoAlarm |
 
 Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
@@ -316,6 +318,8 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 - The weather icons follow the weather code, and the wind icon a strong wind (see [Current weather](daemon-internals.md#current-weather)).
 - The warning icon is lit while a yellow, orange or red MeteoAlarm warning for the location has started and not expired. `weather_alerts` is `"auto"` by default, which is on only in the Netherlands. Where the feed gives areas as polygons, the location is tested against them; elsewhere a warning is only found where the feed's area name matches the place name, which works for some places and not for others, see [MeteoAlarm](daemon-internals.md#meteoalarm).
 
+With a weather entity or an alert entity set, [Home Assistant](#weather-from-home-assistant) supplies the weather or the warnings instead.
+
 ## Night light
 
 - The play button switches it between off and `night_light_level`.
@@ -347,7 +351,7 @@ In Home Assistant the device is named after the clock, made by Lenovo, model Sma
 | Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
 | Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
 | Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
-| Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. See [Weather](#weather) |
+| Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. With an alert entity set, the text of that entity (see [Weather from Home Assistant](#weather-from-home-assistant)). See [Weather](#weather) |
 
 For an event entity, Home Assistant shows the time of the last event as its state, and the event's type in the attribute `event_type`.
 
@@ -380,13 +384,49 @@ Home Assistant lists the configuration entities in their own section of the devi
 - `custom` means a set of weekdays that is none of the other rules, such as `mon,wed,fri`. Such sets are made on the alarms page of the web UI. Choosing `custom` in Home Assistant changes nothing.
 - There is one set of alarm entities per alarm slot. When the number of slots changes in the web UI, Home Assistant reconnects to the clock and lists the entities again. For about 5 seconds every entity of the clock shows as unavailable. The entities of a removed slot are removed from Home Assistant, and automations that use them stop working. Adding the slot again brings them back under the same names.
 
+### Weather from Home Assistant
+
+The clock can show a weather entity of Home Assistant instead of the weather from Open-Meteo, and light its warning icon from any entity instead of MeteoAlarm. Set them on the Home Assistant page of the web UI, or as `weather_entity` and `alert_entity` in the settings file. Nothing is needed in Home Assistant besides the entities themselves. Leave a field empty to keep Open-Meteo or MeteoAlarm.
+
+- Weather entity: a `weather.` entity, for example from the Met.no integration. The clock shows its condition as an icon, its temperature and, from 39 km/h, the wind icon. Home Assistant may report °F or mph; the clock converts to its own `temperature_unit`.
+- Alert entity: any entity. The warning icon is lit while its state is anything but `off`, `none`, `false`, zero or empty. So a binary sensor that is `on` lights it, and so does a level such as `green`; for such a sensor, make a template binary sensor in Home Assistant and choose that. The alert entity lights the icon also when `weather_alerts` is off. The Weather warning sensor shows the state, or `<entity> is on` for an entity that is `on`. The clock's own Weather warning sensor cannot be chosen.
+
+| Condition in Home Assistant | Icons on the clock |
+|-----------------------------|--------------------|
+| `sunny`, `clear-night` | sun |
+| `partlycloudy`, `cloudy` | cloudy |
+| `fog` | fog |
+| `rainy`, `pouring` | rain |
+| `snowy` | snow |
+| `snowy-rainy` | snow and rain |
+| `hail` | snow |
+| `lightning` | thunderstorm |
+| `lightning-rainy` | thunderstorm and rain |
+| `windy` | wind |
+| `windy-variant` | cloudy and wind |
+| `exceptional`, anything else | none |
+
+A change in Home Assistant shows on the clock within a second. When a field is changed, Home Assistant reconnects to the clock, and its entities show as unavailable for about 5 seconds.
+
+While Home Assistant supplies the entity, the clock does not ask Open-Meteo (or MeteoAlarm). When it stops:
+
+- If Home Assistant is not connected, or the entity is `unavailable`, `unknown` or removed, the clock keeps the last values for an hour. It does the same with the last answer from Open-Meteo.
+- After that hour, the clock uses Open-Meteo (or MeteoAlarm) again, if a `location` is set. Without a location, the temperature and icons go blank.
+- When Home Assistant supplies the entity again, the clock switches back to it.
+
+Right after the entity is set, and after a restart of the clock, the clock goes on with Open-Meteo (or MeteoAlarm) until Home Assistant sends the entity for the first time.
+
+Home Assistant only sends a value when it changes. If the weather integration in Home Assistant stops updating but keeps its entity available, the clock cannot tell. It then keeps showing the old values.
+
+The page shows under each field where the data comes from now, and when it last changed. The status page says the same in its weather rows.
+
 The Home Assistant page shows whether Home Assistant is connected now. Unpair, on the same page, removes the key; Home Assistant then shows the device as unavailable. A [reset](#reset-and-setup-hotspot) removes the key too.
 
 To pair with the same Home Assistant again, press Pair. Home Assistant reports that the device needs to be re-authenticated, because encryption was removed. Confirm, and it pairs again. Or delete the device in Home Assistant and pair as above.
 
 Once paired, the clock talks to Home Assistant only encrypted, with that key. When it is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time anyone on the network could pair with the clock before Home Assistant does.
 
-Only Home Assistant, with the key it set when pairing, can change settings and alarms. During the 5 minutes of pairing, any device on the network can connect and read the clock's states, such as the alarm times, but it cannot change them.
+Only Home Assistant, with the key it set when pairing, can change settings and alarms, and supply the weather and warnings. During the 5 minutes of pairing, any device on the network can connect and read the clock's states, such as the alarm times, but it cannot change them.
 
 Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
 

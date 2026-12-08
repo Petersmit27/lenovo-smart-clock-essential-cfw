@@ -22,5 +22,16 @@
 <p>Press Pair, then add the clock in Home Assistant within 5 minutes.</p>
 <button>Pair</button>
 </form>
-{{end}}</div>
+{{end}}<form class="card" method="post" action="/homeassistant/weather">
+<h2>{{template "icon" "cloud"}}Weather from Home Assistant</h2>
+<p>Show a Home Assistant entity in place of the weather from Open-Meteo or the warnings from MeteoAlarm. Leave a field empty to keep those.</p>
+<label for="weather_entity">Weather entity</label>
+<input type="text" id="weather_entity" name="weather_entity" value="{{.WeatherEntity}}">
+<small>a weather entity, such as weather.home: its condition, temperature and wind</small>{{with .WeatherNote}}<small>{{.}}</small>{{end}}
+<label for="alert_entity">Alert entity</label>
+<input type="text" id="alert_entity" name="alert_entity" value="{{.AlertEntity}}">
+<small>any entity, such as binary_sensor.storm_warning: any state but off, none, false, zero or empty lights the warning icon</small>{{with .AlertNote}}<small>{{.}}</small>{{end}}
+<button>Save</button>
+</form>
+</div>
 {{end}}

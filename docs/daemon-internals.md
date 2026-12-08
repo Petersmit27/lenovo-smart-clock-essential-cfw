@@ -324,8 +324,10 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 | 11 | `ListEntitiesRequest` | one list message per [entity](#entities): `ListEntitiesBinarySensorResponse` (12), `...LightResponse` (15), `...SensorResponse` (16), `...SwitchResponse` (17), `...TextSensorResponse` (18), `...NumberResponse` (49), `...SelectResponse` (52), `...TimeResponse` (103) or `...EventResponse` (107); then `ListEntitiesDoneResponse` (19) |
 | 20 | `SubscribeStatesRequest` | a state message for each state it has, another one at every change: `BinarySensorStateResponse` (21), `LightStateResponse` (24), `SensorStateResponse` (25), `SwitchStateResponse` (26), `TextSensorStateResponse` (27), `NumberStateResponse` (50), `SelectStateResponse` (53) or `TimeStateResponse` (104); and an `EventResponse` (108) for each event from then on |
 | 32, 33, 51, 54, 105 | `LightCommandRequest`, `SwitchCommandRequest`, `NumberCommandRequest`, `SelectCommandRequest`, `TimeCommandRequest` | passes the command to the entity, only in a session encrypted with the key; see [Controls](#controls) |
+| 38 | `SubscribeHomeAssistantStatesRequest` | one `SubscribeHomeAssistantStateResponse` (39) per state the clock wants, only in a session encrypted with the key; see [Weather and alerts from Home Assistant](#weather-and-alerts-from-home-assistant) |
+| 40 | `HomeAssistantStateResponse` | kept when it is one of the states asked for, in a session that got them |
 | 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
-| other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 and 38 (subscriptions to its actions and states) after connecting; neither needs an answer |
+| other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 (subscription to its actions) after connecting; it needs no answer |
 
 Before the hello only a ping or a disconnect is taken; anything else closes the connection.
 
@@ -379,7 +381,7 @@ What feeds them:
 - `tap`: every tap that the [tap detector](#tap-detection) reports, whether or not an alarm rings. Moving or picking up the clock is not reported: the detector takes it as one long spike and drops it, so there is no movement event.
 - `alarm`: `ringing` when an alarm starts and when a snooze ends, `snoozed` on a tap while it rings, `dismissed` on the alarm button while it rings or is snoozed, `timeout` after `ring_timeout_minutes`. A [reset](#reset) while it rings stops it without an event; the reset unpairs anyway.
 - `time_synced`: on while the last successful sync with the [time server](#time-server) is less than 3 hours old (a sync every hour, so two may fail). A time set from a browser does not count.
-- `weather_warning`: the headlines of the [MeteoAlarm](#meteoalarm) warnings in force now, as long as the warning icon would show them (`weather_alerts` on, data less than an hour old), each headline once, joined with `; ` and cut to 255 characters, Home Assistant's limit for a state. `none` otherwise.
+- `weather_warning`: with an alert entity set, the text of that entity (see [Weather and alerts from Home Assistant](#weather-and-alerts-from-home-assistant)); otherwise the headlines of the [MeteoAlarm](#meteoalarm) warnings in force now, as long as the warning icon would show them (`weather_alerts` on, data less than an hour old), each headline once, joined with `; ` and cut to 255 characters, Home Assistant's limit for a state. `none` otherwise.
 - `wifi_signal`: the level of `wlan0` in `/proc/net/wireless` (the fourth column, `-56.` for -56 dBm), read once a minute and sent when it moved by 3 dB or more from the last value sent; no value while the line is missing or not negative, and Home Assistant keeps the last one. The web UI's status page reads the same file. On the clock that value matched `wpa_cli signal_poll`'s `RSSI` in 6 readings 3 s apart (-56 to -60 dBm). It also changes without `wpa_cli`, by 1 to 5 dB from one reading to the next 4 s later. Reading it costs a file read a minute, also when the clock is not paired.
 
 ### Controls
@@ -418,6 +420,69 @@ Limits for the controls, against a client that has the key and misbehaves:
 - commands are taken one at a time, at most every 50 ms over all sessions; the reader of the session waits, so a flood fills the socket buffers and delays the commands, Home Assistant's included, but not the main loop;
 - commands write the settings file at most once per 5 s, also under a steady flood. The file is about 1 KB. `/data` is UBIFS on 476 erase blocks of 248 KiB with 4 KiB pages; the highest erase count in `/sys/class/ubi/ubi8/max_ec` was 240 on 2026-12-08. How many erase cycles the NAND takes is not known (?), so the limit guards against an automation that loops, not against normal use;
 - out-of-range and non-finite values, unknown options and keys and long strings are refused before or in the main loop, as above. Messages stay below the 8 KiB limit of every session.
+
+### Weather and alerts from Home Assistant
+
+The settings `weather_entity` and `alert_entity` make the clock ask Home Assistant for entity states, as an ESPHome device does with `homeassistant` sensors. Read on 2026-12-08 in aioesphomeapi 46.30.0 (`client.py`: `subscribe_home_assistant_states_and_services`, `client_base.py`, message ids 38, 39 and 40 in `core.py`, fields in `api_pb2`) and Home Assistant 2026.12.1 (`manager.py`: `async_on_state_subscription`, `_send_home_assistant_state`, `_send_home_assistant_state_event`):
+
+- After connecting, Home Assistant sends `SubscribeHomeAssistantStatesRequest` (38, no fields) together with 20 and 34. It keeps listening for `SubscribeHomeAssistantStateResponse` (39: `entity_id` 1, `attribute` 2, `once` 3) for the whole session.
+- For each subscription it sends the current state at once, then each change, as `HomeAssistantStateResponse` (40: `entity_id` 1, `state` 2, `attribute` 3). For an attribute it sends the attribute as text (`str()` in Python; booleans as `on`/`off`).
+- It sends nothing when the entity does not exist, or the attribute is missing. When the entity or the attribute is removed later, it sends `None`. It sends nothing again while the value stays the same, so there is no periodic resend.
+- The integration's "allow the device to perform Home Assistant actions" option applies to actions only, not to these subscriptions.
+
+What the clock asks for: with a weather entity, its state (the condition) and the attributes `temperature`, `temperature_unit`, `wind_speed` and `wind_speed_unit`; with an alert entity, its state. `once` is never set. Home Assistant asks for the list only when it connects, so a changed list ends the sessions with a `DisconnectRequest`, as a changed list of entities does, and Home Assistant connects again about 5 s later.
+
+Limits:
+
+- The clock answers 38 only in a session encrypted with the key. A plaintext or zero-key session in the pairing window gets no subscriptions, and its states are ignored, so it cannot feed the clock weather.
+- A state is kept only from a session that got the subscriptions, and only for an entity and attribute asked for. It is kept as at most 255 printable characters; messages are at most 8 KiB anyway.
+- The states sit in a map in `internal/esphome`. The main loop reads it once per round (twice a second) and makes no request of its own, so a flood of states does not wake the main loop. Nothing of it is saved. Each change of values is one line in the log, so a flood that keeps changing them writes at most two lines a second per entity.
+- When the last session that got the subscriptions ends, the states are dropped; Home Assistant sends them all again when it reconnects.
+- Numbers are taken only when finite and at most 1000 in size, so `nan`, `inf` or `1e300` cannot reach the conversion to whole degrees.
+
+Conversion (`internal/weather/homeassistant.go`): temperature from `°C` or `°F` to °C (the two units Home Assistant has for a weather entity); wind from `km/h`, `m/s`, `mph`, `kn`, `ft/s` or `Beaufort` (0.836 × B^1.5 m/s, so force 6 is 44 km/h and lights the wind icon, force 5 is 34 km/h and does not) to km/h. These are the units Home Assistant's weather entities allow (`VALID_UNITS_TEMPERATURE` and `VALID_UNITS_WIND_SPEED` in its `weather/const.py`, plus kelvin). A missing value, an unknown unit or a value that is not a number leaves the temperature digits blank or the wind icon off; the condition icons still show. The condition is mapped to icons by the table in [daemon.md](daemon.md#weather-from-home-assistant). It follows the mapping of Open-Meteo's codes where the two meet (Home Assistant's own `open_meteo` integration maps codes 0 and 1 to `sunny`, 2 to `partlycloudy`, 3 to `cloudy`, 45 and 48 to `fog`, and so on); `clear-night` shows the sun, as WMO code 0 does at night. The display has no hail or night icon: `hail` shows snow.
+
+The alert rule: a state of `off`, `none`, `false` (any case), a number equal to zero (`0`, `0.0`) or empty is no warning; any other known state is one, with the state as its text. `on` says nothing by itself, so its text is `<entity> is on`.
+
+The clock's own `sensor.<device_name>_weather_warning` is refused as alert entity by the settings check, also when `device_name` is changed to match. Home Assistant builds that id with `slugify("<device_name> Weather warning")`, which turns hyphens into underscores: checked with its `slugify` for `luna`, `m-five` and `my-clock-2`, and on the test Home Assistant for a device named `mfive`. An entity renamed in Home Assistant gets past the check. That loop is harmless: with a test server on the host and the test Home Assistant on 2026-12-08, the own sensor as alert entity stayed at `none`, and an echo of a text gives the same text.
+
+Staleness, in `cmd/clockd/weather.go` (`haFeed`): Home Assistant counts as vouching for its values while a session that got the subscriptions is open and the entity's state is known, that is not `unavailable`, `unknown` or `None`. The values of the last such round are kept, with that time as their age. Before the first such round, after a start of `clockd` or with a newly set entity, Home Assistant is not the source yet and the poller goes on, so a clock that starts while Home Assistant is away shows Open-Meteo's weather at once (unit test `TestWeatherFeed`; not tried on the clock (?)).
+
+- Home Assistant is the source for an hour after it last vouched. In that hour the clock shows its last values, if any, and the poller does not ask Open-Meteo or MeteoAlarm. This is the same hour after which Open-Meteo data is blanked, so a value is never shown more than an hour after its source last stood by it.
+- After that hour, the clock uses Open-Meteo or MeteoAlarm data again, which the poller now fetches at once, if `location` is set. As soon as Home Assistant vouches again, it is the source again. Switching to Open-Meteo needs an hour without Home Assistant, so the sources cannot flap.
+- Home Assistant cannot tell the clock that a weather integration stopped updating while its entity stays available; the clock then shows the old values for as long as that lasts.
+- The hour is measured on Go's monotonic clock, so the time sync after a boot does not shorten or stretch it.
+- Home Assistant sends the state and each attribute as separate messages. A round that falls between them would show the new condition with the old temperature, or no temperature after a reconnect, for half a second (?, not seen: the messages of one change arrived within the same round in every test).
+
+The clock logs each switch (`weather: from Home Assistant's weather.home, Open-Meteo is not asked`, `weather: nothing from Home Assistant's weather.home for an hour, Open-Meteo is asked`) and each change of values (`weather from weather.home: -3.4 °C, condition rainy, icons rain+wind, wind 45 km/h`).
+
+The bytes were checked against aioesphomeapi 46.30.0's `api_pb2` (`SerializeToString` of `SubscribeHomeAssistantStateResponse` with and without an attribute, and of the `HomeAssistantStateResponse` messages its client sends), in `internal/esphome/subscribe_test.go`.
+
+Checked without the clock on 2026-12-08: `clockd`'s Home Assistant code (`loadHomeAssistant`, `states`, `updateFeeds`, `shownWeather`, `setControls`) ran in a throwaway Go test on the host, and the test Home Assistant 2026.12.1 paired with it as a second ESPHome device. States were set through Home Assistant's REST API and the display bytes and states were logged every 200 ms:
+
+- the state and the 4 attributes arrived within a second of connecting; alert `on`, `Red: storm <b>&` and `0` gave the expected text and warning bit;
+- `unavailable` set without attributes: Home Assistant sent `None` for every attribute, and the last values stayed;
+- -0.4 °C showed `0` without a minus; `12,5` left the digits blank; 99.5 °F showed `38`; Beaufort 6 lit the wind icon;
+- an entity deleted in Home Assistant: `None` for the state and the attributes; an entity that did not exist when Home Assistant connected: nothing, then all values as soon as it was created;
+- a restart of Home Assistant: the session ended, the states were dropped, and the last values stayed while it came back;
+- aioesphomeapi's own client with the key: without a subscription request, nothing changed; with one, it got the 6 subscriptions (`attribute` empty for the state) and its states replaced Home Assistant's until Home Assistant sent a change. Any client with the key is trusted that far.
+
+Verified on the clock on 2026-12-08 against Home Assistant 2026.12.1 with a template weather entity driven by `input_select` and `input_number` helpers, an `input_boolean` and an `input_text` as alert entities, and the display bytes from the `-debug` log (second chip; byte 1 the ones digit, byte 3 minus `01`, hundreds `06`, °F `08`, °C `10`, fog `20`, warning `40`; byte 4 sun `01`, cloudy `02`, wind `04`, snow `08`, rain `10`, thunderstorm `20`):
+
+| Step | Result |
+|------|--------|
+| both entities set on the Home Assistant page | `asking for 6 states`, the session ended, Home Assistant connected again 5 s later, the weather 1 s after that; `weather: from Home Assistant's weather.test, Open-Meteo is not asked` and the same for MeteoAlarm. That no request followed was not checked in the log before the clock was unplugged (?) |
+| every condition at 5 °C, wind 10 km/h | byte 4: `sunny`, `clear-night` `01`; `partlycloudy`, `cloudy` `02`; `rainy`, `pouring` `10`; `snowy`, `hail` `08`; `snowy-rainy` `18`; `fog` byte 3 `30` (°C and fog); `lightning` `20`; `lightning-rainy` `30`; `windy` `04`; `windy-variant` `06`; `exceptional` `00` |
+| -3.4, -15, -0.4, 99.5, 150, 199, 200, -199.6 °C, clock in °C | `-3`, `-15`, `0`, `100`, `150`, `199` with minus and hundreds as needed; 200 and -199.6 left the digits and unit blank |
+| 40, -30, 93.4 °C, clock in °F | `104`, `-22`, blank (200 °F) |
+| Home Assistant switched to US customary units (`temperature: 104`, `-22`, `26` °F; wind in mph), clock in °F, then in °C | `104`, `-22`, `26` °F; `-3` °C |
+| wind 38.9 and 39 km/h | wind icon off, on. In mph Home Assistant rounds 39 km/h to 24.23 mph, 38.99 km/h, so the icon stayed off |
+| six temperature changes, read on `/status.json` from another computer | 0.14 to 0.59 s after the service call returned |
+| the weather entity `unavailable` | the last values stayed on the display; the page said `weather.test is unavailable; the last values are shown until` an hour later |
+| `input_boolean` alert on, off | warning bit `40` on and off; `sensor.luna_weather_warning` `input_boolean.test_storm is on`, then `none`, both before the display was read 2.5 s after the change |
+| `input_text` alert `Orange wind warning <b>&`, then `none` | warning on, the sensor showed the text unchanged; then off and `none` |
+
+Not verified on the clock (?): whether the poller really stops (no `GET` lines while Home Assistant is the source), an entity removed or never existing, Home Assistant stopped for more than an hour and the fallback to Open-Meteo and back, clearing both settings, a restart of `clockd` with the settings set, the self-reference refusal through the page, and the CPU and memory use with the subscriptions. The unit tests cover the state machine (connected, disconnected for 59 and 60 minutes, back with `unavailable`, back with values, the entity cleared and changed), the alert rule, the conversions, the mapping, the settings checks, the page, and states refused from plaintext and zero-key sessions and before the subscription.
 
 ### Pairing
 
@@ -1019,7 +1084,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `internal/brightness` | light sensor and brightness curve |
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |
 | `internal/settings` | settings file, its limits and the alarm model |
-| `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching |
+| `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching; reading Home Assistant weather and alert states |
 | `internal/wifi` | `wpa_supplicant` configuration, `wpa_cli` status and scan, the hotspot through `net_mgr` |
 | `scripts/clockd_push.sh` | build, copy to `/data/cfw` and restart |
 | `scripts/install_clockd.sh`, `scripts/uninstall_clockd.sh`, `scripts/clockd_start.sh` | install to start at boot, undo it; the start script |

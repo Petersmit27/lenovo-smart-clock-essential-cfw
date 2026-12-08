@@ -40,19 +40,21 @@ func init() {
 
 // status is what the main loop publishes for the web UI, twice per second.
 type status struct {
-	Valid      bool
-	LastSync   time.Time
-	Lux        float64
-	Step       int
-	Brightness display.Brightness
-	Muted      bool
-	NightLight int
-	Setup      bool
-	Busy       bool
-	Ring       *ringing
-	Settings   settings.Settings
-	Weather    weather.Current
-	Alerts     weather.Alerts
+	Valid       bool
+	LastSync    time.Time
+	Lux         float64
+	Step        int
+	Brightness  display.Brightness
+	Muted       bool
+	NightLight  int
+	Setup       bool
+	Busy        bool
+	Ring        *ringing
+	Settings    settings.Settings
+	Weather     weather.Current
+	Alerts      weather.Alerts
+	WeatherFeed haFeed
+	AlertFeed   haFeed
 }
 
 // request is a change the main loop applies: change and nightLight,
@@ -103,6 +105,7 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /homeassistant", w.homeAssistantPage)
 	mux.HandleFunc("POST /homeassistant/pair", w.homeAssistantPage)
 	mux.HandleFunc("POST /homeassistant/unpair", w.homeAssistantPage)
+	mux.HandleFunc("POST /homeassistant/weather", w.homeAssistantPage)
 	mux.HandleFunc("GET /update", w.updatePage)
 	mux.HandleFunc("POST /update/install", w.installUpdate)
 	mux.HandleFunc("POST /update/cancel", w.cancelUpdate)
@@ -724,8 +727,13 @@ func locationText(s settings.Settings) string {
 
 func weatherText(st *status, now time.Time) string {
 	w := st.Weather
-	if w.Received.IsZero() {
+	switch {
+	case st.WeatherFeed.active(now) && w.Received.IsZero():
+		return "waiting for Home Assistant"
+	case w.Received.IsZero():
 		return "no data"
+	case w.Source == fromHomeAssistant:
+		return fmt.Sprintf("%s (%s: %s)", describeWeather(w, st.Settings.TemperatureUnit), st.WeatherFeed.entity, feedNote(st.WeatherFeed, "", st.Settings, now))
 	}
 	return fmt.Sprintf("%s (%s)", describeWeather(w, st.Settings.TemperatureUnit), age(w.Source, w.Received, now))
 }
@@ -733,6 +741,10 @@ func weatherText(st *status, now time.Time) string {
 func alertsText(st *status, now time.Time) string {
 	a := st.Alerts
 	switch {
+	case st.AlertFeed.active(now) && a.Received.IsZero():
+		return "waiting for Home Assistant"
+	case a.Source == fromHomeAssistant:
+		return fmt.Sprintf("%s (%s: %s)", warningText(a, true, now), st.AlertFeed.entity, feedNote(st.AlertFeed, "", st.Settings, now))
 	case !st.Settings.AlertsOn():
 		return "off"
 	case st.Settings.Country != "" && !weather.HasFeed(st.Settings.Country):
