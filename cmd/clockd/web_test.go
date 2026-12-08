@@ -539,6 +539,41 @@ func TestHotspotAddress(t *testing.T) {
 	}
 }
 
+func TestDeviceName(t *testing.T) {
+	ui := testUI(t, true)
+	h := ui.handler()
+	cookie := loginCookie(t, ui)
+	rw := serve(h, "POST", "/settings", settingsForm(map[string]string{"device_name": " Bedroom-2"}), cookie)
+	if name := ui.status.Load().Settings.DeviceName; rw.Code != http.StatusOK || name != "bedroom-2" || !strings.Contains(rw.Body.String(), "This clock is at http://bedroom-2.local/") {
+		t.Errorf("%d %q\n%s", rw.Code, name, rw.Body)
+	}
+	rw = serve(h, "POST", "/settings", settingsForm(map[string]string{"device_name": "bed room"}), cookie)
+	if name := ui.status.Load().Settings.DeviceName; rw.Code != http.StatusBadRequest || name != "bedroom-2" || !strings.Contains(rw.Body.String(), `value="bed room"`) {
+		t.Errorf("%d %q\n%s", rw.Code, name, rw.Body)
+	}
+
+	for _, host := range []string{"bedroom-2.local", "bedroom-2.local:80"} {
+		r := httptest.NewRequest("POST", "/settings", strings.NewReader(settingsForm(map[string]string{"volume": "4"}).Encode()))
+		r.Host = host
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "http://"+host)
+		r.AddCookie(cookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		if rw.Code != http.StatusOK {
+			t.Errorf("a form posted at %s: %d", host, rw.Code)
+		}
+	}
+	r := httptest.NewRequest("GET", "/alarms", nil)
+	r.Host = "bedroom-2.local"
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: wifi.HotspotAddr, Port: 80}))
+	rw = httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
+	if rw.Code != http.StatusSeeOther || rw.Header().Get("Location") != "http://192.168.255.249/wifi" {
+		t.Errorf("the name on the hotspot: %d %s", rw.Code, rw.Header().Get("Location"))
+	}
+}
+
 func TestNetworksJSON(t *testing.T) {
 	ui := testUI(t, true)
 	rw := serve(ui.handler(), "GET", "/wifi/networks", nil, loginCookie(t, ui))

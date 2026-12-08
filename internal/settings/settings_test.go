@@ -151,3 +151,26 @@ func TestPlace(t *testing.T) {
 		t.Errorf("%+v %v", s, problems)
 	}
 }
+
+func TestDeviceName(t *testing.T) {
+	for name, want := range map[string]bool{"luna": true, "a": true, "clock-2": true, "0": true, strings.Repeat("a", 31): true,
+		"": false, strings.Repeat("a", 32): false, "Luna": false, "-luna": false, "luna-": false, "-": false,
+		"my clock": false, "luna.local": false, "luna_2": false, "kloké": false} {
+		if validDeviceName(name) != want {
+			t.Errorf("validDeviceName(%q) = %t", name, !want)
+		}
+	}
+	if s, problems, _ := parse([]byte(`{}`)); s.DeviceName != "luna" || problems != nil {
+		t.Errorf("default %q %v", s.DeviceName, problems)
+	}
+	if s, problems, _ := parse([]byte(`{"device_name": "Bed Room"}`)); s.DeviceName != "luna" || len(problems) != 1 {
+		t.Errorf("an invalid name in the file: %q %v", s.DeviceName, problems)
+	}
+	if s, problems := Apply(Defaults(), map[string]string{"device_name": " bedroom "}); s.DeviceName != "bedroom" || problems != nil {
+		t.Errorf("%q %v", s.DeviceName, problems)
+	}
+	want := `device_name "bed room" is not 1 to 31 lowercase letters, digits or hyphens, without a hyphen at the start or the end`
+	if s, problems := Apply(Defaults(), map[string]string{"device_name": "bed room"}); s.DeviceName != "luna" || strings.Join(problems, "\n") != want {
+		t.Errorf("%q %v", s.DeviceName, problems)
+	}
+}

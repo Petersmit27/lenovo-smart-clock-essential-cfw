@@ -50,9 +50,9 @@ fi
 
 clock 'mkdir -p /data/cfw'
 trap "clock 'rm -f /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new'" EXIT
-adb push -q build/clockd /data/cfw/clockd.new
-adb push -q scripts/clockd_start.sh /system/bin/ota.new
-adb push -q scripts/dnsmasq.conf /system/etc/dnsmasq.conf.new
+adb push build/clockd /data/cfw/clockd.new >/dev/null
+adb push scripts/clockd_start.sh /system/bin/ota.new >/dev/null
+adb push scripts/dnsmasq.conf /system/etc/dnsmasq.conf.new >/dev/null
 clock 'chmod 755 /data/cfw/clockd.new /system/bin/ota.new
     chmod 644 /system/etc/dnsmasq.conf.new
     cp /data/cfw/clockd.new /system/bin/clockd.new && chmod 755 /system/bin/clockd.new'

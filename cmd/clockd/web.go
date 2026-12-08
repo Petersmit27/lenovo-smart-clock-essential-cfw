@@ -397,6 +397,9 @@ var settingCards = []card{
 		{Key: "temperature_unit", Label: "Temperature unit", Type: "select", Options: []string{"C", "F"}},
 		{Key: "weather_alerts", Label: "Weather alerts", Type: "select", Hint: "warning icon from MeteoAlarm; auto shows it for places in the Netherlands", Options: []string{"auto", "on", "off"}},
 	}},
+	{Title: "Network", Icon: "wifi", Fields: []field{
+		{Key: "device_name", Label: "Name", Type: "text", Hint: "lowercase letters, digits and hyphens, at most 31 characters"},
+	}},
 	{Title: "Developer access", Icon: "terminal", Fields: []field{
 		{Key: "developer_access", Label: "Developer access", Type: "checkbox", Hint: "opens adb as root on port 5555 and a root shell over SSH on port 22 to everyone on the network, without a password; adb over USB stays on"},
 	}},
@@ -424,6 +427,9 @@ func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
 				if f.Type == "checkbox" {
 					posted = strconv.FormatBool(r.PostForm.Has(f.Key))
 				}
+				if f.Key == "device_name" {
+					posted = strings.ToLower(strings.TrimSpace(posted))
+				}
 				if old, ok := loaded[f.Key]; !ok || old != posted {
 					changes[f.Key] = posted
 				}
@@ -442,7 +448,8 @@ func (w *webUI) settingsPage(rw http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(values)
 		base = string(b)
 	}
-	notes := map[string]string{"location": locationText(w.status.Load().Settings)}
+	st := w.status.Load().Settings
+	notes := map[string]string{"location": locationText(st), "device_name": "This clock is at http://" + st.DeviceName + ".local/"}
 	render(rw, "settings", map[string]any{"Cards": settingCards, "Values": values, "Notes": notes, "Errors": problems, "Saved": saved, "Base": base})
 }
 

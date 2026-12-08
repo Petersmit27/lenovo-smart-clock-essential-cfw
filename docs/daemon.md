@@ -88,7 +88,7 @@ The build date is used to recognise a clock that lost its time (see [Time validi
 
 When `clockd` is installed, the start script waits while the one started by hand runs, and starts `/data/cfw/clockd` again when it exits.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown and web UI login. With `-debug` it gets about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown, web UI login and announcement of the name. With `-debug` it gets about three lines per second. `killall clockd` stops it.
 
 ## Settings
 
@@ -114,6 +114,7 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `temperature_unit` | string | `"C"` | `"C"` or `"F"` |
 | `weather_alerts` | string | `"auto"` | the warning icon for MeteoAlarm warnings: `"on"`, `"off"`, or `"auto"`, which is on for a location in the Netherlands and off elsewhere |
 | `developer_access` | boolean | `false` | adb as root on port 5555 and a root shell over SSH on port 22, open to the network; see [Developer access](#developer-access) |
+| `device_name` | string | `"luna"` | the clock's name on the network, `<name>.local`; see [The clock's name](#the-clocks-name) for the rules |
 
 Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
@@ -131,7 +132,7 @@ The stock `sntpd` syncs with `time.google.com`, hard-coded. With `time_server` e
 
 ## Web UI
 
-`clockd` serves a web UI on port 80, at `http://<address>/`, where the address is the one the clock got from DHCP (shown by the router, or by `adb shell ip addr show wlan0`). The host name is not announced on the network.
+`clockd` serves a web UI on port 80, at `http://luna.local/`. When the name does not work, use `http://<address>/`, where the address is the one the clock got from DHCP (shown by the router, or by `adb shell ip addr show wlan0`). See [The clock's name](#the-clocks-name).
 
 The pages are plain HTML with one stylesheet, all embedded in `clockd`; nothing is loaded from the internet. The forms work without JavaScript; the status page uses a few lines of it to refresh its values.
 
@@ -153,6 +154,7 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 | Alarm sound | `volume`, `snooze_minutes`, `ring_timeout_minutes` |
 | Night light | `night_light_level`, `wake_light`, `wake_light_minutes` |
 | Weather | `location`, `temperature_unit`, `weather_alerts` |
+| Network | `device_name`, see [The clock's name](#the-clocks-name) |
 | Developer access | `developer_access` |
 
 On the alarms page each slot is a card with a switch for on or off in the top right corner, the time, and a row of seven chips, one per weekday, that are filled while ticked. The number of slots and the Save button are below the cards. The `wake_light` setting is a switch. A saved form shows "Saved." at the bottom of the screen, above the cards, for a few seconds. The colours follow the browser's light or dark mode, and the animations other than that message are left out when the browser asks for reduced motion.
@@ -180,6 +182,18 @@ A value that changes is briefly highlighted. Three readings get a word after the
 A form is checked with the same rules as the settings file, but an invalid value rejects the whole form instead of being replaced by its default: the page lists the problems and returns HTTP 400. Both pages keep what was entered. An accepted form is saved to the settings file, applied at once and [logged](daemon-internals.md#web-ui). The settings page changes only the keys it shows and the alarms page only the alarms. Each form carries a hidden snapshot of the values the page was loaded with, and only fields that differ from that snapshot are saved, so a change made with the buttons after the page was loaded (the volume, the button alarm) survives a save, unless the form changed that same field. On the alarms page an alarm with no weekday ticked rings once; slots added by raising the number of alarms start at 07:00, off.
 
 While the time is not valid, for example after a power cut on a network without internet access, the status page offers a button that sets the clock to the browser's time. It needs JavaScript, and is only there when the page was loaded while the time was not valid. The time then counts as valid, and `clockd` keeps trying its time server. The request is refused while the time is valid, so a browser with a wrong clock cannot change a synced time. A time before the build date or more than 10 years after it is refused too.
+
+### The clock's name
+
+The clock has a name on the network, `luna` unless it is changed. It answers to `<name>.local` with multicast DNS (mDNS), which computers and phones use to find devices on the local network without a DNS server. It also announces the web UI as a web site (`_http._tcp`), so programs that list the services on a network show it.
+
+- The name is the `device_name` setting: Name in the Network card of the Settings page. It takes lowercase letters, digits and hyphens, at most 31 characters, and no hyphen at the start or the end. Capitals typed in the form are made lowercase.
+- A change works at once. The clock tells the network to forget the old name and announces the new one, and the Settings page shows the new address under the field.
+- Two clocks on one network need two names. The clock does not check whether a name is taken.
+- A browser keeps the [login](#login) per host name. So `luna.local`, the address and a new name each need their own login.
+- The name is not announced on the [setup hotspot](#reset-and-setup-hotspot). There the clock is at `http://192.168.255.249/`.
+
+Opening `luna.local` from a phone or a computer on the same network was not tried yet (?). The answers were checked with `dig` and on the clock itself, see [mDNS](daemon-internals.md#mdns).
 
 ### Login
 

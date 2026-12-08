@@ -23,7 +23,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath \
     -ldflags="-s -w -X main.buildDate=$(date -u +%F)" -o build/clockd ./cmd/clockd
 
 clock 'mkdir -p /data/cfw'
-adb push -q build/clockd /data/cfw/clockd.new
+adb push build/clockd /data/cfw/clockd.new >/dev/null
 clock 'chmod 755 /data/cfw/clockd.new && mv /data/cfw/clockd.new /data/cfw/clockd
     if pidof clockd >/dev/null; then
         killall clockd

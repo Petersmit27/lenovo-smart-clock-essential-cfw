@@ -211,6 +211,74 @@ Verified on the clock:
 
 A lease with new DNS servers was not tested (?); the hook's scripts show that its rewrite is the one run by hand.
 
+## mDNS
+
+`internal/mdns` is a small multicast DNS responder (RFC 6762, with the DNS-SD records of RFC 6763), built on `golang.org/x/net/dns/dnsmessage`. On the stock firmware Cast probably holds UDP port 5353 (?, not checked); with Cast stopped nothing else does (`netstat -ulnp` showed no socket on 5353 before `clockd` had one).
+
+### Records
+
+With the name `luna` and the web UI as its only service, the clock has these records:
+
+| Name | Type | TTL | Value |
+|------|------|-----|-------|
+| `luna.local` | A | 120 s | the IPv4 address of `wlan0` |
+| `_services._dns-sd._udp.local` | PTR | 4500 s | `_http._tcp.local` |
+| `_http._tcp.local` | PTR | 4500 s | `luna._http._tcp.local` |
+| `luna._http._tcp.local` | SRV | 120 s | port 80 at `luna.local` |
+| `luna._http._tcp.local` | TXT | 4500 s | one empty string |
+
+The services are a list that `clockd` can change while it runs (`Responder.Set`); the Home Assistant work will add `_esphomelib._tcp` to it. Every service gets the same four kinds of record, with the device name as the instance name.
+
+### Answers
+
+- A message that is a response, or has another opcode than a query or a response code other than 0, is ignored.
+- A query is answered when a question's name and type match a record; the names are compared without regard to case, and the type `ANY` matches every type. A query that matches nothing gets no answer.
+- With a service's PTR record the answer carries its SRV and TXT records and the A record as additional records. With an SRV record it carries the A record.
+- A question for the host name with another type than A, such as AAAA, is answered with an NSEC record that says the name has an A record only. The clock announces no IPv6 address.
+- A query from port 5353 is answered to the group, `224.0.0.251:5353`, with the cache-flush bit on the A, SRV, TXT and NSEC records and an IP TTL of 255.
+- A query from another port is a legacy query, as `dig` sends: the answer goes back to the sender alone, with the query's ID and question, TTLs of at most 10 s and no cache-flush bit.
+
+Left out, to keep it small: probing for a name that is taken, known-answer suppression, unicast answers to questions with the unicast-response bit (they are answered to the group), the 1 s limit on repeating a record, and IPv6. A legacy query is answered whatever its source address, also one from another network.
+
+### Announcements
+
+- At start, and whenever `wlan0` gets an address or another one, the responder sends all records unasked, and again a second later.
+- When the name or the services change, it first sends the records that are gone with a TTL of 0 (a goodbye), then announces as above.
+- On `SIGTERM` it sends a goodbye for every record.
+
+### Interface
+
+The responder works on `wlan0` only. It reads the interface's first IPv4 address every 5 s. Without one it has no socket. With one it opens a socket on `0.0.0.0:5353` that is joined to the group on `wlan0`; when the address changes it closes the socket and opens a new one. So a clock that boots before the Wi-Fi is up starts answering within 5 s of getting its address. The [setup hotspot](#setup-hotspot) interface `uap0` is left alone: the hotspot has one fixed address, and `gate` sends every other host name there to it.
+
+### Web UI and the name
+
+The web UI does not check the `Host` header on the Wi-Fi network, so it serves `<name>.local` as it serves the address. The session cookie has no `Domain`, so a browser sends it only to the host name it got it from: each name needs its own login. The cross-origin check (Go's `http.CrossOriginProtection`) uses the browser's `Sec-Fetch-Site` header, or compares `Origin` with `Host`, and so works for either. A page from another site that points its own host name at the clock (DNS rebinding) gets no cookie from the browser and lands on the Login page. There it can do what anyone on the network can: put a code on the display, guess, and with 5 wrong guesses lock the login until play is held at the clock.
+
+### Verification
+
+On the clock, with `-debug` (a line per answered query), `dig` on another computer that reaches the clock through a router, so with unicast only, and a helper on the clock that prints every packet with port 5353 passing `wlan0` (an `AF_PACKET` socket) and can send one query to the group from port 5353:
+
+| Step | Result |
+|------|--------|
+| `dig @<address> -p 5353 luna.local A`, and the same for `LUNA.local` | `luna.local. 10 IN A <address>`, flags `qr aa`, the query's ID |
+| `luna.local AAAA` | `luna.local. 10 IN NSEC luna.local. A` |
+| `_http._tcp.local PTR` | `_http._tcp.local. 10 IN PTR luna._http._tcp.local.`, and as additional records the A record, `SRV 0 0 80 luna.local.` and `TXT ""` |
+| `luna._http._tcp.local SRV`, then `TXT` | the SRV record with the A record as additional; the TXT record |
+| `_services._dns-sd._udp.local PTR` | `PTR _http._tcp.local.` |
+| `luna.local ANY` with `+notcp` | the A record |
+| `other.local A`, `_ipp._tcp.local PTR` | no answer (`dig` timed out) |
+| the helper's query for `_http._tcp.local` PTR, sent to the group from port 5353 | within 2 ms a packet from `<address>:5353` to `224.0.0.251:5353` with IP TTL 255, ID 0, no question: the PTR record with TTL 4500 and class `0x1`, and the A (120), SRV (120) and TXT (4500) records with class `0x8001` |
+| the same for `luna.local` A, and for AAAA | to the group: the A record with TTL 120 and class `0x8001`; the NSEC record |
+| `killall clockd`; the start script starts it again | at the kill one packet to the group with all five records at TTL 0; 3 s later, when the new `clockd` started, all five with their TTLs, and the same packet again 1.0 s later |
+| the name changed to ` Luna-Test ` on the Settings page (logged in with the code read from the display bytes in the log) | saved as `luna-test`, and the page said `This clock is at http://luna-test.local/`; the log had `mdns: goodbye sent for 4 records of luna.local` and `mdns: luna-test.local announced at <address> on wlan0, services: _http._tcp`; the helper saw the goodbye with the A, PTR, SRV and TXT records of `luna` at TTL 0 (the service-list PTR stays the same, so it is not in it), then two announcements of the `luna-test` records; `dig` got the `luna-test` records and no answer for `luna.local` |
+| the name `Bed Room` | 400 with `device_name "bed room" is not 1 to 31 lowercase letters, digits or hyphens, without a hyphen at the start or the end`; nothing changed |
+| requests with `Host: luna-test.local` | `/settings` with the session cookie 200; `/` without one 303 to `/login`; the form that changed the name back, posted with `Origin: http://luna-test.local`, 200; a post with another `Origin` 403 |
+| the helper for 7 minutes | packets to the group from other devices on the network arrived, so the Wi-Fi driver passes the group's traffic once the socket has joined; in 90 s before `clockd` had the socket, none did |
+
+The address handling was tried on the build computer instead, with the responder on one end of a veth pair between two network namespaces and a listener on the other end. The interface had no address at the start: no packets. 5 s after an address was added the listener got the two announcements, 1 s apart, with IP TTL 255. After the address was replaced by another, it got two announcements with the new address, and queries to the group were answered from it. After the address was removed the log said `mdns: va has no address, not answering`, and after it came back the responder announced again.
+
+Not tried (?): a real mDNS client on the clock's network (a browser opening `luna.local`, `avahi-browse`, Home Assistant's discovery), the clock losing and getting its Wi-Fi address, a boot, and the responder while the setup hotspot runs. The message building, the answers and the goodbyes are also in the unit tests of `internal/mdns`.
+
 ## Settings file
 
 `clockd` checks the file's modification time and size every second and reloads it when either changes. It writes the file atomically: a temporary file in the same directory, `fsync`, rename. When it writes the file, it writes every key, so a file that lacked some keys has all of them afterwards.
@@ -673,9 +741,10 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 600 s, without `-debug`, no alarm ringing, the amplifier off, no web UI requests | 13.2 s (user 5.6 s, system 7.6 s) | 2.2 % | 9.4 to 10.0 MB a few seconds after start, 12.6 MB after 10 minutes |
 | 601 s, web UI polled (`/status.json` every 2 s, status page every 10 s, 291 requests from another computer on the Wi-Fi, none failed) | 13.8 s (user 5.9 s, system 8.0 s) | 2.3 % | 9.0 MB to 12.7 MB |
 | 1926 s, location in the Netherlands, weather and warnings every 15 minutes | 42.0 s | 2.2 % | 14.6 to 15.3 MB from the first minute to the 32nd, peak (`VmHWM`) 15.5 MB |
+| 600 s from 10 s after a start, with the mDNS responder, weather as above; 27 mDNS packets from other devices arrived in a 7-minute sample of the same network | 10.2 s (user 5.1 s, system 5.1 s) | 1.7 %; the build before it, running for days, used 1.6 % over 90 s the same hour | 14.2 MB at the start, 15.3 MB after 10 minutes, peak 15.6 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
-- Threads: 9 to 10. Binary size: 10.4 MB.
+- Threads: 9 to 11. Binary size: 10.4 MB, and 10.9 MB with the mDNS responder.
 - Most of the CPU time goes to reading the accelerometer's ~120 reports per second (the 620 s run). During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
 - Web UI response times, measured with `curl -w '%{time_total}'` while polled: median 27 ms, 95 % below 130 ms, slowest 0.98 s. A single page load takes 10 to 40 ms.
 - The weather polls were 15 minutes apart in the log. The Dutch feed is about 70 kB. The German feed is 3.4 MB and is read into memory whole: after fetching it, `VmRSS` was 17.9 MB, with a peak of 21.1 MB.
@@ -692,6 +761,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
 | `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
+| `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
 | `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |

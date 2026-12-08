@@ -24,6 +24,7 @@ import (
 	"smart-clock-cfw/internal/brightness"
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
+	"smart-clock-cfw/internal/mdns"
 	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/tap"
 	"smart-clock-cfw/internal/timesync"
@@ -165,6 +166,12 @@ func main() {
 	go pollWeather(weatherInputs, weatherResults)
 	var sentInput weatherInput
 
+	webService := mdns.Service{Type: "_http._tcp", Port: 80}
+	announced := c.s.DeviceName
+	responder := mdns.New("wlan0", announced, webService)
+	responder.Debugf = debugf
+	go responder.Run()
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 
@@ -231,6 +238,10 @@ func main() {
 			}
 		}
 		access.apply(c.s.DeveloperAccess)
+		if c.s.DeviceName != announced {
+			announced = c.s.DeviceName
+			responder.Set(announced, webService)
+		}
 
 		for _, p := range presses.Held(now) {
 			debugf("press %s %s", p.Key, p.Kind)
@@ -323,6 +334,7 @@ func main() {
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
 			c.player.Close()
+			responder.Close()
 			if setup {
 				if err := wifi.Hotspot(false); err != nil {
 					log.Printf("setup hotspot: %v", err)
@@ -371,8 +383,8 @@ func logSettings(s settings.Settings) {
 		s.TimeFormat, s.TimeZone, s.Zone, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
 	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
 		s.Volume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
-	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t",
-		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess)
+	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t, device_name %s",
+		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess, s.DeviceName)
 	for i, a := range s.Alarms {
 		log.Printf("settings: alarm %d %s", i+1, describe(a))
 	}

@@ -37,6 +37,7 @@ type Settings struct {
 	TemperatureUnit string `json:"temperature_unit"`
 	WeatherAlerts   string `json:"weather_alerts"`
 	DeveloperAccess bool   `json:"developer_access"`
+	DeviceName      string `json:"device_name"`
 	// Zone is loaded from TimeZone, else from the place, else the system zone.
 	Zone *time.Location `json:"-"`
 }
@@ -63,6 +64,7 @@ func Defaults() Settings {
 		Alarms:             []Alarm{defaultAlarm, defaultAlarm, defaultAlarm},
 		TemperatureUnit:    "C",
 		WeatherAlerts:      "auto",
+		DeviceName:         "luna",
 		Zone:               time.Local,
 	}
 }
@@ -174,6 +176,9 @@ func parse(data []byte) (Settings, []string, error) {
 	if check(s.WakeLightMinutes < 1 || s.WakeLightMinutes > 120, "wake_light_minutes %d is outside 1 to 120", s.WakeLightMinutes) {
 		s.WakeLightMinutes = d.WakeLightMinutes
 	}
+	if check(!validDeviceName(s.DeviceName), "device_name %q is not 1 to 31 lowercase letters, digits or hyphens, without a hyphen at the start or the end", s.DeviceName) {
+		s.DeviceName = d.DeviceName
+	}
 	if check(len(s.Alarms) == 0, "alarms is empty, slot 1 is the button alarm") {
 		s.Alarms = d.Alarms
 	}
@@ -190,6 +195,13 @@ func validHost(h string) bool {
 		}
 	}
 	return len(h) <= 253
+}
+
+// validDeviceName follows the ESPHome rules for a device name, which is
+// also the host name in <name>.local.
+func validDeviceName(name string) bool {
+	return name != "" && len(name) <= 31 && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") == "" &&
+		name[0] != '-' && name[len(name)-1] != '-'
 }
 
 // Values gives the settings other than the alarms as text, keyed like the file.
