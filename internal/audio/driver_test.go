@@ -136,9 +136,9 @@ func TestAmplifierHighWheneverWritten(t *testing.T) {
 			samples := make(chan []float32, 1)
 			samples <- make([]float32, 40*periodFrames)
 			close(samples)
-			p.PlayStream(samples)
+			p.PlayStream(Media, samples)
 		}},
-		{"stop stream", func(p *Player) { p.StopStream() }},
+		{"stop stream", func(p *Player) { p.StopStream(Media) }},
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for run := range 5 {
@@ -152,7 +152,7 @@ func TestAmplifierHighWheneverWritten(t *testing.T) {
 			time.Sleep(time.Duration(rng.IntN(150)) * time.Millisecond)
 		}
 		p.Stop()
-		p.StopStream()
+		p.StopStream(Media)
 		d.idleAndLow(t, testLateJob, fmt.Sprintf("run %d %v", run, seq))
 		p.Close()
 	}

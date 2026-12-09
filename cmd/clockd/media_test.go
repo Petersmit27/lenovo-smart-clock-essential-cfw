@@ -86,6 +86,13 @@ func finish(t *testing.T, m *mediaPlayer, c fetchCall, err error) {
 	}
 }
 
+func going(t *testing.T, c fetchCall) {
+	t.Helper()
+	if c.ctx.Err() != nil {
+		t.Fatalf("the fetch of %s was cancelled", c.url)
+	}
+}
+
 func play(url string) esphome.MediaCommand { return esphome.MediaCommand{URL: url} }
 
 func do(command int) esphome.MediaCommand {
@@ -108,9 +115,12 @@ func TestMediaCommands(t *testing.T) {
 	step(play("http://ha/radio"), esphome.MediaPlaying)
 	radio := f.next("http://ha/radio")
 	step(do(esphome.MediaPause), esphome.MediaPaused)
-	cancelled(t, radio)
 	step(do(esphome.MediaPlay), esphome.MediaPlaying)
-	radio = f.next("http://ha/radio")
+	f.none()
+	going(t, radio)
+	if !slices.Equal(played, []string{"stream", "hold", "unhold"}) {
+		t.Errorf("pause and play: %v, want the stream held and let go", played)
+	}
 
 	step(play("http://ha/song"), esphome.MediaPlaying)
 	cancelled(t, radio)
@@ -159,31 +169,30 @@ func TestAnnouncementOverMedia(t *testing.T) {
 	var results []bool
 	m.announce("http://ha/tts", func(ok bool) { results = append(results, ok) })
 	m.update(5)
-	cancelled(t, radio)
 	tts := f.next("http://ha/tts")
 	if m.state() != esphome.MediaPlaying {
 		t.Errorf("state %d while announcing, want playing", m.state())
 	}
 	finish(t, m, tts, nil)
 	m.update(5)
-	f.next("http://ha/radio")
 
 	m.command(esphome.MediaCommand{URL: "http://ha/tts2", Announcement: true})
 	m.update(5)
 	tts = f.next("http://ha/tts2")
 	finish(t, m, tts, errors.New("not a FLAC stream"))
 	m.update(5)
-	f.next("http://ha/radio")
 
 	m.announce("http://ha/tts3", func(ok bool) { results = append(results, ok) })
 	m.update(5)
-	f.next("http://ha/tts3")
+	tts = f.next("http://ha/tts3")
 	m.toggle()
 	m.update(5)
+	cancelled(t, tts)
 	if m.state() != esphome.MediaPaused || !slices.Equal(results, []bool{true, false}) {
 		t.Errorf("the play button during an announcement: state %d, results %v; want paused and true, false", m.state(), results)
 	}
 	f.none()
+	going(t, radio)
 }
 
 func newMediaClock(t *testing.T) (*alarmClock, *recorder, *fetches) {
@@ -208,8 +217,7 @@ func TestAlarmHoldsMedia(t *testing.T) {
 	*played = nil
 
 	round(at)
-	cancelled(t, radio)
-	if want := []string{"play", "stop stream"}; !slices.Equal(*played, want) || c.media.state() != esphome.MediaPaused {
+	if want := []string{"play", "hold"}; !slices.Equal(*played, want) || c.media.state() != esphome.MediaPaused {
 		t.Fatalf("alarm: %v, state %d; want %v and paused", *played, c.media.state(), want)
 	}
 	c.tap(at.Add(time.Minute))
@@ -218,9 +226,9 @@ func TestAlarmHoldsMedia(t *testing.T) {
 	f.none()
 	c.press(buttons.Press{Key: buttons.Alarm}, at.Add(15*time.Minute))
 	round(at.Add(15 * time.Minute))
-	f.next("http://ha/radio")
-	if c.media.state() != esphome.MediaPlaying {
-		t.Errorf("state %d after the dismissal, want playing", c.media.state())
+	going(t, radio)
+	if c.media.state() != esphome.MediaPlaying || (*played)[len(*played)-1] != "unhold" {
+		t.Errorf("after the dismissal: state %d, %v; want playing and the media let go", c.media.state(), *played)
 	}
 
 	c.s.Alarms[0].Silent = true
@@ -232,7 +240,7 @@ func TestAlarmHoldsMedia(t *testing.T) {
 }
 
 func TestAlarmTimeoutResumesMedia(t *testing.T) {
-	c, _, f := newMediaClock(t)
+	c, played, f := newMediaClock(t)
 	c.s.Alarms[0] = settings.Alarm{Time: 7 * 60, Repeat: settings.Daily, Enabled: true}
 	at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
 	c.checkedUntil = at.Add(-time.Second)
@@ -240,13 +248,18 @@ func TestAlarmTimeoutResumesMedia(t *testing.T) {
 	c.media.command(do(esphome.MediaPause))
 	c.tick(at, true)
 	c.media.update(5)
-	f.none()
+	f.next("http://ha/radio")
 	c.media.command(do(esphome.MediaPlay))
 	c.media.update(5)
-	f.none()
+	if c.media.state() != esphome.MediaPaused {
+		t.Errorf("state %d after play during the alarm, want paused", c.media.state())
+	}
 	c.tick(at.Add(time.Duration(c.s.RingTimeoutMinutes)*time.Minute), true)
 	c.media.update(5)
-	f.next("http://ha/radio")
+	f.none()
+	if c.media.state() != esphome.MediaPlaying || (*played)[len(*played)-1] != "unhold" {
+		t.Errorf("after the time-out: state %d, %v; want playing and the media let go", c.media.state(), *played)
+	}
 }
 
 func TestMediaButtons(t *testing.T) {
@@ -277,13 +290,13 @@ func TestMediaButtons(t *testing.T) {
 	press(buttons.Minus, buttons.Short)
 	press(buttons.Minus, buttons.Short)
 	press(buttons.Play, buttons.Short)
-	cancelled(t, radio)
 	if c.s.MediaVolume != 3 || c.s.Volume != 6 || c.media.state() != esphome.MediaPaused || !c.lightOn {
 		t.Errorf("media: volume %d, media volume %d, state %d, light %t", c.s.Volume, c.s.MediaVolume, c.media.state(), c.lightOn)
 	}
 	press(buttons.Plus, buttons.Short)
 	press(buttons.Play, buttons.Short)
-	f.next("http://ha/radio")
+	f.none()
+	going(t, radio)
 	press(buttons.Minus, buttons.Long)
 	if c.s.MediaVolume != 4 || c.media.state() != esphome.MediaPlaying || c.lightOn || slices.Contains(*played, "play") {
 		t.Errorf("media volume %d, state %d, light %t, %v", c.s.MediaVolume, c.media.state(), c.lightOn, *played)
@@ -327,32 +340,7 @@ func TestMediaCommandFromHomeAssistant(t *testing.T) {
 	}
 }
 
-func TestStaleEndAfterPauseAndResume(t *testing.T) {
-	var played recorder
-	m := newMediaPlayer(&played)
-	f := newFetches(t, m)
-	m.command(play("http://ha/radio"))
-	m.update(5)
-	radio := f.next("http://ha/radio")
-	radio.result <- errors.New("the stream stalled")
-	time.Sleep(20 * time.Millisecond)
-	m.command(do(esphome.MediaPause))
-	m.update(5)
-	m.command(do(esphome.MediaPlay))
-	m.update(5)
-	again := f.next("http://ha/radio")
-	m.end(<-m.ended)
-	if m.state() != esphome.MediaPlaying {
-		t.Errorf("state %d after the end of the paused stream, want playing", m.state())
-	}
-	select {
-	case <-again.ctx.Done():
-		t.Error("the resumed stream was cancelled")
-	default:
-	}
-}
-
-func TestAnnouncementWaitsForTheAlarm(t *testing.T) {
+func TestAnnouncementDuringAlarm(t *testing.T) {
 	var played recorder
 	m := newMediaPlayer(&played)
 	f := newFetches(t, m)
@@ -361,21 +349,18 @@ func TestAnnouncementWaitsForTheAlarm(t *testing.T) {
 	radio := f.next("http://ha/radio")
 	m.hold(true)
 	m.update(5)
-	cancelled(t, radio)
 
 	var results []bool
 	m.announce("http://ha/tts", func(ok bool) { results = append(results, ok) })
 	m.update(5)
-	f.none()
-	if m.state() != esphome.MediaPaused {
-		t.Errorf("state %d during the alarm, want paused", m.state())
-	}
+	tts := f.next("http://ha/tts")
 	m.hold(false)
 	m.update(5)
-	finish(t, m, f.next("http://ha/tts"), nil)
+	finish(t, m, tts, nil)
 	m.update(5)
-	f.next("http://ha/radio")
-	if !slices.Equal(results, []bool{true}) {
-		t.Errorf("results %v, want true once", results)
+	f.none()
+	going(t, radio)
+	if !slices.Equal(results, []bool{true}) || m.state() != esphome.MediaPlaying {
+		t.Errorf("results %v, state %d; want true once and playing", results, m.state())
 	}
 }

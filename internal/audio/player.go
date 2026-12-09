@@ -33,7 +33,7 @@ type Sound struct {
 	RampUp time.Duration
 }
 
-// Player plays one sound at a time, and a stream while no sound plays. The
+// Player plays one sound at a time, and streams while no sound plays. The
 // amplifier is on only while something plays.
 type Player struct {
 	requests  chan request
@@ -53,13 +53,23 @@ type request struct {
 	sound      *Sound
 	stream     *stream
 	stopStream bool
+	slot       int
+	holdMedia  *bool
 	streamGain *float64
 	off        bool
 	quit       bool
 }
 
-// stream is media that arrives while it plays, mono at Rate.
+// The stream slots. An announcement plays over the media, which waits for
+// it unread.
+const (
+	Media = iota
+	Announcement
+)
+
+// stream is audio that arrives while it plays, mono at Rate.
 type stream struct {
+	slot    int
 	samples <-chan []float32
 	buf     []float32
 	done    chan struct{}
@@ -88,19 +98,23 @@ func (p *Player) Play(s Sound) { p.requests <- request{sound: &s} }
 
 func (p *Player) Stop() { p.requests <- request{} }
 
-// PlayStream plays samples, mono at Rate, whenever no sound plays: a sound
-// takes the speaker and the stream waits for it, unread. It replaces the
-// stream that plays, if any. Until the first samples arrive the amplifier
+// PlayStream plays samples, mono at Rate, in slot whenever no sound plays: a
+// sound takes the speaker and the stream waits for it, unread. It replaces
+// the slot's stream, if any. Until the first samples arrive the amplifier
 // stays as it is; a gap later plays as silence. The returned channel is
 // closed once the stream has played to the end of samples, or was replaced,
 // stopped or dropped because the speaker failed.
-func (p *Player) PlayStream(samples <-chan []float32) <-chan struct{} {
-	s := &stream{samples: samples, done: make(chan struct{})}
+func (p *Player) PlayStream(slot int, samples <-chan []float32) <-chan struct{} {
+	s := &stream{slot: slot, samples: samples, done: make(chan struct{})}
 	p.requests <- request{stream: s}
 	return s.done
 }
 
-func (p *Player) StopStream() { p.requests <- request{stopStream: true} }
+func (p *Player) StopStream(slot int) { p.requests <- request{stopStream: true, slot: slot} }
+
+// HoldMedia leaves the media stream unread while on, as a pause that keeps
+// its source waiting.
+func (p *Player) HoldMedia(on bool) { p.requests <- request{holdMedia: &on} }
 
 // SetStreamGain sets the gain of streams, this one and later ones.
 func (p *Player) SetStreamGain(gain float64) { p.requests <- request{streamGain: &gain} }
@@ -120,7 +134,8 @@ func Decibels(db float64) float64 { return math.Pow(10, db/20) }
 func (p *Player) run() {
 	defer close(p.done)
 	var current *playing
-	var str *stream
+	var streams [2]*stream
+	var held bool
 	var streamGain float64
 	var dev device
 	var lead int
@@ -141,25 +156,40 @@ func (p *Player) run() {
 			log.Printf("audio: amplifier off")
 		}
 	}
-	endStream := func() {
-		if str != nil {
-			close(str.done)
-			str = nil
+	endStream := func(slot int) {
+		if s := streams[slot]; s != nil {
+			close(s.done)
+			streams[slot] = nil
 		}
+	}
+	endStreams := func() {
+		endStream(Media)
+		endStream(Announcement)
+	}
+	audible := func() *stream {
+		if s := streams[Announcement]; s != nil || held {
+			return s
+		}
+		return streams[Media]
 	}
 	// waiting: nothing to write now. A stream without samples waits with
 	// the device closed, so a stream that never starts leaves the
 	// amplifier off.
-	waiting := func() bool { return current == nil && (str == nil || dev == nil && len(str.buf) == 0) }
+	waiting := func() bool {
+		s := audible()
+		return current == nil && (s == nil || dev == nil && len(s.buf) == 0)
+	}
 	buf := make([]byte, periodFrames*frameBytes)
 	mix := make([]float64, periodFrames)
 	apply := func(r request) bool {
 		switch {
 		case r.stream != nil:
-			endStream()
-			str = r.stream
+			endStream(r.stream.slot)
+			streams[r.stream.slot] = r.stream
 		case r.stopStream:
-			endStream()
+			endStream(r.slot)
+		case r.holdMedia != nil:
+			held = *r.holdMedia
 		case r.streamGain != nil:
 			streamGain = *r.streamGain
 		case r.off:
@@ -179,15 +209,16 @@ func (p *Player) run() {
 		if waiting() {
 			closeDevice()
 			var samples <-chan []float32
-			if str != nil {
-				samples = str.samples
+			s := audible()
+			if s != nil {
+				samples = s.samples
 			}
 			select {
 			case r := <-p.requests:
 				running = apply(r)
 			case b, ok := <-samples:
-				if str.buf = b; !ok {
-					endStream()
+				if s.buf = b; !ok {
+					endStream(s.slot)
 				}
 			case <-lateOff:
 				lateOff = nil
@@ -204,7 +235,7 @@ func (p *Player) run() {
 			}
 		}
 		if !running {
-			endStream()
+			endStreams()
 			closeDevice()
 			if lateOff != nil {
 				<-lateOff
@@ -223,7 +254,7 @@ func (p *Player) run() {
 				dev = nil
 				log.Printf("audio: %v", err)
 				switchOff()
-				endStream()
+				endStreams()
 				current = retry(current)
 				continue
 			}
@@ -231,30 +262,30 @@ func (p *Player) run() {
 			log.Printf("audio: amplifier on")
 		}
 		clear(mix)
-		ended := false
-		switch {
+		var ended *stream
+		switch s := audible(); {
 		case lead > 0:
 			lead--
 		case current != nil:
 			if current.render(mix) {
 				current = nil
 			}
-		default:
-			ended = str.render(mix, streamGain)
+		case s.render(mix, streamGain):
+			ended = s
 		}
 		encode(buf, mix)
 		if err := dev.write(buf); err != nil {
 			log.Printf("audio: write: %v", err)
 			closeDevice()
-			endStream()
+			endStreams()
 			current = retry(current)
 			continue
 		}
-		if current == nil && (str == nil || ended) {
-			dev.drain()
+		if ended != nil {
+			endStream(ended.slot)
 		}
-		if ended {
-			endStream()
+		if current == nil && audible() == nil {
+			dev.drain()
 		}
 	}
 }

@@ -36,11 +36,14 @@ type recorder []string
 func (r *recorder) Play(audio.Sound)      { *r = append(*r, "play") }
 func (r *recorder) Stop()                 { *r = append(*r, "stop") }
 func (r *recorder) Close()                {}
-func (r *recorder) StopStream()           { *r = append(*r, "stop stream") }
+func (r *recorder) StopStream(int)        { *r = append(*r, "stop stream") }
 func (r *recorder) SetStreamGain(float64) {}
+func (r *recorder) HoldMedia(on bool) {
+	*r = append(*r, map[bool]string{true: "hold", false: "unhold"}[on])
+}
 
 // PlayStream gives a stream that has played to its end at once.
-func (r *recorder) PlayStream(<-chan []float32) <-chan struct{} {
+func (r *recorder) PlayStream(int, <-chan []float32) <-chan struct{} {
 	*r = append(*r, "stream")
 	done := make(chan struct{})
 	close(done)

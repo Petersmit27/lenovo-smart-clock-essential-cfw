@@ -76,7 +76,7 @@ func TestStreamGivesWayToSounds(t *testing.T) {
 	p := start(func(bool) error { return nil }, d.open, testLateJob)
 	p.SetStreamGain(0.5)
 	samples := make(chan []float32)
-	done := p.PlayStream(samples)
+	done := p.PlayStream(Media, samples)
 	samples <- constant(0.5, 200*periodFrames)
 	d.waitFor(t, "0s", "25ns")
 
@@ -93,16 +93,61 @@ func TestStreamGivesWayToSounds(t *testing.T) {
 	p.Close()
 }
 
+func TestAnnouncementOverMedia(t *testing.T) {
+	d := &levelDevice{}
+	p := start(func(bool) error { return nil }, d.open, testLateJob)
+	p.SetStreamGain(1)
+	media := make(chan []float32, 1)
+	p.PlayStream(Media, media)
+	media <- constant(0.5, 20*periodFrames)
+	close(media)
+	d.waitFor(t, "0s", "50ns")
+
+	spoken := make(chan []float32, 1)
+	spoken <- constant(0.2, 3*periodFrames)
+	close(spoken)
+	done := p.PlayStream(Announcement, spoken)
+	d.waitFor(t, "0s", "50ns", "20ns", "0s", "50ns", "0s", "drain", "close")
+	if !closed(done) {
+		t.Error("done is open after the announcement")
+	}
+	p.Close()
+}
+
+func TestHeldMediaWaitsUnread(t *testing.T) {
+	d := &levelDevice{}
+	p := start(func(bool) error { return nil }, d.open, testLateJob)
+	p.SetStreamGain(1)
+	media := make(chan []float32, 1)
+	done := p.PlayStream(Media, media)
+	media <- constant(0.5, 2*periodFrames)
+	d.waitFor(t, "0s", "50ns", "0s")
+	p.HoldMedia(true)
+	d.waitFor(t, "0s", "50ns", "0s", "close")
+	media <- constant(0.25, 2*periodFrames)
+	time.Sleep(50 * time.Millisecond)
+	if len(media) != 1 {
+		t.Fatal("held media was read")
+	}
+	p.HoldMedia(false)
+	close(media)
+	d.waitFor(t, "0s", "50ns", "0s", "close", "0s", "25ns", "0s", "drain", "close")
+	if !closed(done) {
+		t.Error("done is open after the media")
+	}
+	p.Close()
+}
+
 func TestStreamWithoutSamplesLeavesAmplifierOff(t *testing.T) {
 	f := &fakeAudio{}
 	p := start(f.amplifier, f.open, testLateJob)
 	samples := make(chan []float32)
-	done := p.PlayStream(samples)
+	done := p.PlayStream(Media, samples)
 	time.Sleep(testLateJob + 50*time.Millisecond)
 	if calls, _ := f.snapshot(); !slices.Equal(calls, []string{"off", "off"}) {
 		t.Errorf("calls %v while no samples came", calls)
 	}
-	p.StopStream()
+	p.StopStream(Media)
 	if !closed(done) {
 		t.Error("done is open after StopStream")
 	}
@@ -114,7 +159,7 @@ func TestAlarmDuringStalledStream(t *testing.T) {
 	p := start(d.amplifier, d.openDevice, testLateJob)
 	p.SetStreamGain(1)
 	samples := make(chan []float32, 1)
-	done := p.PlayStream(samples)
+	done := p.PlayStream(Media, samples)
 	samples <- make([]float32, periodFrames)
 	time.Sleep(50 * time.Millisecond)
 	p.Play(soundOf(3, true))
@@ -126,7 +171,7 @@ func TestAlarmDuringStalledStream(t *testing.T) {
 		t.Fatalf("alarm over a stalled stream: gpio-453 high %t, open %t, %v", on, open, silent)
 	}
 	p.Stop()
-	p.StopStream()
+	p.StopStream(Media)
 	d.idleAndLow(t, testLateJob, "after the alarm and the stream")
 	if !closed(done) {
 		t.Error("done is open after StopStream")
@@ -145,7 +190,7 @@ func TestStreamDroppedWhenSpeakerFails(t *testing.T) {
 		d := tc.d
 		p := start(d.amplifier, d.openDevice, testLateJob)
 		samples := make(chan []float32, 1)
-		done := p.PlayStream(samples)
+		done := p.PlayStream(Media, samples)
 		samples <- make([]float32, 10*periodFrames)
 		if !closed(done) {
 			t.Errorf("%s: done is open", tc.name)
@@ -161,7 +206,7 @@ func TestCloseEndsStream(t *testing.T) {
 	d := &fakeDriver{jobDelay: testJobDelay}
 	p := start(d.amplifier, d.openDevice, testLateJob)
 	samples := make(chan []float32, 1)
-	done := p.PlayStream(samples)
+	done := p.PlayStream(Media, samples)
 	samples <- make([]float32, 100*periodFrames)
 	time.Sleep(20 * time.Millisecond)
 	p.Close()
@@ -209,31 +254,46 @@ func TestAlarmSoundsWhateverTheStream(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	streams := map[string]func(p *Player){
 		"none":    func(*Player) {},
-		"waiting": func(p *Player) { p.PlayStream(make(chan []float32)) },
+		"waiting": func(p *Player) { p.PlayStream(Media, make(chan []float32)) },
 		"dry": func(p *Player) {
 			s := make(chan []float32, 1)
 			s <- constant(0.1, periodFrames)
-			p.PlayStream(s)
+			p.PlayStream(Media, s)
 		},
 		"playing": func(p *Player) {
 			s := make(chan []float32, 1)
 			s <- constant(0.1, 500*periodFrames)
-			p.PlayStream(s)
+			p.PlayStream(Media, s)
 		},
 		"ending": func(p *Player) {
 			s := make(chan []float32, 1)
 			s <- constant(0.1, (1+rng.IntN(8))*periodFrames)
 			close(s)
-			p.PlayStream(s)
+			p.PlayStream(Media, s)
 		},
 		"closed": func(p *Player) {
 			s := make(chan []float32)
 			close(s)
-			p.PlayStream(s)
+			p.PlayStream(Media, s)
+		},
+		"held": func(p *Player) {
+			s := make(chan []float32, 1)
+			s <- constant(0.1, 500*periodFrames)
+			p.PlayStream(Media, s)
+			p.HoldMedia(true)
+		},
+		"announcing": func(p *Player) {
+			s := make(chan []float32, 1)
+			s <- constant(0.1, 500*periodFrames)
+			p.PlayStream(Media, s)
+			a := make(chan []float32, 1)
+			a <- constant(0.2, (1+rng.IntN(8))*periodFrames)
+			close(a)
+			p.PlayStream(Announcement, a)
 		},
 		"stopped": func(p *Player) {
-			p.PlayStream(make(chan []float32, 1))
-			p.StopStream()
+			p.PlayStream(Media, make(chan []float32, 1))
+			p.StopStream(Media)
 		},
 	}
 	names := slices.Sorted(maps.Keys(streams))

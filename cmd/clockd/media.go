@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 
+	"smart-clock-cfw/internal/audio"
 	"smart-clock-cfw/internal/esphome"
 	"smart-clock-cfw/internal/media"
 )
@@ -14,16 +15,18 @@ import (
 const streamBuffer = 8
 
 type streamPlayer interface {
-	PlayStream(samples <-chan []float32) <-chan struct{}
-	StopStream()
+	PlayStream(slot int, samples <-chan []float32) <-chan struct{}
+	StopStream(slot int)
+	HoldMedia(on bool)
 	SetStreamGain(gain float64)
 }
 
 // mediaPlayer is the media player of Home Assistant: one URL, paused by the
 // person, held while an alarm rings or is snoozed, and announcements that
-// play over it. It belongs to the main loop. A pause closes the connection
-// and the resume opens the URL again, so a radio stream resumes live and a
-// file starts over.
+// play over it. It belongs to the main loop. Each URL is opened once: a
+// pause or a hold leaves its connection open and unread, because a URL of
+// Home Assistant's proxy stops working once Home Assistant makes the next
+// one.
 type mediaPlayer struct {
 	player streamPlayer
 	fetch  func(ctx context.Context, url string, out chan<- []float32, done <-chan struct{}) error
@@ -37,9 +40,8 @@ type mediaPlayer struct {
 	muted        bool
 	announcement *announcement
 	lastID       int
-	running      int
-	runs         int
-	cancel       context.CancelFunc
+	fetches      [2]fetching
+	holding      bool
 	gain         float64
 }
 
@@ -49,10 +51,13 @@ type announcement struct {
 	done func(ok bool)
 }
 
-// mediaEnd is the end of the run-th stream; a run is never reused, as an
-// id is when a paused URL resumes.
+type fetching struct {
+	id     int
+	cancel context.CancelFunc
+}
+
 type mediaEnd struct {
-	run int
+	id  int
 	err error
 }
 
@@ -67,7 +72,7 @@ func (m *mediaPlayer) state() esphome.MediaState {
 	switch {
 	case !m.active():
 		return esphome.MediaIdle
-	case m.held || m.paused && m.announcement == nil:
+	case m.announcement == nil && (m.held || m.paused):
 		return esphome.MediaPaused
 	}
 	return esphome.MediaPlaying
@@ -100,7 +105,8 @@ func (m *mediaPlayer) command(c esphome.MediaCommand) {
 }
 
 // announce plays url over the media, which resumes after it. done, if not
-// nil, gets whether it played to its end.
+// nil, gets whether it played to its end. While an alarm rings, it waits
+// behind the chime.
 func (m *mediaPlayer) announce(url string, done func(ok bool)) {
 	m.endAnnouncement(false)
 	m.lastID++
@@ -146,24 +152,25 @@ func (m *mediaPlayer) hold(on bool) {
 }
 
 func (m *mediaPlayer) end(e mediaEnd) {
-	if e.run != m.runs || m.running == 0 {
-		return
+	for slot := range m.fetches {
+		if f := &m.fetches[slot]; f.id == e.id && f.id != 0 {
+			f.cancel()
+			*f = fetching{}
+			if e.err != nil {
+				log.Printf("media: %v", e.err)
+			}
+			if slot == audio.Announcement {
+				m.endAnnouncement(e.err == nil)
+				return
+			}
+			m.url, m.paused = "", false
+			log.Printf("media: idle")
+		}
 	}
-	id := m.running
-	m.running = 0
-	if e.err != nil {
-		log.Printf("media: %v", e.err)
-	}
-	if a := m.announcement; a != nil && a.id == id {
-		m.endAnnouncement(e.err == nil)
-		return
-	}
-	m.url, m.paused = "", false
-	log.Printf("media: idle")
 }
 
-// update starts and stops the stream to match the state, and sets the
-// gain. The main loop calls it after every change.
+// update starts and stops the streams to match the state, and sets the
+// gain and the hold. The main loop calls it after every change.
 func (m *mediaPlayer) update(volume int) {
 	gain := volumeGain(volume)
 	if m.muted {
@@ -173,31 +180,40 @@ func (m *mediaPlayer) update(volume int) {
 		m.player.SetStreamGain(gain)
 		m.gain = gain
 	}
-	want, url := 0, ""
-	switch {
-	case m.held:
-	case m.announcement != nil:
-		want, url = m.announcement.id, m.announcement.url
-	case m.url != "" && !m.paused:
-		want, url = m.urlID, m.url
+	if hold := m.paused || m.held; hold != m.holding {
+		m.player.HoldMedia(hold)
+		m.holding = hold
 	}
-	if want == m.running {
+	if m.url == "" {
+		m.sync(audio.Media, 0, "")
+	} else {
+		m.sync(audio.Media, m.urlID, m.url)
+	}
+	if a := m.announcement; a == nil {
+		m.sync(audio.Announcement, 0, "")
+	} else {
+		m.sync(audio.Announcement, a.id, a.url)
+	}
+}
+
+// sync makes the fetch in slot the one of id, 0 for none.
+func (m *mediaPlayer) sync(slot, id int, url string) {
+	f := &m.fetches[slot]
+	if f.id == id {
 		return
 	}
-	if m.running != 0 {
-		m.cancel()
-		m.player.StopStream()
+	if f.id != 0 {
+		f.cancel()
+		m.player.StopStream(slot)
 	}
-	m.running = want
-	if want == 0 {
+	*f = fetching{}
+	if id == 0 {
 		return
 	}
-	m.runs++
-	run := m.runs
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel = cancel
+	*f = fetching{id, cancel}
 	samples := make(chan []float32, streamBuffer)
-	done := m.player.PlayStream(samples)
+	done := m.player.PlayStream(slot, samples)
 	go func() {
 		err := m.fetch(ctx, url, samples, done)
 		if err == nil {
@@ -207,7 +223,7 @@ func (m *mediaPlayer) update(volume int) {
 			}
 		}
 		if ctx.Err() == nil {
-			m.ended <- mediaEnd{run, err}
+			m.ended <- mediaEnd{id, err}
 		}
 	}()
 }
