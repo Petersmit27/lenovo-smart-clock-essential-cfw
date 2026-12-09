@@ -1040,7 +1040,7 @@ The patterns are for the [voice assistant](#voice-assistant). All are in one sof
 | error | an error | all four red for 1 s, then off |
 | off | idle | all off |
 
-`Level(v)` makes the brightness follow an audio level from 0 to 1 until the next pattern: it rises fast (60 % of the step per frame) and falls slowly (15 % per frame), and scales the pattern from 25 % at level 0 to full at level 1. The voice assistant maps levels in dBFS onto 0 to 1.
+`Level(v)` makes the brightness follow an audio level from 0 to 1 until the next pattern: it rises fast (60 % of the step per frame) and falls slowly (15 % per frame), and scales the pattern from 60 % at level 0 to full at level 1. The LEDs follow the square of that, so a steady pattern in a quiet room is at about a third of its full brightness (blue 37 of 255). The voice assistant maps levels in dBFS onto 0 to 1.
 
 For tests, `clockd -show-leds` shows steady, sweep, pulse, steady and pulse following a level that rises and falls, and the error, 4 s each, then switches the LEDs off and exits. With `-debug` it, and the running `clockd`, log every frame's bytes. It writes the same file as the running `clockd`, which leaves the LEDs alone while no Cast runs and no conversation goes on.
 

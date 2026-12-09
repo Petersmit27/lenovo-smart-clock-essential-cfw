@@ -39,7 +39,7 @@ const (
 	errorTime   = time.Second
 	// quietScale is the brightness factor for level 0 while following an
 	// audio level.
-	quietScale = 0.25
+	quietScale = 0.6
 )
 
 // LEDs owns the status LED file: nothing else may write it while LEDs runs.

@@ -92,8 +92,8 @@ func TestRun(t *testing.T) {
 	l.Show(Steady)
 	l.Level(0)
 	time.Sleep(10 * frameTime)
-	if f, _ := r.last(); f[2] != 6 {
-		t.Errorf("steady at level 0: % x, want blue at 6", f)
+	if f, _ := r.last(); f[2] != 37 {
+		t.Errorf("steady at level 0: % x, want blue at 37", f)
 	}
 	_, before := r.last()
 	time.Sleep(3 * frameTime)
