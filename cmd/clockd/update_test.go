@@ -8,6 +8,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -89,7 +90,8 @@ func TestUpdateFlow(t *testing.T) {
 		return rw
 	}
 	post := func(path string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", path, nil)
+		r := httptest.NewRequest("POST", path, strings.NewReader("sha256="+hash))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.AddCookie(cookie)
 		rw := httptest.NewRecorder()
 		h.ServeHTTP(rw, r)
@@ -132,6 +134,15 @@ func TestUpdateFlow(t *testing.T) {
 		t.Error("the update page shows an upload whose file is gone")
 	}
 	upload(good)
+	other := append(bytes.Clone(good), 0)
+	upload(other)
+	if rw := post("/update/install"); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "another file was uploaded") {
+		t.Errorf("install of an upload that was replaced: %d\n%s", rw.Code, rw.Body)
+	}
+	if kept, _ := os.ReadFile(binaryPath); string(kept) != "old" {
+		t.Error("the replaced upload was installed")
+	}
+	upload(good)
 	rw = post("/update/install")
 	installed, _ := os.ReadFile(binaryPath)
 	previous, _ := os.ReadFile(binaryPath + ".prev")
@@ -144,6 +155,15 @@ func TestUpdateFlow(t *testing.T) {
 }
 
 func wakeArchive(t *testing.T, helper []byte, extra ...string) []byte {
+	return wakeArchiveWith(t, helper, func(w *tar.Writer) {
+		for _, name := range extra {
+			w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: 1, Typeflag: tar.TypeReg})
+			w.Write([]byte("x"))
+		}
+	})
+}
+
+func wakeArchiveWith(t *testing.T, helper []byte, extra func(w *tar.Writer)) []byte {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
 	w := tar.NewWriter(z)
@@ -157,9 +177,7 @@ func wakeArchive(t *testing.T, helper []byte, extra ...string) []byte {
 		"micro": {"probability_cutoff": 0.97, "feature_step_size": 10, "sliding_window_size": 5, "tensor_arena_size": 26080}}`))
 	add("wakeword-models/okay_nabu.tflite", []byte("model"))
 	add("wakeword-models/licenses/LICENSE", []byte("Apache"))
-	for _, name := range extra {
-		add(name, []byte("x"))
-	}
+	extra(w)
 	w.Close()
 	z.Close()
 	return b.Bytes()
@@ -200,12 +218,41 @@ func TestWakeWordUpload(t *testing.T) {
 		return rw
 	}
 
-	for _, bad := range [][]byte{wakeArchive(t, []byte("not a binary")), wakeArchive(t, helper, "../evil"), wakeArchive(t, helper, "clockd")} {
-		if rw := request("/update", bad); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "not a wake word archive") {
+	link := func(typ byte, name, target string) []byte {
+		return wakeArchiveWith(t, helper, func(w *tar.Writer) {
+			w.WriteHeader(&tar.Header{Name: name, Linkname: target, Mode: 0o777, Typeflag: typ})
+		})
+	}
+	big := wakeArchiveWith(t, helper, func(w *tar.Writer) {
+		w.WriteHeader(&tar.Header{Name: "wakeword-models/big.tflite", Mode: 0o644, Size: maxUnpacked, Typeflag: tar.TypeReg})
+		w.Write(make([]byte, maxUnpacked))
+	})
+	many := wakeArchiveWith(t, helper, func(w *tar.Writer) {
+		for i := range maxEntries {
+			w.WriteHeader(&tar.Header{Name: fmt.Sprintf("wakeword-models/%d", i), Mode: 0o644, Typeflag: tar.TypeReg})
+		}
+	})
+	for _, bad := range [][]byte{
+		wakeArchive(t, []byte("not a binary")), wakeArchive(t, helper, "../evil"), wakeArchive(t, helper, "clockd"),
+		wakeArchive(t, helper, "/wakeword-models/abs"), wakeArchive(t, helper, "wakeword-models/../../evil"),
+		wakeArchive(t, helper, "wakeword-models/okay_nabu.tflite"), wakeArchive(t, helper, "wakeword"),
+		link(tar.TypeSymlink, "wakeword-models/link", "/data"), link(tar.TypeLink, "wakeword-models/hard", "wakeword"),
+		link(tar.TypeChar, "wakeword-models/dev", ""), link(tar.TypeFifo, "wakeword-models/fifo", ""),
+		big, many, []byte{0x1f, 0x8b, 0, 1, 2},
+	} {
+		rw := request("/update", bad)
+		if bytes.Equal(bad, big) || bytes.Equal(bad, many) {
+			if !strings.Contains(rw.Body.String(), "larger than 8 MB or 64 files") {
+				t.Errorf("a large archive: %s", rw.Body)
+			}
+		}
+		if rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "not a wake word archive") {
 			t.Errorf("a bad archive: %d\n%s", rw.Code, rw.Body)
 		}
-		if _, err := os.Stat(wakeStage); err == nil {
-			t.Error("a refused archive was kept")
+		for _, left := range []string{wakeStage, wakeStage + ".part", partPath} {
+			if _, err := os.Stat(left); err == nil {
+				t.Errorf("a refused archive left %s", left)
+			}
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "evil")); err == nil {
@@ -218,7 +265,11 @@ func TestWakeWordUpload(t *testing.T) {
 	if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), hex.EncodeToString(sum[:])) || !strings.Contains(rw.Body.String(), "Uploaded wake word helper") || exited {
 		t.Errorf("upload: %d\n%s", rw.Code, rw.Body)
 	}
-	rw = request("/update/install", nil)
+	r := httptest.NewRequest("POST", "/update/install", strings.NewReader("sha256="+hex.EncodeToString(sum[:])))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(cookie)
+	rw = httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
 	models, err := loadWakeModels(wakeModelsDir)
 	installed, _ := os.ReadFile(wakeHelperPath)
 	if rw.Code != http.StatusOK || exited || !strings.Contains(rw.Body.String(), "helper is installed") || err != nil || len(models) != 1 || models[0].ID != "okay_nabu" || !bytes.Equal(installed, helper) {

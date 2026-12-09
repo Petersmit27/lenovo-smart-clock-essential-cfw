@@ -40,22 +40,47 @@ type upload struct {
 
 var wakeStage = wakeHelperPath + ".upload"
 
-// maxUnpacked limits the wake word archive's unpacked size.
-const maxUnpacked = 32 << 20
+// maxUnpacked and maxEntries limit the wake word archive.
+const (
+	maxUnpacked = 8 << 20
+	maxEntries  = 64
+)
 
 func (w *webUI) updatePage(rw http.ResponseWriter, r *http.Request) {
 	data := map[string]any{}
 	if r.Method == http.MethodPost {
 		u, err := receive(r)
+		if err == nil {
+			err = w.keep(u)
+		}
 		if err != nil {
 			rw.WriteHeader(http.StatusBadRequest)
 			data["Errors"] = []string{err.Error()}
 		} else {
-			w.upload.Store(u)
 			log.Printf("update: received %d bytes, SHA-256 %s, waiting for confirmation", u.Size, u.SHA256)
 		}
 	}
 	w.renderUpdate(rw, data)
+}
+
+// keep puts a checked upload where install takes it from, in place of an
+// earlier one.
+func (w *webUI) keep(u *upload) error {
+	w.updating.Lock()
+	defer w.updating.Unlock()
+	if old := w.upload.Swap(nil); old != nil {
+		os.RemoveAll(pendingPath(old))
+	}
+	from := partPath
+	if u.WakeWord {
+		from = wakeStage + ".part"
+	}
+	if err := os.Rename(from, pendingPath(u)); err != nil {
+		os.RemoveAll(from)
+		return err
+	}
+	w.upload.Store(u)
+	return nil
 }
 
 func (w *webUI) renderUpdate(rw http.ResponseWriter, data map[string]any) {
@@ -75,10 +100,18 @@ func (w *webUI) renderUpdate(rw http.ResponseWriter, data map[string]any) {
 // binary as the start script's fallback, and exits so that the script
 // starts the new one.
 func (w *webUI) installUpdate(rw http.ResponseWriter, r *http.Request) {
+	w.updating.Lock()
+	defer w.updating.Unlock()
 	u := w.upload.Load()
 	if u == nil || !w.upload.CompareAndSwap(u, nil) {
 		rw.WriteHeader(http.StatusBadRequest)
 		w.renderUpdate(rw, map[string]any{"Errors": []string{"there is no uploaded binary to install"}})
+		return
+	}
+	if r.FormValue("sha256") != u.SHA256 {
+		w.upload.Store(u)
+		rw.WriteHeader(http.StatusBadRequest)
+		w.renderUpdate(rw, map[string]any{"Errors": []string{"another file was uploaded since this page was shown; check its SHA-256"}})
 		return
 	}
 	if _, err := os.Stat(pendingPath(u)); err != nil {
@@ -114,14 +147,16 @@ func (w *webUI) installUpdate(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *webUI) cancelUpdate(rw http.ResponseWriter, r *http.Request) {
+	w.updating.Lock()
+	defer w.updating.Unlock()
 	if u := w.upload.Swap(nil); u != nil && os.RemoveAll(pendingPath(u)) == nil {
 		log.Printf("update: upload removed")
 	}
 	http.Redirect(rw, r, "/update", http.StatusSeeOther)
 }
 
-// receive streams the upload next to the binary, checks it and keeps it as
-// clockd.upload until it is confirmed, replacing an earlier one.
+// receive streams the upload next to the binary and checks it: a binary
+// stays in partPath, the wake word archive is unpacked next to wakeStage.
 func receive(r *http.Request) (*upload, error) {
 	form, err := r.MultipartReader()
 	if err != nil {
@@ -138,7 +173,6 @@ func receive(r *http.Request) (*upload, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(partPath)
 	hash := sha256.New()
 	size, err := io.Copy(io.MultiWriter(f, hash), part)
 	if err == nil {
@@ -150,21 +184,19 @@ func receive(r *http.Request) (*upload, error) {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil && gzipped(partPath) {
+		err = unpackWakeWord(partPath, wakeStage+".part")
+		os.Remove(partPath)
+		return &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size, WakeWord: true}, err
+	}
+	if err == nil {
+		err = checkBinary(partPath)
+	}
 	if err != nil {
+		os.Remove(partPath)
 		return nil, err
 	}
-	u := &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}
-	if gzipped(partPath) {
-		u.WakeWord = true
-		return u, unpackWakeWord(partPath, wakeStage)
-	}
-	if err := checkBinary(partPath); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(partPath, uploadPath); err != nil {
-		return nil, err
-	}
-	return u, nil
+	return &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}, nil
 }
 
 func pendingPath(u *upload) string {
@@ -222,9 +254,14 @@ func unpack(archive, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	r := tar.NewReader(io.LimitReader(z, maxUnpacked))
-	for {
+	limit := &io.LimitedReader{R: z, N: maxUnpacked + 1}
+	r := tar.NewReader(limit)
+	tooLarge := fmt.Errorf("larger than %d MB or %d files unpacked", maxUnpacked>>20, maxEntries)
+	for entries := 0; ; entries++ {
 		h, err := r.Next()
+		if limit.N == 0 || entries > maxEntries {
+			return tooLarge
+		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -243,6 +280,9 @@ func unpack(archive, dir string) error {
 			err = writeEntry(target, r, map[bool]os.FileMode{true: 0o755, false: 0o644}[name == "wakeword"])
 		default:
 			err = fmt.Errorf("%s is not a file or a directory", h.Name)
+		}
+		if limit.N == 0 {
+			return tooLarge
 		}
 		if err != nil {
 			return err
@@ -281,10 +321,14 @@ func installWakeWord() error {
 		return err
 	}
 	if err := os.Rename(filepath.Join(wakeStage, "wakeword"), wakeHelperPath); err != nil {
+		os.Rename(wakeModelsDir, filepath.Join(wakeStage, "wakeword-models"))
+		os.Rename(old, wakeModelsDir)
 		return err
 	}
 	os.RemoveAll(old)
-	return os.RemoveAll(wakeStage)
+	err := os.RemoveAll(wakeStage)
+	syscall.Sync()
+	return err
 }
 
 // checkBinary accepts a static executable for 32-bit ARM: the clock has no

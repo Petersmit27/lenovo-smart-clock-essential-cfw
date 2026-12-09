@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -79,6 +80,7 @@ type webUI struct {
 	ha       *homeAssistant
 	scan     func() []wifi.Network
 	upload   atomic.Pointer[upload]
+	updating sync.Mutex
 	keypad   *os.File
 	sensor   string
 	accel    string

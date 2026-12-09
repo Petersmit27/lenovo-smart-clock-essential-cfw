@@ -8,6 +8,7 @@
 {{if .WakeInstalled}}<p>The wake word helper is installed; the clock listens for the wake word within a few seconds.</p>{{end}}
 </section>
 {{with .Pending}}<form class="card" method="post" action="/update/install">
+<input type="hidden" name="sha256" value="{{.SHA256}}">
 {{if .WakeWord}}<h2>{{template "icon" "upload"}}Uploaded wake word helper</h2>
 <dl><dt>Size</dt><dd>{{.Size}} bytes</dd><dt>SHA-256</dt><dd>{{.SHA256}}</dd></dl>
 <p>Check that the SHA-256 matches the one published with the file, or <code>sha256sum build/clockd-wakeword.tar.gz</code> on the computer that built it, then install. It replaces the installed helper and wake words.</p>
@@ -15,7 +16,7 @@
 <dl><dt>Size</dt><dd>{{.Size}} bytes</dd><dt>SHA-256</dt><dd>{{.SHA256}}</dd></dl>
 <p>Check that the SHA-256 matches <code>sha256sum build/clockd</code> on the computer that built it, then install. The running binary is kept as the fallback, which the clock goes back to when the new one keeps exiting.</p>
 {{end}}
-<button>Install and restart</button><button class="plain" formaction="/update/cancel">Cancel</button>
+<button>{{if .WakeWord}}Install{{else}}Install and restart{{end}}</button><button class="plain" formaction="/update/cancel">Cancel</button>
 </form>
 {{else}}<form class="card" method="post" action="/update" enctype="multipart/form-data">
 <h2>{{template "icon" "upload"}}New binary</h2>
