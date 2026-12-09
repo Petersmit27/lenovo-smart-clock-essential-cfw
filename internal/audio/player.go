@@ -9,14 +9,16 @@ import (
 
 const (
 	Rate         = 48000
+	channels     = 2
+	frameBytes   = channels * 4
 	periodFrames = 1024
 	periods      = 4
-	// gpio-453 follows "Dummy Power" on only 2 to 3 s later, see
-	// docs/hardware.md. Sounds wait this long after switching on.
-	amplifierDelay = 3 * time.Second
-	// The amplifier stays on this long after the last sound, so that a
-	// following sound does not wait for it again.
-	idleHold = 30 * time.Second
+	// The amplifier needs about 70 ms from gpio-453 rising to full sound, so
+	// a sound starts after one buffer of silence (85 ms).
+	leadPeriods = periods
+	// A first "Dummy Power" on starts a delayed job in the driver that sets
+	// gpio-453 high 2.5 to 2.7 s later, also after an off in between.
+	lateJob = 3500 * time.Millisecond
 )
 
 // Sound is a mono clip at Rate, samples from -1 to 1, played on both channels.
@@ -29,10 +31,20 @@ type Sound struct {
 	RampUp time.Duration
 }
 
-// Player plays one sound at a time.
+// Player plays one sound at a time. The amplifier is on only while a sound
+// plays.
 type Player struct {
-	requests chan request
-	done     chan struct{}
+	requests  chan request
+	done      chan struct{}
+	amplifier func(on bool) error
+	open      func() (device, error)
+	lateJob   time.Duration
+}
+
+type device interface {
+	write(frames []byte) error
+	drain() error
+	close()
 }
 
 type request struct {
@@ -49,7 +61,11 @@ type playing struct {
 // Start starts the player. It first switches the amplifier off, in case an
 // earlier process left it on.
 func Start() *Player {
-	p := &Player{requests: make(chan request, 8), done: make(chan struct{})}
+	return start(setAmplifier, openSpeaker, lateJob)
+}
+
+func start(amplifier func(bool) error, open func() (device, error), lateJob time.Duration) *Player {
+	p := &Player{requests: make(chan request, 8), done: make(chan struct{}), amplifier: amplifier, open: open, lateJob: lateJob}
 	go p.run()
 	return p
 }
@@ -69,20 +85,28 @@ func Decibels(db float64) float64 { return math.Pow(10, db/20) }
 
 func (p *Player) run() {
 	defer close(p.done)
-	switchOff(time.Now())
 	var current *playing
-	var dev *pcm
-	var poweredAt, lastSound time.Time
-	buf := make([]byte, periodFrames*frameBytes)
-	mix := make([]float64, periodFrames)
+	var dev device
+	var lead int
+	var lateOff <-chan time.Time
+	poweredAt := time.Now()
+	switchOff := func() {
+		p.switchAmplifier(false)
+		if wait := time.Until(poweredAt.Add(p.lateJob)); wait > 0 {
+			lateOff = time.After(wait)
+		}
+	}
+	switchOff()
 	closeDevice := func() {
 		if dev != nil {
 			dev.close()
 			dev = nil
-			switchOff(poweredAt)
+			switchOff()
 			log.Printf("audio: amplifier off")
 		}
 	}
+	buf := make([]byte, periodFrames*frameBytes)
+	mix := make([]float64, periodFrames)
 	apply := func(r request) bool {
 		current = nil
 		if r.sound != nil {
@@ -93,15 +117,13 @@ func (p *Player) run() {
 	for {
 		running := true
 		if current == nil {
-			var idle <-chan time.Time
-			if dev != nil {
-				idle = time.After(time.Until(lastSound.Add(idleHold)))
-			}
+			closeDevice()
 			select {
 			case r := <-p.requests:
 				running = apply(r)
-			case <-idle:
-				closeDevice()
+			case <-lateOff:
+				lateOff = nil
+				p.switchAmplifier(false)
 				continue
 			}
 		}
@@ -115,23 +137,33 @@ func (p *Player) run() {
 		}
 		if !running {
 			closeDevice()
+			if lateOff != nil {
+				<-lateOff
+				p.switchAmplifier(false)
+			}
 			return
 		}
 		if current == nil {
 			continue
 		}
 		if dev == nil {
+			lateOff = nil
+			poweredAt = time.Now()
 			var err error
-			if dev, err = open(); err != nil {
+			if dev, err = p.switchOn(); err != nil {
+				dev = nil
 				log.Printf("audio: %v", err)
+				switchOff()
 				current = nil
 				continue
 			}
-			poweredAt = time.Now()
-			log.Printf("audio: amplifier on, %d frames per period, %d in the buffer", dev.periodFrames, dev.bufferFrames)
+			lead = leadPeriods
+			log.Printf("audio: amplifier on")
 		}
 		clear(mix)
-		if time.Since(poweredAt) >= amplifierDelay && current.render(mix) {
+		if lead > 0 {
+			lead--
+		} else if current.render(mix) {
 			current = nil
 		}
 		encode(buf, mix)
@@ -141,35 +173,43 @@ func (p *Player) run() {
 			current = nil
 			continue
 		}
-		lastSound = time.Now()
 		if current == nil {
 			dev.drain()
 		}
 	}
 }
 
-func open() (*pcm, error) {
-	if err := setAmplifier(true); err != nil {
-		return nil, err
+// switchOn writes "Dummy Power" on twice: the first write only starts the
+// driver's delayed job, the second sets gpio-453 high at once.
+func (p *Player) switchOn() (device, error) {
+	for range 2 {
+		if err := p.amplifier(true); err != nil {
+			return nil, err
+		}
 	}
-	dev, err := openPCM(Rate, periodFrames, periods)
-	if err != nil {
-		switchOff(time.Now())
-	}
-	return dev, err
+	return p.open()
 }
 
-// switchOff works around a driver bug: switching off within the delay after
-// switching on still sets gpio-453 high once the delay ends, so it switches
-// off again after the delay.
-func switchOff(poweredAt time.Time) {
-	if err := setAmplifier(false); err != nil {
+func (p *Player) switchAmplifier(on bool) {
+	if err := p.amplifier(on); err != nil {
 		log.Printf("audio: %v", err)
 	}
-	if wait := time.Until(poweredAt.Add(amplifierDelay)); wait > 0 {
-		time.Sleep(wait)
-		setAmplifier(false)
+}
+
+func setAmplifier(on bool) error {
+	var v uint32
+	if on {
+		v = 1
 	}
+	return setControl("Dummy Power", v)
+}
+
+func openSpeaker() (device, error) {
+	dev, err := openPCM(pcmConfig{path: speakerPath, format: formatS32LE, channels: channels, rate: Rate, periodFrames: periodFrames, periods: periods})
+	if err != nil {
+		return nil, err
+	}
+	return dev, nil
 }
 
 // render adds one period to mix and reports whether the sound has ended.

@@ -8,10 +8,9 @@ import (
 )
 
 const (
-	pcmPath     = "/dev/snd/pcmC0D2p"
+	speakerPath = "/dev/snd/pcmC0D2p"
+	micPath     = "/dev/snd/pcmC0D3c"
 	controlPath = "/dev/snd/controlC0"
-	channels    = 2
-	frameBytes  = channels * 4
 )
 
 // Sizes of the 32-bit ARM structs in include/uapi/sound/asound.h of the
@@ -39,6 +38,7 @@ func ioctlNumber(dir, typ, nr, size uintptr) uintptr {
 
 const (
 	accessRWInterleaved = 3
+	formatS16LE         = 2
 	formatS32LE         = 10
 	paramChannels       = 10
 	paramRate           = 11
@@ -53,20 +53,31 @@ type pcm struct {
 	bufferFrames int
 }
 
-func openPCM(rate, periodFrames, periods int) (*pcm, error) {
-	fd, err := syscall.Open(pcmPath, syscall.O_WRONLY|syscall.O_CLOEXEC, 0)
+type pcmConfig struct {
+	path                   string
+	capture                bool
+	format, channels, rate int
+	periodFrames, periods  int
+}
+
+func openPCM(c pcmConfig) (*pcm, error) {
+	flags := syscall.O_WRONLY
+	if c.capture {
+		flags = syscall.O_RDONLY
+	}
+	fd, err := syscall.Open(c.path, flags|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", pcmPath, err)
+		return nil, fmt.Errorf("open %s: %w", c.path, err)
 	}
 	p := &pcm{fd: fd}
-	if err := p.setup(rate, periodFrames, periods); err != nil {
+	if err := p.setup(c); err != nil {
 		syscall.Close(fd)
 		return nil, err
 	}
 	return p, nil
 }
 
-func (p *pcm) setup(rate, periodFrames, periods int) error {
+func (p *pcm) setup(c pcmConfig) error {
 	var hw [hwParamsSize]byte
 	le := binary.LittleEndian
 	for i := 4; i < 4+3*32; i++ {
@@ -76,12 +87,12 @@ func (p *pcm) setup(rate, periodFrames, periods int) error {
 		le.PutUint32(hw[intervalOffset(param)+4:], ^uint32(0))
 	}
 	setMask(&hw, 0, accessRWInterleaved)
-	setMask(&hw, 1, formatS32LE)
+	setMask(&hw, 1, c.format)
 	setMask(&hw, 2, 0)
-	setInterval(&hw, paramChannels, channels)
-	setInterval(&hw, paramRate, rate)
-	setInterval(&hw, paramPeriodSize, periodFrames)
-	setInterval(&hw, paramPeriods, periods)
+	setInterval(&hw, paramChannels, c.channels)
+	setInterval(&hw, paramRate, c.rate)
+	setInterval(&hw, paramPeriodSize, c.periodFrames)
+	setInterval(&hw, paramPeriods, c.periods)
 	le.PutUint32(hw[512:], ^uint32(0)) // rmask
 	le.PutUint32(hw[520:], ^uint32(0)) // info
 	if err := ioctl(p.fd, ioctlHwParams, unsafe.Pointer(&hw)); err != nil {
@@ -90,10 +101,14 @@ func (p *pcm) setup(rate, periodFrames, periods int) error {
 	p.periodFrames = int(le.Uint32(hw[intervalOffset(paramPeriodSize):]))
 	p.bufferFrames = int(le.Uint32(hw[intervalOffset(paramBufferSize):]))
 
+	startThreshold := p.bufferFrames
+	if c.capture {
+		startThreshold = 1
+	}
 	var sw [swParamsSize]byte
 	le.PutUint32(sw[4:], 1)                       // period_step
 	le.PutUint32(sw[12:], uint32(p.periodFrames)) // avail_min
-	le.PutUint32(sw[20:], uint32(p.bufferFrames)) // start_threshold
+	le.PutUint32(sw[20:], uint32(startThreshold)) // start_threshold
 	le.PutUint32(sw[24:], uint32(p.bufferFrames)) // stop_threshold
 	if err := ioctl(p.fd, ioctlSwParams, unsafe.Pointer(&sw)); err != nil {
 		return fmt.Errorf("sw_params: %w", err)
@@ -141,6 +156,25 @@ func (p *pcm) write(frames []byte) error {
 	return nil
 }
 
+// read blocks until it has whole frames. After an overrun it prepares the
+// stream again; the frames that did not fit are lost.
+func (p *pcm) read(buf []byte) (int, error) {
+	for {
+		n, err := syscall.Read(p.fd, buf)
+		switch err {
+		case nil:
+			return n, nil
+		case syscall.EINTR:
+		case syscall.EPIPE, syscall.EBADFD:
+			if err := ioctl(p.fd, ioctlPrepare, nil); err != nil {
+				return 0, fmt.Errorf("prepare: %w", err)
+			}
+		default:
+			return 0, err
+		}
+	}
+}
+
 func (p *pcm) drain() error { return ioctl(p.fd, ioctlDrain, nil) }
 
 func (p *pcm) close() {
@@ -148,10 +182,10 @@ func (p *pcm) close() {
 	syscall.Close(p.fd)
 }
 
-// setAmplifier writes the mixer control "Dummy Power", which switches the
-// amplifier through gpio-453. The control is found by name, so no element
-// list is needed.
-func setAmplifier(on bool) error {
+// setControl writes a mixer control with one value, a switch or the index
+// of an enumerated item. The control is found by name, so no element list
+// is needed.
+func setControl(name string, value uint32) error {
 	fd, err := syscall.Open(controlPath, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", controlPath, err)
@@ -159,12 +193,10 @@ func setAmplifier(on bool) error {
 	defer syscall.Close(fd)
 	var v [elemValueSize]byte
 	binary.LittleEndian.PutUint32(v[4:], 2) // iface mixer
-	copy(v[16:16+44], "Dummy Power")
-	if on {
-		binary.LittleEndian.PutUint32(v[72:], 1)
-	}
+	copy(v[16:16+44], name)
+	binary.LittleEndian.PutUint32(v[72:], value)
 	if err := ioctl(fd, ioctlElemWrite, unsafe.Pointer(&v)); err != nil {
-		return fmt.Errorf("Dummy Power: %w", err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }

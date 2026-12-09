@@ -25,6 +25,7 @@ import (
 	"smart-clock-cfw/internal/brightness"
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
+	"smart-clock-cfw/internal/leds"
 	"smart-clock-cfw/internal/mdns"
 	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/tap"
@@ -51,6 +52,16 @@ func debugf(format string, args ...any) {
 func main() {
 	flag.Parse()
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC)
+	if *recordPath != "" {
+		if err := recordMic(*recordPath, *recordFor); err != nil {
+			log.Fatalf("record: %v", err)
+		}
+		return
+	}
+	if *showLEDs {
+		showLEDPatterns()
+		return
+	}
 
 	built, err := time.Parse(time.DateOnly, buildDate)
 	if err != nil {
@@ -72,7 +83,8 @@ func main() {
 	}
 
 	stopStockServices()
-	go keepCastStopped()
+	lights := leds.Start(leds.WriteFile)
+	go keepCastStopped(lights)
 	go keepFallbackDNS()
 
 	disp, err := display.Open()
@@ -80,11 +92,6 @@ func main() {
 		log.Fatalf("display: %v", err)
 	}
 	c.player = audio.Start()
-	if err := statusLEDsOff(); err != nil {
-		log.Printf("status LEDs: %v", err)
-	} else {
-		log.Printf("status LEDs off")
-	}
 	os.Remove(uploadPath)
 	os.Remove(partPath)
 
@@ -358,7 +365,7 @@ func main() {
 			publish()
 			r.done <- problems
 		case sig := <-stop:
-			log.Printf("%s, clearing the display, switching off the night light and the amplifier", sig)
+			log.Printf("%s, clearing the display, switching off the night light, the status LEDs and the amplifier", sig)
 			if !c.saveAt.IsZero() {
 				c.save()
 			}
@@ -366,6 +373,7 @@ func main() {
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
 			c.player.Close()
+			lights.Close()
 			responder.Close()
 			if setup {
 				if err := wifi.Hotspot(false); err != nil {

@@ -907,14 +907,24 @@ The display's own light changes the reading by at most one count (see [hardware.
 
 ### Amplifier
 
-The amplifier is switched with the `Dummy Power` mixer control, through `/dev/snd/controlC0`. It gives sound only 2 to 3 s after it is switched on (see [hardware.md](hardware.md#speaker)), so:
+The amplifier is switched with the `Dummy Power` mixer control, through `/dev/snd/controlC0`. One `on` gives sound only 2.5 to 2.7 s later, because the driver only schedules a delayed job; a second `on` sets gpio-453 at once (see [hardware.md](hardware.md#speaker)). So:
 
-- When a sound starts and the amplifier is off, `clockd` switches it on, opens the PCM device and writes 3 s of silence before the sound.
-- After the last sound ends, it keeps the amplifier on and the device open for 30 s, so that a following sound (the next volume tone, a snooze ending soon) does not wait again. Then it closes the device and switches the amplifier off.
-- When it switches the amplifier off less than 3 s after switching it on (only when `clockd` exits right after a sound started), it switches it off again after the 3 s. That is because of the driver bug that otherwise leaves gpio-453 high.
-- At start (in the background, with the same second write after 3 s) and at exit it switches the amplifier off.
+- When a sound starts and the amplifier is off, `clockd` writes `on` twice, opens the PCM device and writes one buffer (85 ms) of silence before the sound, because the amplifier needs about 70 ms from the GPIO edge to full sound.
+- When the sound ends, it drains the device, closes it and switches the amplifier off at once. `Stop` (a snooze, a dismissed alarm) does the same without the drain.
+- The delayed job of the first `on` still sets gpio-453 high about 2.7 s later, also after the `off`. So when the amplifier goes off less than 3.5 s after it went on, `clockd` writes `off` again 3.5 s after the `on`, unless a new sound has started by then. At exit it waits for that second `off`.
+- At start it switches the amplifier off, with the same second `off` 3.5 s later.
 
-Verified with the microphones: a 1 kHz tone at -40 dBFS on both channels came out of the speaker 3 s after the amplifier was switched on, at -62 dBFS at the microphones. Switching `Dummy Power` off with `amixer` during the tone removed it (-62 dBFS to below -96 dBFS). Eight start-play-close cycles of 1 s each, which all switched off within the delay, left gpio-453 `lo`.
+Measured on the clock on 2026-12-09 with a test program that recorded the microphones through `audio.OpenMic` (16 kHz, +24 dB), polled gpio-453 in `/sys/kernel/debug/gpio` every 2 ms and injected a button press into `/dev/input/event0` (the sound counts from the first 10 ms window 15 dB above the floor before it, at the tone's frequency):
+
+| Check | Result |
+|-------|--------|
+| volume tone from an idle amplifier, four presses of plus or minus (volumes 5 and 6) | gpio-453 high 6 to 29 ms before the test program noted the release of the button (`clockd` read the event first); the tone at the microphones 70 to 90 ms after that note, 96 to 102 ms after gpio-453 went high. Its level in 20 ms windows was within 2 dB of its peak from the first window on, then fell with the note's decay |
+| gpio-453 after the volume tone | low 0.38 to 0.40 s after it went high (the tone is 0.3 s); high again at 2.63 to 2.69 s from the driver's delayed job; low at 3.47 to 3.49 s from the second `off`; then low for the remaining 14.5 s of each run |
+| alarm at volume 1, dismissed after 25 s with the alarm button through `sendevent` | `alarm 2: ringing` and `audio: amplifier on` in the same second as the alarm time; the chime rang until the button, `alarm 2: dismissed` and `audio: amplifier off` in the same second; gpio-453 low within 2 ms polling of that and for the remaining 19 s |
+
+The chime's start could not be timed at the microphones: at volume 1 it starts 30 dB below the set level (-75 dBFS peak) and first rose 15 dB above the floor 6.1 s after gpio-453 went high. It is played by the same code as the volume tone. A louder alarm to time it was not run.
+
+Earlier, with the single `on` and 3 s of silence, a tone came out of the speaker 3 s after the amplifier was switched on, and eight start-play-close cycles of 1 s each, which all switched off within the delay, left gpio-453 `lo`.
 
 ### Volume
 
@@ -931,6 +941,41 @@ Only volumes 1 and 2 were played on the clock (the higher levels are uncomfortab
 The alarm sound is generated, with no sound files: a rising A major arpeggio (880, 1109 and 1319 Hz, a quarter of a second apart, each a bell-like note with a 250 ms decay), repeated every 2 seconds. The volume tone is the 1319 Hz note alone, 0.3 s long. An alarm's level rises from 30 dB below the set volume to the set volume over the first 30 s, evenly in decibels, and starts from the low level again after a snooze.
 
 Verified with the microphones at volume 2: the chime rose from below the noise floor to its full level (~-80 dBFS at the microphones, 2.5 s averages) in the first 30 s and then stayed level. With `ring_timeout_minutes` 1 it stopped 60 s after the alarm time. A tap 10 s into the ringing stopped the sound at once, the alarm rang again 60 s later with `snooze_minutes` 1, and the alarm button dismissed it.
+
+## Microphones
+
+`internal/audio` reads the microphones, for the voice assistant to come; nothing in `clockd` opens them yet. `audio.OpenMic` sets `PDM HCIC shift gain from coeff` to `shift with -0x4` (+24 dB, see [hardware.md](hardware.md#microphones)) and opens `/dev/snd/pcmC0D3c` (`hw:AMLAUGESOUND,3`) for 16 kHz mono `S16_LE`, periods of 256 frames (16 ms) and a buffer of 8 periods. `Read` blocks for the next samples; after an overrun it prepares the stream again and goes on. `Close` closes the device and sets the gain back to `keep with coeff`, the stock setting. Only one program can hold the device, and the level needs about 2.5 s to settle after opening, so the voice assistant is meant to keep it open while it listens. `audio.Level` gives the RMS level of a block of samples in dBFS, without the DC offset.
+
+For tests, `clockd -record FILE` records the microphones for 5 s (`-record-for` sets another length) into a WAV file, prints the level of each half second and exits. It runs next to the `clockd` that serves the clock, which does not use the microphones.
+
+Measured on the clock on 2026-12-09 with `clockd -record` next to the running `clockd`:
+
+| Recording | Level per half second (RMS, without DC) |
+|-----------|-----------------------------------------|
+| 5 s, quiet room | -12.4 dBFS in the first 0.5 s, -45 and -54 in the next two, then -59 to -61 dBFS from 1.5 s on |
+| 8 s, a 1 kHz tone at -40 dBFS on both channels played with `aplay -D hw:0,2` from 3 s to 6 s (`Dummy Power` on twice before, off twice after) | -60 dBFS before, -35.4 dBFS during the tone (1 kHz component -32.4 dBFS), -60 dBFS after |
+
+The tone's level matches the -56.5 dBFS measured at the stock setting during the research of that day plus the 24 dB. The WAV file had 1 channel, 16 bits, 16000 Hz and 128000 frames for 8 s. `amixer cget` read `keep with coeff` after each recording. The volume tone and alarm measurements above ran with the microphones open in another process, and the tone's level envelope at the microphones showed no gap; `clockd` logged no audio error. The overrun path was not triggered.
+
+## Status LEDs
+
+`internal/leds` owns the status LED file (see [hardware.md](hardware.md#status-leds-sn3112)). One goroutine computes 25 frames a second while a pattern shows and writes each frame that differs from the last one, all 12 bytes in one `write()`; while the LEDs are off it does nothing. It never reads the file, because reading turns the LEDs on white. At start it writes them off and logs `status LEDs off`; at exit it writes them off again. When `clockd` stops Cast, it asks the goroutine to write them off, so nothing else writes the file.
+
+The patterns are for the voice assistant, which does not exist yet; nothing in `clockd` shows them. All are in one soft blue (green 35 %, red 10 %, blue 100 % of a base brightness of 40 %, so blue is at 102 of 255), with brightness squared so that fades look even (?):
+
+| Pattern | Meant for | Look |
+|---------|-----------|------|
+| steady | listening | all four on |
+| sweep | thinking | a spot one LED wide moving from left to right, once every 1.2 s |
+| pulse | replying | all four, brightness rising and falling between 20 % and 100 % every 2 s |
+| error | an error | all four red for 1 s, then off |
+| off | idle | all off |
+
+`Level(v)` makes the brightness follow an audio level from 0 to 1 until the next pattern: it rises fast (60 % of the step per frame) and falls slowly (15 % per frame), and scales the pattern from 25 % at level 0 to full at level 1. How a level in dBFS maps onto 0 to 1 is left to the voice assistant.
+
+For tests, `clockd -show-leds` shows steady, sweep, pulse, steady and pulse following a level that rises and falls, and the error, 4 s each, then switches the LEDs off and exits. With `-debug` it logs every frame's bytes. It writes the same file as the running `clockd`, which leaves the LEDs alone while no Cast runs.
+
+Checked on the clock on 2026-12-09 without seeing the LEDs: `clockd -show-leds -debug` logged the frames, and `strace -y -e trace=write` on a second run showed 375 writes of 12 bytes to the SN3112 file and no other file, the last one all zero; the `steady` frame was `24 0a 66` on each LED, the sweep moved its spot from the first LED to the fourth, the error was `00 66 00` for 25 frames and then zero. `strace` on the running `clockd` showed a 12-byte zero write to the file on `SIGTERM`, and the next start logged `status LEDs off`. How the patterns look is not judged yet.
 
 ## Tap detection
 
@@ -1130,6 +1175,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 602 s from 10 s after a start, with the Home Assistant controls (3 alarm slots), Home Assistant connected, weather as above, no button pressed | 11.7 s (user 7.5 s, system 4.2 s) | 1.9 % | 14.9 MB at the start, 15.6 MB after 10 minutes, peak 16.0 MB |
 | 300 s from about 30 s after a start, the same with `setControls` skipping unchanged rounds | 5.2 s (user 3.0 s, system 2.2 s) | 1.7 % | 15.6 MB at the end |
 | 600 s from 13 s after a start, with a weather and an alert entity from Home Assistant as the source (no Open-Meteo or MeteoAlarm request in that time), 3 alarm slots, no button pressed | 11.1 s (user 6.0 s, system 5.1 s) | 1.9 % | 15.5 MB at the start, 16.2 MB after 10 minutes, peak 16.2 MB |
+| 600 s from about 30 s after a start, with the fast amplifier start, the microphone code and the status LED goroutine (idle, LEDs off), Home Assistant not connected, no button pressed | 10.9 s (user 5.2 s, system 5.6 s) | 1.8 % | 15.8 MB after 10 minutes, peak 15.9 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
 - Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, and 11.1 MB with the Home Assistant controls.
@@ -1154,7 +1200,8 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
-| `internal/audio` | ALSA PCM and `Dummy Power` through ioctls, sound player, amplifier handling |
+| `internal/audio` | ALSA PCM and mixer controls through ioctls, sound player, amplifier handling, microphone capture, WAV writer |
+| `internal/leds` | the status LED patterns |
 | `internal/tap` | accelerometer events and the tap detector |
 | `internal/brightness` | light sensor and brightness curve |
 | `internal/timesync` | SNTP client, DHCP lease, periodic sync |

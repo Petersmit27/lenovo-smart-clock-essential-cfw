@@ -189,7 +189,7 @@ ALSA card 0 `AMLAUGESOUND` (Amlogic AXG audio) and card 1 `Loopback`. `/etc/asou
 | Function | ALSA device | Format |
 |----------|-------------|--------|
 | speaker | `hw:AMLAUGESOUND,2` (TDM-C), through `factory_volume` / `spkr_raw` | 2 channels, 48 kHz, `S32_LE` |
-| microphones | `hw:AMLAUGESOUND,3` (PDM), through the dsnoop device `master` | 2 channels, 16 kHz, `S32_LE` |
+| microphones | `hw:AMLAUGESOUND,3` (PDM), in stock firmware through the dsnoop device `master` | 2 channels, 16 kHz, `S32_LE` in stock firmware; the device also gives 1 channel `S16_LE` directly, see [Microphones](#microphones) |
 | echo cancellation and Assistant plumbing | card 1 Loopback (`tts_write`, `tts_read`, `write_to_gva`, `aplay_out`, `aux_in`) | |
 
 The mixer has no hardware volume for the speaker. `Master` and `Mute` in `asound.conf` are softvol controls that are not in the output path; `Factory` is the softvol control on the speaker path. `Dummy Power` switches the amplifier through gpio-453 (`dummy_power_pin`), see [Speaker](#speaker). For the microphones, `PDM HCIC shift gain from coeff` works as a gain switch, see [Microphones](#microphones).
@@ -215,9 +215,23 @@ Both channels reach the single speaker at the same level, and together they add 
 The amplifier is switched with the `Dummy Power` mixer control:
 
 - Setting it `off` sets gpio-453 `lo` immediately.
-- Setting it `on` sets gpio-453 `hi` only 2 to 3 s later. Sound comes out from that moment: after a fresh reboot, the microphones do not pick up a tone played right after switching `on`, and do pick up the same tone once gpio-453 is `hi`. By ear, a tone right after switching `on` has seemed audible; most likely gpio-453 was already `hi` then, for example left behind by the driver bug below (?).
-- Driver bug: setting `on` and then `off` within that delay still sets gpio-453 `hi` once the delay ends, while the control reads `off`. Setting `off` again fixes it.
+- Setting it `on` once sets gpio-453 `hi` only 2.5 to 2.7 s later. Sound comes out from that moment.
+- Setting it `on` a second time sets gpio-453 `hi` at once (within 2 ms), and a tone comes out about 90 ms after the first write. Of that, about 70 ms is the amplifier itself, from the GPIO edge to full sound.
+- Driver bug: the delayed job of the first `on` still sets gpio-453 `hi` when it ends, also after an `off` in between, while the control reads `off`. Setting `off` again after the delay fixes it.
 - `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle.
+
+The delay is in the driver, not in the amplifier. In Lenovo's kernel source (`sound/soc/codecs/amlogic/dummy_codec_with_power.c`), `Dummy Power` is the only control of the codec on the speaker's link (TDM-C), and its power pin is `GPIOA_16` (gpio-453). Writing `on` while the codec's `inited` flag is 0 only schedules a delayed job and sets the flag; writing `on` while the flag is 1 sets the GPIO at once. `off` sets the GPIO low at once but does not cancel the job. The flag goes back to 0 when a stream on that link is closed. The source gives a delay of 280 ms; on the clock the job fired 2.54 to 2.71 s after the first write (polling `/sys/kernel/debug/gpio`, and in the kernel log), so the shipped kernel (firmware 1.56, newer than the 1.46 source) most likely uses a longer delay (?).
+
+Measured with a test program that recorded the microphones while it played a 1 kHz tone at -40 dBFS (the "tone" is where it first rose 15 dB above the floor in 10 ms windows):
+
+| Path | gpio-453 `hi` after | Tone at the microphones after |
+|------|---------------------|-------------------------------|
+| amplifier already on (only the 21 ms buffer of the test program) | already `hi` | 20 ms |
+| one `on`, stream running | 2.61 s | 2700 ms |
+| two `on` in a row, stream running | 0.7 to 0.8 ms | 90 ms (three runs) |
+| two `on`, then open the device and write the tone | 1.7 to 1.8 ms | 90 ms (two runs) |
+
+`amixer cset name="Dummy Power" on` twice does the same. With the amplifier on, the microphones picked up no hiss above the room noise (-84 to -86 dBFS, amplifier off, on, and on with a stream of zeros); nobody listened by ear. The clock has no current or power sensor, so the cost of keeping the amplifier on is not measured.
 
 ### ALSA from a static program
 
@@ -225,7 +239,8 @@ A static Go program without `libasound` can play through the kernel's ALSA inter
 
 - The kernel is arm64 with a 32-bit userspace, so ioctls go through the kernel's compat layer and take the 32-bit ARM layouts of `include/uapi/sound/asound.h` (from Lenovo's GPL archive, kernel 4.9.113). Compiled for 32-bit ARM, the sizes are: `snd_pcm_hw_params` 604 bytes (`SNDRV_PCM_IOCTL_HW_PARAMS` = `0xc25c4111`), `snd_pcm_sw_params` 104 (`SW_PARAMS` = `0xc0684113`), `snd_ctl_elem_value` 712 (`SNDRV_CTL_IOCTL_ELEM_WRITE` = `0xc2c85513`, the value union starts at offset 72 because of the 8-byte alignment of its 64-bit member).
 - `hw:AMLAUGESOUND,2` (`/dev/snd/pcmC0D2p`) accepts `RW_INTERLEAVED` access, `S32_LE`, 2 channels and 48000 Hz, and took a period of 1024 frames with 4 periods (buffer 4096 frames). Plain `write()` on the device file plays interleaved frames; no `WRITEI_FRAMES` ioctl is needed. After an underrun or a drain, `write()` fails with `EPIPE` or `EBADFD` until `SNDRV_PCM_IOCTL_PREPARE`.
-- `Dummy Power` can be written with `SNDRV_CTL_IOCTL_ELEM_WRITE` on `/dev/snd/controlC0` with the element id given by interface (mixer, 2) and name, without listing the elements first.
+- `Dummy Power` can be written with `SNDRV_CTL_IOCTL_ELEM_WRITE` on `/dev/snd/controlC0` with the element id given by interface (mixer, 2) and name, without listing the elements first. An enumerated control such as `PDM HCIC shift gain from coeff` takes the index of its item at the same offset.
+- `hw:AMLAUGESOUND,3` (`/dev/snd/pcmC0D3c`, the microphones) is opened read-only with the same ioctls. It offers `S16_LE`, `S24_LE` and `S32_LE`, 1 to 16 channels and 8 to 96 kHz (`arecord --dump-hw-params`). The driver rounds period sizes: 160 frames gave `EINVAL` from `HW_PARAMS`, 256 works. With `start_threshold` 1 in the software parameters, plain `read()` starts the stream and returns frames.
 
 ### Microphones
 
@@ -239,6 +254,10 @@ Effect of the PDM mixer controls on a recording of the same speaker tone:
 | `PDM Filter Mode` 0 to 4 | no measurable change in level |
 
 The shift raises the signal and the noise equally, so it does not improve the signal-to-noise ratio, but it removes the need for gain in software. Stock firmware leaves it at `keep with coeff`.
+
+Without the stock services, nothing holds the PDM device, so `hw:AMLAUGESOUND,3` can be opened directly, without the dsnoop device. Only one program can open it: a second `arecord -D hw:0,3` fails with `Device or resource busy`. It gives 16 kHz mono `S16_LE` straight from the hardware, the same signal as channel 0 of the 2-channel `S32_LE` recording (a tone measured -56.5 dBFS in both). The 16 bits are the top bits of the 32: at the stock gain setting the room noise is about 12 dB above the 16-bit floor, and with `shift with -0x4` it was at -60 dBFS. After the stream opens, the level falls from about -12.5 dBFS in the first 0.5 s to the floor only after about 2.5 s (16-bit mono recording), longer than the ~0.5 s spike in the 32-bit recordings below.
+
+The speaker reaches the microphones strongly: a -40 dBFS tone arrives at -56.5 dBFS at the stock gain setting.
 
 ### Mute switch
 

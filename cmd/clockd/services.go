@@ -4,8 +4,9 @@ import (
 	"log"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
+
+	"smart-clock-cfw/internal/leds"
 )
 
 // Cast is stopped with cast_cli, because stop cast_receiver leaves cast_shell
@@ -18,7 +19,7 @@ var (
 
 // keepCastStopped stops Cast whenever it runs. At boot, init starts it
 // about 20 s after boot, after cast_installer, so later than clockd.
-func keepCastStopped() {
+func keepCastStopped(lights *leds.LEDs) {
 	for ; ; time.Sleep(10 * time.Second) {
 		if out, err := exec.Command("/bin/pidof", "cast_shell").Output(); err != nil || len(out) == 0 {
 			continue
@@ -28,26 +29,8 @@ func keepCastStopped() {
 		} else {
 			log.Printf("services: stopped cast")
 		}
-		if err := statusLEDsOff(); err != nil {
-			log.Printf("status LEDs: %v", err)
-		}
+		lights.Show(leds.Off)
 	}
-}
-
-const statusLEDs = "/sys/devices/platform/soc/ff800000.aobus/ff805000.i2c/i2c-1/1-0054/sn3112_gva"
-
-// statusLEDsOff switches the four status LEDs off, which panel_service's boot
-// animation, or Cast, leave on when they are stopped. The driver takes the 12
-// bytes in one write but reports 0 bytes written, which os.WriteFile treats as
-// an error.
-func statusLEDsOff() error {
-	fd, err := syscall.Open(statusLEDs, syscall.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer syscall.Close(fd)
-	_, err = syscall.Write(fd, make([]byte, 12))
-	return err
 }
 
 func stopStockServices() {
