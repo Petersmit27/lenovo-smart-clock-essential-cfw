@@ -34,7 +34,7 @@ type alarmClock struct {
 	reset      func()
 	unlock     func(now time.Time)
 	dismiss    func()
-	alarmEvent func(what string)
+	alarmEvent func(what string, slot int)
 	player     player
 	chime      []float32
 	beep       []float32
@@ -133,8 +133,16 @@ func (c *alarmClock) playAlarm() {
 
 func (c *alarmClock) event(what string) {
 	if c.alarmEvent != nil {
-		c.alarmEvent(what)
+		c.alarmEvent(what, c.ringingSlot())
 	}
+}
+
+// ringingSlot is the number of the alarm that rings or is snoozed, 0 for none.
+func (c *alarmClock) ringingSlot() int {
+	if c.ring == nil {
+		return 0
+	}
+	return c.ring.slot + 1
 }
 
 func (c *alarmClock) stopRinging() {

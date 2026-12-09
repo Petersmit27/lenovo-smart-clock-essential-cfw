@@ -516,44 +516,46 @@ func (c *conn) write(kind uint16, body []byte) bool {
 }
 
 // pushStates sends every state the client has not seen yet, whenever a
-// state changes or the client subscribes, and the events. It also pings the client, because
-// aioesphomeapi does not ping while it receives states, and the session
-// ends after idleTimeout without a message from the client.
+// state changes or the client subscribes, and the events. A state set before
+// an event was fired is sent before that event. It also pings the client,
+// because aioesphomeapi does not ping while it receives states, and the
+// session ends after idleTimeout without a message from the client.
 func (c *conn) pushStates() {
 	ping := time.NewTicker(pingEvery)
 	defer ping.Stop()
 	for {
+		ok := true
 		select {
 		case <-c.done:
 			return
 		case <-ping.C:
-			if !c.write(typePingRequest, nil) {
-				c.close()
-				return
-			}
-			continue
+			ok = c.write(typePingRequest, nil)
 		case body := <-c.events:
-			if !c.write(typeEvent, body) {
-				c.close()
-				return
-			}
-			continue
+			ok = c.writeStates() && c.write(typeEvent, body)
 		case <-c.wake:
+			ok = c.writeStates()
 		}
-		c.s.mu.Lock()
-		var pending []state
-		for k, st := range c.s.states {
-			if c.subscribed && st.version > c.sent[k] {
-				pending = append(pending, st)
-				c.sent[k] = st.version
-			}
-		}
-		c.s.mu.Unlock()
-		for _, st := range pending {
-			if !c.write(st.kind, st.body) {
-				c.close()
-				return
-			}
+		if !ok {
+			c.close()
+			return
 		}
 	}
+}
+
+func (c *conn) writeStates() bool {
+	c.s.mu.Lock()
+	var pending []state
+	for k, st := range c.s.states {
+		if c.subscribed && st.version > c.sent[k] {
+			pending = append(pending, st)
+			c.sent[k] = st.version
+		}
+	}
+	c.s.mu.Unlock()
+	for _, st := range pending {
+		if !c.write(st.kind, st.body) {
+			return false
+		}
+	}
+	return true
 }

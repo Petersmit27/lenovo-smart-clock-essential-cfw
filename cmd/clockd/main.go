@@ -259,6 +259,7 @@ func main() {
 		ha.setDevice(homeAssistantDevice(c.s.DeviceName, mac))
 		ha.setSynced(now, lastSync)
 		ha.setRinging(c.ring != nil && !c.ring.snoozed())
+		ha.setRingingAlarm(c.ringingSlot())
 		ha.updateSignal(now, wifi.Signal)
 		states, live := ha.states(c.s.WeatherEntity, c.s.AlertEntity)
 		c.updateFeeds(states, live, now)

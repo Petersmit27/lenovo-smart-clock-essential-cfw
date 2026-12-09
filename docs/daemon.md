@@ -353,6 +353,7 @@ In Home Assistant the device is named after the clock, made by Lenovo, model Sma
 | Tap | event | `tap`: the clock was tapped, the same tap that snoozes an alarm |
 | Alarm | event | `ringing`: an alarm starts to ring, and again when a snooze is over. `snoozed`: a tap snoozed it. `dismissed`: the alarm button stopped it. `timeout`: it stopped by itself after `ring_timeout_minutes` |
 | Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
+| Ringing alarm | sensor | the number of the alarm that rings or is snoozed, 0 when none does. It is set before the `ringing` event is sent, so an automation started by that event can read which alarm it is |
 | Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
 | Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
 | Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. With an alert entity set, the text of that entity (see [Weather from Home Assistant](#weather-from-home-assistant)). See [Weather](#weather) |

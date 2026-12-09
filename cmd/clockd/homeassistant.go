@@ -54,10 +54,11 @@ var (
 	tapEvent     = &esphome.Event{ID: "tap", Name: "Tap", Types: []string{"tap"}}
 	alarmEvent   = &esphome.Event{ID: "alarm", Name: "Alarm", Types: []string{"ringing", "snoozed", "dismissed", "timeout"}}
 	alarmRinging = &esphome.BinarySensor{ID: "alarm_ringing", Name: "Alarm ringing"}
+	ringingAlarm = &esphome.Sensor{ID: "ringing_alarm", Name: "Ringing alarm"}
 	timeSynced   = &esphome.BinarySensor{ID: "time_synced", Name: "Time synced", Diagnostic: true}
 	signalSensor = &esphome.Sensor{ID: "wifi_signal", Name: "Wi-Fi signal", Unit: "dBm", DeviceClass: "signal_strength", StateClass: esphome.StateClassMeasurement, Diagnostic: true}
 	entities     = []esphome.Entity{illuminance, muteSwitch, buttonEvents[buttons.Alarm], buttonEvents[buttons.Play],
-		buttonEvents[buttons.Plus], buttonEvents[buttons.Minus], tapEvent, alarmEvent, alarmRinging, timeSynced, signalSensor}
+		buttonEvents[buttons.Plus], buttonEvents[buttons.Minus], tapEvent, alarmEvent, alarmRinging, ringingAlarm, timeSynced, signalSensor}
 )
 
 // homeAssistant is the pairing with Home Assistant over the ESPHome API:
@@ -264,7 +265,16 @@ func (h *homeAssistant) press(p buttons.Press) {
 
 func (h *homeAssistant) tap() { h.server.Fire(tapEvent, "tap") }
 
-func (h *homeAssistant) alarm(what string) { h.server.Fire(alarmEvent, what) }
+// alarm sets the Ringing alarm sensor before a ringing event, so an
+// automation started by the event reads the alarm that caused it.
+func (h *homeAssistant) alarm(what string, slot int) {
+	if what == "ringing" {
+		h.setRingingAlarm(slot)
+	}
+	h.server.Fire(alarmEvent, what)
+}
+
+func (h *homeAssistant) setRingingAlarm(slot int) { h.server.SetSensor(ringingAlarm, float32(slot)) }
 
 // setRinging is the state the alarm events cannot give: an event that Home
 // Assistant missed, or a restart of clockd while an alarm rang, leaves the

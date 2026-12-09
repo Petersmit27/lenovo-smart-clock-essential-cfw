@@ -266,7 +266,9 @@ func TestHomeAssistantEvents(t *testing.T) {
 			h.tap()
 		}, apiMessage{108, eventBody("tap", "tap")}},
 		{"minus", func() { h.press(buttons.Press{Key: buttons.Minus, Kind: buttons.Short}) }, apiMessage{108, eventBody("minus_button", "press")}},
-		{"alarm snoozed", func() { h.alarm("snoozed") }, apiMessage{108, eventBody("alarm", "snoozed")}},
+		{"alarm 2 rings: the sensor first", func() { h.alarm("ringing", 2) }, apiMessage{25, entityKey("ringing_alarm") + "\x15\x00\x00\x00\x40"}},
+		{"then the event", func() {}, apiMessage{108, eventBody("alarm", "ringing")}},
+		{"alarm snoozed", func() { h.alarm("snoozed", 2) }, apiMessage{108, eventBody("alarm", "snoozed")}},
 		{"never synced", func() { h.setSynced(now, time.Time{}) }, apiMessage{21, entityKey("time_synced")}},
 		{"synced an hour ago", func() { h.setSynced(now, now.Add(-time.Hour)) }, apiMessage{21, entityKey("time_synced") + "\x10\x01"}},
 		{"synced 3 hours ago", func() { h.setSynced(now, now.Add(-syncedFor)) }, apiMessage{21, entityKey("time_synced")}},
@@ -296,9 +298,14 @@ func TestSignalRate(t *testing.T) {
 func TestAlarmEvents(t *testing.T) {
 	var events []string
 	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, dismiss: func() {}, player: audio.Start(),
-		alarmEvent: func(what string) { events = append(events, what) }}
+		alarmEvent: func(what string, slot int) {
+			if what == "ringing" && slot != 2 {
+				t.Errorf("ringing came with alarm %d, want 2", slot)
+			}
+			events = append(events, what)
+		}}
 	c.s.Zone = time.UTC
-	c.s.Alarms[0] = settings.Alarm{Time: 7 * 60, Repeat: settings.Once, Enabled: true}
+	c.s.Alarms[1] = settings.Alarm{Time: 7 * 60, Repeat: settings.Once, Enabled: true}
 	at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
 	c.checkedUntil = at.Add(-time.Second)
 
@@ -308,11 +315,14 @@ func TestAlarmEvents(t *testing.T) {
 	c.tick(at.Add(10*time.Minute), true)
 	c.press(buttons.Press{Key: buttons.Plus, Kind: buttons.Short}, at.Add(11*time.Minute))
 	c.press(buttons.Press{Key: buttons.Alarm, Kind: buttons.Short}, at.Add(11*time.Minute))
-	c.s.Alarms[0].Enabled = true
+	c.s.Alarms[1].Enabled = true
 	c.s.LastAlarm = time.Time{}
 	c.checkedUntil = at.Add(24*time.Hour - time.Second)
 	c.tick(at.Add(24*time.Hour), true)
 	c.tick(at.Add(24*time.Hour+15*time.Minute), true)
+	if c.ringingSlot() != 0 {
+		t.Errorf("alarm %d still counts as ringing after the timeout", c.ringingSlot())
+	}
 	if want := []string{"ringing", "snoozed", "ringing", "dismissed", "ringing", "timeout"}; !slices.Equal(events, want) {
 		t.Errorf("%v, want %v", events, want)
 	}

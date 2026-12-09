@@ -358,6 +358,7 @@ With `friendly_name` empty, Home Assistant names the device after `name`, with a
 | `tap` | event | | | | `tap` |
 | `alarm` | event | | | | `ringing`, `snoozed`, `dismissed`, `timeout` |
 | `alarm_ringing` | binary sensor | | | | |
+| `ringing_alarm` | sensor | | 0 | | |
 | `time_synced` | binary sensor | | | diagnostic | |
 | `wifi_signal` | sensor | `signal_strength` | dBm, 0, measurement | diagnostic | |
 | `weather_warning` | text sensor | | | | |
@@ -369,7 +370,7 @@ States and events are sent differently, as in ESPHome:
 - A state (sensor, binary sensor) is kept by the server. A client gets each state when it subscribes and then every change; a value equal to the last one is not sent again.
 - An event is not kept. It goes to the sessions subscribed at that moment, in the order of firing, and is lost for a client that is not connected. Home Assistant's `entry_data.py` passes on every `EventResponse`, also one equal to the previous (it skips equal states, but not events).
 - Each session has a queue of 16 events. When it is full, because the client does not read, further events for that session are dropped, with a line in the `-debug` log. Firing an event never waits for the network, so the buttons and the alarms behave the same whether Home Assistant is connected, slow or gone.
-- One goroutine per session sends both. Events keep their order among themselves, and so do states, but an event and a state change that come at the same moment may arrive in either order.
+- One goroutine per session sends both. Events keep their order among themselves. Before an event the goroutine sends every state that was set before the event was fired, so the `ringing_alarm` sensor arrives before its `ringing` event (unit test `TestSensorsAndEvents`; not measured against Home Assistant). A state set after an event may still arrive before it.
 
 Because events are lost while Home Assistant is not connected, the `alarm` event alone cannot tell whether an alarm rings now: after a restart of `clockd` during a ring, Home Assistant's last `alarm` event stays `ringing` (measured, see [Verification](#verification-2)). The binary sensor `alarm_ringing` is there for that: the main loop sets it every round from the alarm's state, and as a state it is sent again at every connect.
 
@@ -624,7 +625,7 @@ The unit tests cover:
 - with a recording player in place of the speaker: a silent alarm that rings, is snoozed, comes back and is dismissed, with only stops sent to the player; a silent alarm taking over from one with sound, and the other way round, and both at the same minute in either slot order, with the chime played in each case;
 - set mode saving slot 1 with `silent` off, and the alarm button keeping it.
 
-Nothing of the silent alarm was run on the clock yet: not that it stays quiet and leaves the amplifier off, not the display and wake-up light while it rings, not the events in Home Assistant for it.
+Nothing of the silent alarm was run on the clock yet: not that it stays quiet and leaves the amplifier off, not the display and wake-up light while it rings, not the events in Home Assistant for it. The `ringing_alarm` sensor was added after those checks and has only its unit tests: it was not seen in Home Assistant and not run on the clock.
 
 Not tried (?): discovery by a Home Assistant that sees the clock's mDNS, `luna.local` as the host in the manual step, a change of `device_name` after pairing, the Visit link, and Home Assistant versions other than 2026.12.1.
 

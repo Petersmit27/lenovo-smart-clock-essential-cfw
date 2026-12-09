@@ -41,7 +41,7 @@ func TestSilentAlarm(t *testing.T) {
 	var events []string
 	var played recorder
 	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, player: &played,
-		alarmEvent: func(what string) { events = append(events, what) }}
+		alarmEvent: func(what string, _ int) { events = append(events, what) }}
 	c.s.Zone = time.UTC
 	c.s.Alarms[1] = settings.Alarm{Time: 7 * 60, Repeat: settings.Daily, Enabled: true, Silent: true}
 	at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)
