@@ -175,7 +175,7 @@ func helloResponse(name, version string) []byte {
 	return e
 }
 
-func deviceInfo(d Device, provisionable bool) []byte {
+func deviceInfo(d Device, provisionable, voice bool) []byte {
 	var e encoder
 	e.string(2, d.Name)
 	e.string(3, d.MAC)
@@ -183,6 +183,9 @@ func deviceInfo(d Device, provisionable bool) []byte {
 	e.string(6, d.Model)
 	e.uint(10, uint64(d.WebPort))
 	e.string(12, d.Manufacturer)
+	if voice {
+		e.uint(17, voiceFeatures)
+	}
 	e.bool(19, true)
 	e.bool(26, provisionable)
 	return e

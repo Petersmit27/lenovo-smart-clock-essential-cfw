@@ -38,7 +38,7 @@ func freeAddr(t *testing.T) string {
 func newTestHomeAssistant(t *testing.T) (*homeAssistant, string, string) {
 	t.Helper()
 	path, addr := filepath.Join(t.TempDir(), "homeassistant.json"), freeAddr(t)
-	h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil)
+	h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil, nil)
 	t.Cleanup(h.server.Close)
 	return h, path, addr
 }
@@ -107,7 +107,7 @@ func TestPairingWindow(t *testing.T) {
 	}
 
 	h.server.Close()
-	again := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil)
+	again := loadHomeAssistant(path, addr, homeAssistantDevice("luna", "AA:BB:CC:00:11:22"), 3, nil, nil)
 	t.Cleanup(again.server.Close)
 	if !again.view().Paired || !bytes.Equal(again.key, key) || !portOpen(addr) {
 		t.Error("the key was not loaded at start")
@@ -123,7 +123,7 @@ func TestBadKeyFile(t *testing.T) {
 	for _, bad := range []string{`{"noise_psk": "c2hvcnQ="}`, "", "{", `{"noise_psk": "!!"}`} {
 		path, addr := filepath.Join(t.TempDir(), "homeassistant.json"), freeAddr(t)
 		os.WriteFile(path, []byte(bad), 0o600)
-		h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", ""), 3, nil)
+		h := loadHomeAssistant(path, addr, homeAssistantDevice("luna", ""), 3, nil, nil)
 		t.Cleanup(h.server.Close)
 		if h.view().Paired || portOpen(addr) {
 			t.Errorf("%q counts as paired", bad)

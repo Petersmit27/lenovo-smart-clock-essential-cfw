@@ -326,12 +326,13 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 | 32, 33, 51, 54, 65, 105 | `LightCommandRequest`, `SwitchCommandRequest`, `NumberCommandRequest`, `SelectCommandRequest`, `MediaPlayerCommandRequest`, `TimeCommandRequest` | passes the command to the entity, only in a session encrypted with the key; see [Controls](#controls) and [Media player](#media-player) |
 | 38 | `SubscribeHomeAssistantStatesRequest` | one `SubscribeHomeAssistantStateResponse` (39) per state the clock wants, only in a session encrypted with the key; see [Weather and alerts from Home Assistant](#weather-and-alerts-from-home-assistant) |
 | 40 | `HomeAssistantStateResponse` | kept when it is one of the states asked for, in a session that got them |
+| 89, 91, 92, 119, 121, 123 | `SubscribeVoiceAssistantRequest`, `VoiceAssistantResponse`, `VoiceAssistantEventResponse`, `VoiceAssistantAnnounceRequest`, `VoiceAssistantConfigurationRequest`, `VoiceAssistantSetConfiguration` | see [Voice assistant](#voice-assistant), only in a session encrypted with the key |
 | 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
 | other | | ignored, with a line in the `-debug` log. Home Assistant 2026.12.1 sends 34 (subscription to its actions) after connecting; it needs no answer |
 
 Before the hello only a ping or a disconnect is taken; anything else closes the connection.
 
-The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, below 1.6 lights use the old color fields, and below 1.10 the voice assistant features come from an old field. From 1.14 on the object id may be left out. From 1.15 on Home Assistant asks for `DeviceCapabilities` (149) after the device info and waits for the answer, which `clockd` does not give. Below 1.11 the media player's features are made up from its `supports_pause` field; from 1.11 on they come from its `feature_flags` field (see [Media player](#media-player)). So 1.10 covers the lights, the media player and the voice planned for the clock, and stays below 1.15.
+The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, below 1.6 lights use the old color fields, and below 1.10 the voice assistant features come from an old field. From 1.14 on the object id may be left out. From 1.15 on Home Assistant asks for `DeviceCapabilities` (149) after the device info and waits for the answer, which `clockd` does not give. Below 1.11 the media player's features are made up from its `supports_pause` field; from 1.11 on they come from its `feature_flags` field (see [Media player](#media-player)). So 1.10 covers the lights, the media player and the voice assistant, and stays below 1.15.
 
 `DeviceInfoResponse`:
 
@@ -344,6 +345,7 @@ The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, 
 | `webserver_port` | 80, which gives the device a Visit link to the web UI |
 | `api_encryption_supported` | true |
 | `api_encryption_provisionable` | true while the clock is not paired |
+| `voice_assistant_feature_flags` | 53, see [Voice assistant](#voice-assistant) |
 | `friendly_name`, `project_name` | empty |
 
 With `friendly_name` empty, Home Assistant names the device after `name`, with a capital: `Luna`. `project_name` stays empty because Home Assistant splits it at the first dot into the manufacturer and the model it shows (`async_get_manufacturer_model` in `manager.py`); a project name would replace Lenovo and Smart Clock Essential, and one without a dot fails there (?, read in the source, not tried).
@@ -973,7 +975,7 @@ The alarm never waits for the media. A ringing alarm calls `Play` as before, and
 
 Alarms: a ring with sound holds the media from its start until it is dismissed or times out, also through snoozes. A new URL during that time is fetched at once and held. An announcement is fetched at once too; it waits behind the chime while the alarm rings and plays during a snooze (the snooze case read in the code, not tried). A silent ring does not hold the media, because a silent alarm is meant for an automation that plays something else, perhaps on this player.
 
-`announce(url, done)` plays a URL over the media and calls `done` with whether it played to its end; the voice assistant is to use it for its replies. The play button and Home Assistant's pause end an announcement, with `done(false)`.
+`announce(url, done)` plays a URL over the media and calls `done` with whether it played to its end; the [voice assistant](#voice-assistant) plays its replies and announcements with it. The play button and Home Assistant's pause end an announcement, with `done(false)`. `converse(true)` holds the media for a conversation, `converse(false)` lets it go on; Home Assistant shows the media player as paused meanwhile.
 
 ### Verification
 
@@ -1009,9 +1011,9 @@ Not tried (?): Music Assistant, text to speech, a file from Home Assistant's med
 
 ## Microphones
 
-`internal/audio` reads the microphones, for the voice assistant to come; nothing in `clockd` opens them yet. `audio.OpenMic` opens `/dev/snd/pcmC0D3c` (`hw:AMLAUGESOUND,3`) for 16 kHz mono `S16_LE`, periods of 256 frames (16 ms) and a buffer of 8 periods. Then it sets `PDM HCIC shift gain from coeff` to `shift with -0x4` (+24 dB, see [hardware.md](hardware.md#microphones)) and prepares the stream again, because the driver applies the setting only when a stream is prepared (`aml_pdm_dai_prepare` in Lenovo's kernel source). In this order, an open that fails because another program holds the microphones leaves that program's gain alone. `Read` blocks for the next samples; after an overrun it prepares the stream again and goes on. `Close` closes the device and sets the gain back to `keep with coeff`, the stock setting. Only one program can hold the device, and the level needs about 2.5 s to settle after opening, so the voice assistant is meant to keep it open while it listens. `audio.Level` gives the RMS level of a block of samples in dBFS, without the DC offset.
+`internal/audio` reads the microphones for the [voice assistant](#voice-assistant). `audio.OpenMic` opens `/dev/snd/pcmC0D3c` (`hw:AMLAUGESOUND,3`) for 16 kHz mono `S16_LE`, periods of 256 frames (16 ms) and a buffer of 8 periods. Then it sets `PDM HCIC shift gain from coeff` to `shift with -0x4` (+24 dB, see [hardware.md](hardware.md#microphones)) and prepares the stream again, because the driver applies the setting only when a stream is prepared (`aml_pdm_dai_prepare` in Lenovo's kernel source). In this order, an open that fails because another program holds the microphones leaves that program's gain alone. `Read` blocks for the next samples; after an overrun it prepares the stream again and goes on. `Close` closes the device and sets the gain back to `keep with coeff`, the stock setting. Only one program can hold the device, and the level needs about 2.5 s to settle after opening, so the voice assistant keeps it open while Home Assistant is connected. `audio.Level` gives the RMS level of a block of samples in dBFS, without the DC offset.
 
-For tests, `clockd -record FILE` records the microphones for 5 s (`-record-for` sets another length) into a WAV file, prints the level of each half second and exits. It runs next to the `clockd` that serves the clock, which does not use the microphones.
+For tests, `clockd -record FILE` records the microphones for 5 s (`-record-for` sets another length) into a WAV file, prints the level of each half second and exits. It cannot run while the `clockd` that serves the clock holds the microphones, that is while Home Assistant is connected to it.
 
 Measured on the clock on 2026-12-09 with `clockd -record` next to the running `clockd`:
 
@@ -1028,7 +1030,7 @@ The tone's level matches the -56.5 dBFS measured at the stock setting during the
 
 `internal/leds` owns the status LED file (see [hardware.md](hardware.md#status-leds-sn3112)). One goroutine computes 25 frames a second while a pattern shows and writes each frame that differs from the last one, all 12 bytes in one `write()`; while the LEDs are off it does nothing. It never reads the file, because reading turns the LEDs on white. At start it writes them off and logs `status LEDs off`; at exit it writes them off again. When `clockd` stops Cast, which may have turned them on, it asks the goroutine to write the current frame again: all off while no pattern shows, so a pattern that shows is not cut short. Nothing else in `clockd` writes the file.
 
-The patterns are for the voice assistant, which does not exist yet; nothing in `clockd` shows them. All are in one soft blue (green 35 %, red 10 %, blue 100 % of a base brightness of 40 %, so blue is at 102 of 255), with brightness squared so that fades look even (?):
+The patterns are for the [voice assistant](#voice-assistant). All are in one soft blue (green 35 %, red 10 %, blue 100 % of a base brightness of 40 %, so blue is at 102 of 255), with brightness squared so that fades look even (?):
 
 | Pattern | Meant for | Look |
 |---------|-----------|------|
@@ -1038,11 +1040,118 @@ The patterns are for the voice assistant, which does not exist yet; nothing in `
 | error | an error | all four red for 1 s, then off |
 | off | idle | all off |
 
-`Level(v)` makes the brightness follow an audio level from 0 to 1 until the next pattern: it rises fast (60 % of the step per frame) and falls slowly (15 % per frame), and scales the pattern from 25 % at level 0 to full at level 1. How a level in dBFS maps onto 0 to 1 is left to the voice assistant.
+`Level(v)` makes the brightness follow an audio level from 0 to 1 until the next pattern: it rises fast (60 % of the step per frame) and falls slowly (15 % per frame), and scales the pattern from 25 % at level 0 to full at level 1. The voice assistant maps levels in dBFS onto 0 to 1.
 
-For tests, `clockd -show-leds` shows steady, sweep, pulse, steady and pulse following a level that rises and falls, and the error, 4 s each, then switches the LEDs off and exits. With `-debug` it logs every frame's bytes. It writes the same file as the running `clockd`, which leaves the LEDs alone while no Cast runs.
+For tests, `clockd -show-leds` shows steady, sweep, pulse, steady and pulse following a level that rises and falls, and the error, 4 s each, then switches the LEDs off and exits. With `-debug` it, and the running `clockd`, log every frame's bytes. It writes the same file as the running `clockd`, which leaves the LEDs alone while no Cast runs and no conversation goes on.
 
 Checked on the clock on 2026-12-09 without seeing the LEDs: `clockd -show-leds -debug` logged the frames, and `strace -y -e trace=write` on a second run showed 375 writes of 12 bytes to the SN3112 file and no other file, the last one all zero; the `steady` frame was `24 0a 66` on each LED, the sweep moved its spot from the first LED to the fourth, the error was `00 66 00` for 25 frames and then zero. `strace` on the running `clockd` showed a 12-byte zero write to the file on `SIGTERM`, and the next start logged `status LEDs off`. How the patterns look is not judged yet.
+
+## Voice assistant
+
+`clockd` is a voice satellite of Home Assistant's Assist over the [ESPHome native API](#home-assistant), like ESPHome's `voice_assistant` component on a Home Assistant Voice PE. Three parts:
+
+- `internal/esphome/voice.go`: the messages.
+- `cmd/clockd/satellite.go`: the conversation's states, in the main loop.
+- `cmd/clockd/microphone.go`: the microphones, in their own goroutine.
+
+The replies and announcements play through the [media player's](#media) `announce`. No wake word yet: a conversation starts from Home Assistant (`start_conversation`, `ask_question`), or from `kill -USR1` on `clockd`, the test trigger the wake word is to replace. No button starts one.
+
+The protocol was read on 2026-12-09 in aioesphomeapi 46.30.0 (`api_pb2.py`, `client.py`, `model.py`), Home Assistant 2026.12.1 (`esphome/assist_satellite.py`, `assist_satellite/entity.py`, `assist_pipeline/pipeline.py`) and ESPHome's `voice_assistant.cpp` and `api.proto`.
+
+### Messages
+
+| Type | Direction | Message | The clock |
+|------|-----------|---------|-----------|
+| 89 | from Home Assistant | `SubscribeVoiceAssistantRequest` | the session becomes the one that runs the voice assistant; a newer session takes over from an older one. Home Assistant sends it after the entities, with `flags` 1 (audio over the API connection). Unsubscribing or the session's end ends a conversation |
+| 90 | to Home Assistant | `VoiceAssistantRequest` | `start` true, `flags` 1 (`USE_VAD`), `audio_settings` with `volume_multiplier` 1, and the wake word phrase, empty for now. `start` false stops a run |
+| 91 | from | `VoiceAssistantResponse` | the run started, or `error` true |
+| 92 | from | `VoiceAssistantEventResponse` | a step of the run, with name and value pairs; below |
+| 106 | to | `VoiceAssistantAudio` | 512 samples of 16-bit mono at 16 kHz (32 ms, 1024 bytes), as ESPHome sends them |
+| 119 | from | `VoiceAssistantAnnounceRequest` | the URL of the message, the text, the URL of the preannouncement and `start_conversation` |
+| 120 | to | `VoiceAssistantAnnounceFinished` | a reply or an announcement has ended, `success` false when it did not play to its end |
+| 121, 122 | from, to | `VoiceAssistantConfigurationRequest`, `...Response` | the wake words available, the active ones, and how many may be active: none, none and 0 for now |
+| 123 | from | `VoiceAssistantSetConfiguration` | the active wake words, kept when the clock has them, at most the maximum |
+
+All of them are taken only in a session encrypted with the key; 91, 92 and 119 only from the session that subscribed. The device info's `voice_assistant_feature_flags` is 53: voice assistant (1), audio over the API (4), announce (16) and start conversation (32). Without the speaker flag (2), Home Assistant sends every reply as a URL. That flag would have Home Assistant stream the audio over the API connection. The media player then plays the URLs, as for a Voice PE.
+
+Events used:
+
+| Event | The clock |
+|-------|-----------|
+| `RUN_START` (1) | keeps `url`, the reply's URL when Home Assistant streams the text-to-speech |
+| `STT_VAD_END` (12), `STT_END` (4) | stops sending the microphones, thinking |
+| `INTENT_PROGRESS` (100) | with `tts_start_streaming` 1, plays the URL from `RUN_START` at once |
+| `INTENT_END` (6) | keeps `continue_conversation` for the follow-up |
+| `TTS_END` (8) | plays `url`, unless the streamed reply already plays |
+| `RUN_END` (2) | idle, unless a reply plays |
+| `ERROR` (0) | logs `code` and `message`, idle, red light |
+
+Read in Home Assistant 2026.12.1 and seen on the clock: Home Assistant ignores a conversation id from the device. It sets the satellite back to idle when 120 arrives. When the announcement asked for a conversation, it waits for 120 before it starts the run. It refuses `start_conversation` while the pipeline uses its built-in conversation agent. With no wake words offered, its wake word selects stay unavailable.
+
+### States
+
+| State | LEDs | Microphones | Ends with | Timeout |
+|-------|------|-------------|-----------|---------|
+| idle | off | open while subscribed, not sent | | |
+| starting | steady | not sent | 91: listening; 91 with an error: idle, red | 5 s |
+| listening | steady, following the microphones' level | sent | `STT_VAD_END` or `STT_END`: thinking | 30 s |
+| thinking | sweep | not sent | the reply's URL: replying; `RUN_END`: idle | 1 min |
+| replying | pulse, following the reply's level | not sent | the reply's end: 120, then a follow-up run or idle | 5 min |
+| announcing | pulse, following the level | not sent | the announcement's end: 120, then a run if asked, or idle | 5 min |
+
+- A start is refused, with the red light, while Home Assistant is not subscribed, an alarm with sound rings, the microphones are muted, or they have not settled. A second start during a conversation is ignored.
+- A timeout sends a stop (90 with `start` false) or 120 with `success` false, and shows the red light.
+- An `ERROR` event, the session's end, or a reply that does not play also show the red light.
+- An announcement during a conversation ends it, as on ESPHome.
+- A follow-up starts a new run right after 120, without the media going on in between. When the microphones are muted by then, the conversation ends with the red light.
+- The play button sends a stop or 120 with `success` false; Home Assistant shows idle.
+- The media is held from the start to the end: `converse(true)` and `converse(false)`.
+
+Alarms: the main loop gives the satellite whether an alarm with sound rings (not snoozed, not silent) at every tick. A ring ends the conversation or announcement at once, with a stop or 120 with `success` false, and while it rings, starts get the red light and announcements an immediate 120 with `success` false. The alarm takes the speaker from the announcement through the player anyway, so the reply is not heard over it.
+
+Mute: the main loop reads the mute switch's key state every tick. Muted while starting or listening ends the run with a stop and the red light; a muted start is refused. An announcement plays while muted; if it asked for a conversation, the red light shows after it instead.
+
+### Microphones
+
+The microphones stay open from Home Assistant's subscription to the session's end, because they need 2.5 s to settle after opening and a run should listen at once. Audio leaves the clock only while listening; the rest of the time each chunk is read and dropped. When opening them fails, the feed tries again every 10 s. At exit they are closed, which sets their gain back.
+
+While the speaker sounds (from `audio: amplifier on` to `audio: amplifier off`), chunks are sent as silence: the speaker reaches the microphones louder than a voice, and Home Assistant's voice activity detection would take it for speech (?). The chunks are queued without waiting; the session holds 64 messages, 2 s of audio, and drops chunks beyond that, with a line in the `-debug` log.
+
+The LEDs' level: while listening, the microphones' level from -60 dBFS (the floor at the +24 dB gain) to -25 dBFS; while the clock speaks, the announcement's level before the volume from -45 to -15 dBFS. The player computes that level per period, so the LEDs follow what plays, not what was fetched.
+
+For tests, `-mic-file FILE` sends a WAV file (16-bit mono, 16 kHz) in place of the microphones at the start of each run, then the microphones.
+
+### Verification
+
+The unit tests (`cmd/clockd/satellite_test.go`, `microphone_test.go`, `internal/esphome/voice_test.go`) cover:
+
+- the bytes of every voice message, compared with those aioesphomeapi 46.30.0 encodes and decodes for the same values, and the device info with the feature flags;
+- that a plaintext session cannot subscribe, a second subscriber takes over and the end of a session is reported;
+- the configuration request and set;
+- with fakes: a conversation, a streamed reply, a follow-up, refused starts, errors, every timeout, alarms in each state, announcements with and without a preannouncement and a conversation after it, mute, the play button, and the end of the session;
+- with the real media player and alarm clock: the media held through a conversation, an alarm ending it, starts allowed during a snooze;
+- the microphone feed with a fake microphone: the file in place of the microphones, silence while the speaker sounds, the LED levels, closing; and the WAV reader, also with ffmpeg's sizes of `0xFFFFFFFF` on 32-bit.
+
+On the clock on 2026-12-09, against Home Assistant 2026.12.1 in a container, through the same SSH tunnel as for the [media player](#media), with local Whisper and Piper (Wyoming containers) and, for `start_conversation`, a custom conversation agent that repeats what it heard, and once asks a question back after "ask me". Questions came from WAV files made with that Piper (`-mic-file`). Media volume 3; the alarm volume unchanged.
+
+| Test | Result |
+|------|--------|
+| the clock connected | Home Assistant made an Assist satellite entity (`supported_features` 3: announce and start conversation), the Assistant selects with the pipelines, a Finished speaking detection select, and the Wake word selects as unavailable. `microphones open` in the log |
+| `assist_satellite.announce` | the chime, then the message; Home Assistant showed responding, then idle after about 5.3 s; `audio: amplifier off` and gpio-453 low after it |
+| `kill -USR1` with the real microphones, nobody speaking | Home Assistant's debug recording of the run had the room's floor, about -60 dBFS; after 15 s Home Assistant ended it with `stt-no-text-recognized`; the clock went idle |
+| `kill -USR1` with "What time is it?" | Whisper heard " What time is it?"; the reply played; Home Assistant showed listening, processing, responding and idle, idle 7.9 s after the start. Repeated with `-debug`, the LED frames were: steady at full blue (`24 0a 66` on all four) at the start; while listening all four, blue between 6 and 102 of 255 with the file's level; while thinking one or two LEDs lit, the spot moving from the first to the fourth; while replying all four, blue between 0 and 92 with the reply's level; then all off |
+| `start_conversation` with the repeating agent | the start message, listening, the repeated question played, idle |
+| "Ask me something." | the agent's question played, the clock listened again at once, the second answer played, idle |
+| the same with a 300 s tone playing as media | the media paused from the start to the end of the conversation, also between the two runs, and went on afterwards (`media: the voice assistant is done`). Home Assistant showed paused, and playing while a reply played, as for any announcement |
+| `assist_satellite.ask_question` | the question played, the clock listened, and the action returned `sentence` " What time is it?" |
+| Whisper's container stopped | `stt-stream-failed` at once, idle |
+| Piper's container stopped | a reply Piper had made before came from Home Assistant's cache and played; a new one got `HTTP 500` from Home Assistant, `the reply did not play to its end`, idle, and the red frame (`00 66 00` on all four) for 1 s |
+| Home Assistant's container stopped during listening | idle and `microphones closed` within a second; after the restart Home Assistant subscribed again and the microphones opened |
+| Home Assistant's container killed during listening | `Home Assistant went away during the conversation`, idle, `microphones closed` in the same second |
+| an alarm during listening | `voice: an alarm ends the listening` in the alarm's second; Home Assistant idle 0.5 s later. During the ring a start and an announcement were refused, the announcement action returning at once |
+| an alarm during a long announcement | `voice: an alarm ends the announcing` in the alarm's second; the announcement action returned then |
+| a conversation during that alarm's snooze | listening, reply, idle as without an alarm |
+| CPU and memory, without `-debug` | see [Resource use](#resource-use): the open microphones cost about 2.5 % of one core, listening about 4 % more |
 
 ## Tap detection
 
@@ -1243,9 +1352,12 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 300 s from about 30 s after a start, the same with `setControls` skipping unchanged rounds | 5.2 s (user 3.0 s, system 2.2 s) | 1.7 % | 15.6 MB at the end |
 | 600 s from 13 s after a start, with a weather and an alert entity from Home Assistant as the source (no Open-Meteo or MeteoAlarm request in that time), 3 alarm slots, no button pressed | 11.1 s (user 6.0 s, system 5.1 s) | 1.9 % | 15.5 MB at the start, 16.2 MB after 10 minutes, peak 16.2 MB |
 | 600 s from about 30 s after a start, with the fast amplifier start, the microphone code and the status LED goroutine (idle, LEDs off), Home Assistant not connected, no button pressed | 10.9 s (user 5.2 s, system 5.6 s) | 1.8 % | 15.8 MB after 10 minutes, peak 15.9 MB |
+| 120 s, twice, with the voice assistant: Home Assistant connected, the microphones open and read, no conversation | 5.19 s and 5.18 s (user 1.9 and 1.7 s, system 3.3 and 3.5 s) | 4.3 % | 15.4 to 15.5 MB, 11 threads |
+| 120 s right after, Home Assistant stopped, the microphones closed | 2.14 s (user 0.9 s, system 1.2 s) | 1.8 % | 15.7 MB |
+| 13 s of listening (a run started with `kill -USR1`, nobody speaking, Home Assistant ended it after 14 s) | 1.09 s | 8.4 % | 15.8 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
-- Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, and 11.1 MB with the Home Assistant controls.
+- Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, 11.1 MB with the Home Assistant controls, and 11.3 MB with the voice assistant.
 - Most of the CPU time goes to reading the accelerometer's ~120 reports per second (the 620 s run). During that run Wi-Fi stayed connected (`wpa_state=COMPLETED`) and the clock did not reboot.
 - Web UI response times, measured with `curl -w '%{time_total}'` while polled: median 27 ms, 95 % below 130 ms, slowest 0.98 s. A single page load takes 10 to 40 ms.
 - The weather polls were 15 minutes apart in the log. The Dutch feed is about 70 kB. The German feed is 3.4 MB and is read into memory whole: after fetching it, `VmRSS` was 17.9 MB, with a peak of 21.1 MB.
@@ -1263,8 +1375,9 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
 | `cmd/clockd/media.go` | the media player's state: pause, the alarm's hold, announcements, starting and stopping the stream |
+| `cmd/clockd/satellite.go`, `cmd/clockd/microphone.go` | the voice assistant: the conversation's states, and the microphones streamed to Home Assistant |
 | `cmd/clockd/homeassistant.go` | Home Assistant: the key file, the pairing window, the entities and what feeds them, the commands of the controls, the Home Assistant page |
-| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls, the media player entity |
+| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls, the media player entity, the voice assistant messages |
 | `internal/media` | fetching a FLAC stream over HTTP and decoding it |
 | `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |

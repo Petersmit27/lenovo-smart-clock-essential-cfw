@@ -411,6 +411,42 @@ The Media player entity plays audio that Home Assistant sends: a file from Home 
 
 Music Assistant should be able to use the clock as a player (?): it reads the format the clock lists from Home Assistant and sends one endless FLAC stream to it. That was read in Music Assistant's source, not tried.
 
+### Voice assistant
+
+The clock is a voice satellite for Home Assistant's [Assist](https://www.home-assistant.io/voice_control/): Home Assistant can speak through it, ask it questions and hear the answers through the clock's microphones. When the clock connects, Home Assistant adds an Assist satellite entity for it, two Assistant selects, two Wake word selects and a Finished speaking detection select. The wake word selects stay unavailable, because the clock has no wake word yet.
+
+To set it up:
+
+1. Make an Assist pipeline in Home Assistant with speech-to-text and text-to-speech (Settings, Voice assistants). Home Assistant Cloud works, or a local Whisper and Piper; see Home Assistant's guide [Create a local voice assistant](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/).
+2. On the clock's device page, choose that pipeline in the Assistant select. `preferred` uses the pipeline marked as preferred in Home Assistant.
+
+What it does:
+
+- `assist_satellite.announce` plays a message or a media file on the clock. Home Assistant plays a short chime first, unless the action has `preannounce: false`.
+- `assist_satellite.start_conversation` plays a message and then listens, and Home Assistant answers what it heard. Home Assistant refuses this action when the pipeline uses its own built-in conversation agent; it needs an AI conversation agent.
+- `assist_satellite.ask_question` plays a question, listens, and gives the answer it heard to the automation.
+- When the answer is itself a question, the clock listens again for the reply.
+
+There is no button to start talking. That is left to the wake word, which is not built yet.
+
+The status LEDs show what the voice assistant does:
+
+| LEDs | Meaning |
+|------|---------|
+| all four on, blue | listening; the brightness follows the sound at the microphones |
+| one light moving from left to right | Home Assistant works on the answer |
+| all four, rising and falling | the clock speaks; the brightness follows the speech |
+| all four red for 1 second | something went wrong: Home Assistant is not connected or reported an error, or the microphones are muted |
+| off | idle |
+
+- Media that plays pauses while the clock listens and speaks, and goes on afterwards.
+- Replies and announcements play at the media volume (`media_volume`).
+- The play button ends a conversation or an announcement.
+- An alarm with sound ends a conversation or an announcement as soon as it rings. While it rings, the clock refuses announcements and conversations; during a snooze they work. A silent alarm does not get in the way.
+- With the mute switch set to mute, the microphones hear nothing. A conversation that listens ends with the red light, and `start_conversation` plays its message and then shows the red light instead of listening. Announcements still play.
+- The clock keeps the microphones open while Home Assistant is connected, so that they are ready when a conversation starts. Their sound leaves the clock only while the LEDs show listening.
+- When Home Assistant goes away during a conversation, the conversation ends with the red light.
+
 ### Weather from Home Assistant
 
 The clock can show a weather entity of Home Assistant instead of the weather from Open-Meteo, and light its warning icon from any entity instead of MeteoAlarm. Set them on the Home Assistant page of the web UI, or as `weather_entity` and `alert_entity` in the settings file. Nothing is needed in Home Assistant besides the entities themselves. Leave a field empty to keep Open-Meteo or MeteoAlarm.

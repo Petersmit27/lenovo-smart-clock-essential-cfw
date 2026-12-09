@@ -116,7 +116,7 @@ type homeAssistantFile struct {
 	Key string `json:"noise_psk"`
 }
 
-func loadHomeAssistant(path, addr string, device esphome.Device, slots int, apply func(request) []string) *homeAssistant {
+func loadHomeAssistant(path, addr string, device esphome.Device, slots int, apply func(request) []string, voice chan<- esphome.VoiceMessage) *homeAssistant {
 	h := &homeAssistant{path: path, addr: addr, device: device, apply: apply}
 	h.nightLight = &esphome.Light{ID: "night_light", Name: "Night light", Set: h.setNightLight}
 	h.media = &esphome.MediaPlayer{ID: "media_player", Name: "Media player", Formats: mediaFormats, Set: h.mediaCommand}
@@ -135,6 +135,7 @@ func loadHomeAssistant(path, addr string, device esphome.Device, slots int, appl
 	h.server = esphome.New(device, h.entities()...)
 	h.server.Debugf = debugf
 	h.server.OnKey = h.provisioned
+	h.server.Voice = func(m esphome.VoiceMessage) { voice <- m }
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return h

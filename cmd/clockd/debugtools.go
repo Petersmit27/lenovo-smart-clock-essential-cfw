@@ -17,10 +17,11 @@ var (
 	recordPath = flag.String("record", "", "record the microphones to this WAV file, print the level of each half second and exit")
 	recordFor  = flag.Duration("record-for", 5*time.Second, "length of the -record recording")
 	showLEDs   = flag.Bool("show-leds", false, "show each status LED pattern for a few seconds and exit")
+	micFile    = flag.String("mic-file", "", "send this WAV file, 16-bit mono at 16 kHz, in place of the microphones at the start of each voice assistant run")
 )
 
 func init() {
-	for _, name := range []string{"record", "record-for", "show-leds"} {
+	for _, name := range []string{"record", "record-for", "show-leds", "mic-file"} {
 		f := flag.Lookup(name)
 		f.Usage = "for tests: " + f.Usage
 	}
@@ -52,17 +53,20 @@ func recordMic(path string, length time.Duration) error {
 	return os.WriteFile(path, b.Bytes(), 0o644)
 }
 
-// showLEDPatterns writes every frame to the log with -debug, because the LEDs
-// can only be seen at the clock.
-func showLEDPatterns() {
-	write := leds.WriteFile
-	if *verbose {
-		write = func(f [12]byte) error {
-			log.Printf("status LEDs % x", f)
-			return leds.WriteFile(f)
-		}
+// ledWriter writes every frame to the log with -debug, because the LEDs can
+// only be seen at the clock.
+func ledWriter() func([12]byte) error {
+	if !*verbose {
+		return leds.WriteFile
 	}
-	l := leds.Start(write)
+	return func(f [12]byte) error {
+		log.Printf("status LEDs % x", f)
+		return leds.WriteFile(f)
+	}
+}
+
+func showLEDPatterns() {
+	l := leds.Start(ledWriter())
 	for _, step := range []struct {
 		pattern leds.Pattern
 		level   bool

@@ -4,6 +4,7 @@ package audio
 import (
 	"log"
 	"math"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,6 +42,9 @@ type Player struct {
 	amplifier func(on bool) error
 	open      func() (device, error)
 	lateJob   time.Duration
+	sounding  atomic.Bool
+	// level holds the bits of the announcement's level.
+	level atomic.Uint64
 }
 
 type device interface {
@@ -73,6 +77,8 @@ type stream struct {
 	samples <-chan []float32
 	buf     []float32
 	done    chan struct{}
+	// power is the mean square of the samples of the last period.
+	power float64
 }
 
 type playing struct {
@@ -123,6 +129,14 @@ func (p *Player) SetStreamGain(gain float64) { p.requests <- request{streamGain:
 // another program left it on.
 func (p *Player) SwitchOff() { p.requests <- request{off: true} }
 
+// Sounding reports whether the speaker is open: something plays, or has
+// just played.
+func (p *Player) Sounding() bool { return p.sounding.Load() }
+
+// AnnouncementLevel is the level of the announcement's last period in
+// dBFS, before the stream gain; -120 while none plays.
+func (p *Player) AnnouncementLevel() float64 { return math.Float64frombits(p.level.Load()) }
+
 // Close stops the sound and switches the amplifier off.
 func (p *Player) Close() {
 	p.requests <- request{quit: true}
@@ -148,10 +162,13 @@ func (p *Player) run() {
 		}
 	}
 	switchOff()
+	p.level.Store(math.Float64bits(-120))
 	closeDevice := func() {
+		p.level.Store(math.Float64bits(-120))
 		if dev != nil {
 			dev.close()
 			dev = nil
+			p.sounding.Store(false)
 			switchOff()
 			log.Printf("audio: amplifier off")
 		}
@@ -259,6 +276,7 @@ func (p *Player) run() {
 				continue
 			}
 			lead = leadPeriods
+			p.sounding.Store(true)
 			log.Printf("audio: amplifier on")
 		}
 		clear(mix)
@@ -273,6 +291,11 @@ func (p *Player) run() {
 		case s.render(mix, streamGain):
 			ended = s
 		}
+		level := -120.0
+		if s := audible(); current == nil && s != nil && s.slot == Announcement && s.power > 0 {
+			level = max(level, 10*math.Log10(s.power))
+		}
+		p.level.Store(math.Float64bits(level))
 		encode(buf, mix)
 		if err := dev.write(buf); err != nil {
 			log.Printf("audio: write: %v", err)
@@ -356,6 +379,7 @@ func (v *playing) render(mix []float64) bool {
 // render adds one period of the stream to mix, silence where no samples
 // have arrived yet, and reports whether the stream has ended.
 func (s *stream) render(mix []float64, gain float64) bool {
+	s.power = 0
 	for i := 0; i < len(mix); {
 		if len(s.buf) == 0 {
 			select {
@@ -372,6 +396,7 @@ func (s *stream) render(mix []float64, gain float64) bool {
 		n := min(len(mix)-i, len(s.buf))
 		for j, v := range s.buf[:n] {
 			mix[i+j] += float64(v) * gain
+			s.power += float64(v) * float64(v) / float64(len(mix))
 		}
 		i += n
 		s.buf = s.buf[n:]

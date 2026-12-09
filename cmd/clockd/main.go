@@ -25,6 +25,7 @@ import (
 	"smart-clock-cfw/internal/brightness"
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
+	"smart-clock-cfw/internal/esphome"
 	"smart-clock-cfw/internal/leds"
 	"smart-clock-cfw/internal/mdns"
 	"smart-clock-cfw/internal/settings"
@@ -41,7 +42,7 @@ const settingsPath = "/data/cfw/settings.json"
 // buildDate is set with -ldflags "-X main.buildDate=YYYY-MM-DD".
 var buildDate = "2026-01-01"
 
-var verbose = flag.Bool("debug", false, "log every display write, light reading, key event, press and night light level")
+var verbose = flag.Bool("debug", false, "log every display write, light reading, key event, press, night light level and status LED frame")
 
 func debugf(format string, args ...any) {
 	if *verbose {
@@ -83,7 +84,7 @@ func main() {
 	}
 
 	stopStockServices()
-	lights := leds.Start(leds.WriteFile)
+	lights := leds.Start(ledWriter())
 	speaker := audio.Start()
 	c.player = speaker
 	c.media = newMediaPlayer(speaker)
@@ -116,8 +117,19 @@ func main() {
 	}
 	ui := &webUI{requests: make(chan request), wifiConf: wifiConf, login: loadLogin(sessionsPath), scan: wifi.Scan}
 	mac := wlanMAC()
-	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac), len(c.s.Alarms), ui.apply)
+	voiceIn := make(chan esphome.VoiceMessage, 16)
+	ha := loadHomeAssistant(homeAssistantPath, homeAssistantAddr, homeAssistantDevice(c.s.DeviceName, mac), len(c.s.Alarms), ui.apply, voiceIn)
 	ui.ha = ha
+	mic := newMicFeed(func() (micReader, error) { return audio.OpenMic() }, ha.server.VoiceAudio, lights, speaker.Sounding, speaker.AnnouncementLevel)
+	if *micFile != "" {
+		if mic.file, err = readWAV(*micFile); err != nil {
+			log.Fatalf("-mic-file: %v", err)
+		}
+		log.Printf("voice: sending %s (%.1f s) in place of the microphones at the start of each run, for tests", *micFile, float64(len(mic.file))/audio.MicRate)
+	}
+	go mic.run()
+	sat := newSatellite(ha.server, c.media, lights, mic)
+	c.voice = sat
 	c.alarmEvent = ha.alarm
 	c.unlock = ui.login.unlock
 	c.dismiss = ui.login.dismiss
@@ -193,6 +205,8 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	talk := make(chan os.Signal, 1)
+	signal.Notify(talk, syscall.SIGUSR1)
 
 	var shown display.Frame
 	var shownLevel display.Brightness
@@ -287,6 +301,7 @@ func main() {
 		}
 		c.resetLeft, _ = presses.ResetLeft(now)
 		c.tick(now, valid)
+		sat.update(now, c.sounding(), muted)
 		c.media.update(c.s.MediaVolume)
 		ha.setMedia(c.media.state(), c.s.MediaVolume, c.media.muted)
 		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid, c.haWeather.active(now), c.haAlerts.active(now)}); in != sentInput {
@@ -342,6 +357,11 @@ func main() {
 			c.tap(t)
 		case e := <-c.media.ended:
 			c.media.end(e)
+		case m := <-voiceIn:
+			sat.message(m, time.Now())
+		case <-talk:
+			log.Printf("voice: SIGUSR1, starting a conversation")
+			sat.start("", time.Now())
 		case r := <-weatherResults:
 			c.weatherResult(r)
 		case <-setupDone:
@@ -378,6 +398,7 @@ func main() {
 			disp.Show(display.Frame{}, display.Off)
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
+			mic.close()
 			c.player.Close()
 			lights.Close()
 			responder.Close()

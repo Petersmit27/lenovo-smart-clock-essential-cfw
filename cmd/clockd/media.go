@@ -37,6 +37,7 @@ type mediaPlayer struct {
 	urlID        int
 	paused       bool
 	held         bool
+	conversing   bool
 	muted        bool
 	announcement *announcement
 	lastID       int
@@ -72,7 +73,7 @@ func (m *mediaPlayer) state() esphome.MediaState {
 	switch {
 	case !m.active():
 		return esphome.MediaIdle
-	case m.announcement == nil && (m.held || m.paused):
+	case m.announcement == nil && (m.held || m.paused || m.conversing):
 		return esphome.MediaPaused
 	}
 	return esphome.MediaPlaying
@@ -104,13 +105,29 @@ func (m *mediaPlayer) command(c esphome.MediaCommand) {
 	}
 }
 
-// announce plays url over the media, which resumes after it. done, if not
-// nil, gets whether it played to its end. While an alarm rings, it waits
-// behind the chime.
-func (m *mediaPlayer) announce(url string, done func(ok bool)) {
+// announce plays url over the media, which resumes after it, and returns
+// its id. done, if not nil, gets whether it played to its end. While an
+// alarm rings, it waits behind the chime.
+func (m *mediaPlayer) announce(url string, done func(ok bool)) int {
 	m.endAnnouncement(false)
 	m.lastID++
 	m.announcement = &announcement{m.lastID, url, done}
+	return m.lastID
+}
+
+// cancel ends the announcement with this id, if it still plays.
+func (m *mediaPlayer) cancel(id int) {
+	if a := m.announcement; a != nil && a.id == id {
+		m.endAnnouncement(false)
+	}
+}
+
+// converse holds the media while the voice assistant listens and replies.
+func (m *mediaPlayer) converse(on bool) {
+	if on != m.conversing && m.url != "" {
+		log.Printf("media: %s", map[bool]string{true: "held for the voice assistant", false: "the voice assistant is done"}[on])
+	}
+	m.conversing = on
 }
 
 func (m *mediaPlayer) endAnnouncement(ok bool) {
@@ -180,7 +197,7 @@ func (m *mediaPlayer) update(volume int) {
 		m.player.SetStreamGain(gain)
 		m.gain = gain
 	}
-	if hold := m.paused || m.held; hold != m.holding {
+	if hold := m.paused || m.held || m.conversing; hold != m.holding {
 		m.player.HoldMedia(hold)
 		m.holding = hold
 	}

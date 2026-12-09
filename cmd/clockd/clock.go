@@ -37,6 +37,7 @@ type alarmClock struct {
 	alarmEvent func(what string, slot int)
 	player     player
 	media      *mediaPlayer
+	voice      *satellite
 	chime      []float32
 	beep       []float32
 
@@ -216,6 +217,7 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 	case p.Key == buttons.Play && p.Kind == buttons.Long:
 		log.Printf("buttons: play held for 2 s")
 		c.unlock(now)
+	case p.Key == buttons.Play && c.voice != nil && c.voice.cancel():
 	case p.Key == buttons.Play:
 		c.media.toggle()
 	}
@@ -271,6 +273,9 @@ func (c *alarmClock) saveDue(now time.Time) {
 		c.saveAt, c.savedAt = time.Time{}, now
 	}
 }
+
+// sounding: an alarm with sound rings, not snoozed.
+func (c *alarmClock) sounding() bool { return c.ring != nil && !c.ring.snoozed() && !c.ring.silent }
 
 // busy: the digits are in use by the person at the clock.
 func (c *alarmClock) busy() bool { return c.set != nil || c.resetLeft > 0 }

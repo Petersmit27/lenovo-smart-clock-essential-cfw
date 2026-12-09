@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	maxConns     = 4
-	queuedEvents = 16
+	maxConns = 4
+	// queued is how many events and voice messages wait for a client: 2 s
+	// of microphone audio.
+	queued = 64
 
 	idleTimeout     = 2 * time.Minute
 	writeTimeout    = 10 * time.Second
@@ -41,6 +43,9 @@ type Server struct {
 	// OnKey gets the key a client sets while the server pairs. When it
 	// returns an error the key is refused.
 	OnKey func(key []byte) error
+	// Voice, when set, gets the voice assistant's messages, from the
+	// session's goroutine, and makes the device a voice assistant.
+	Voice func(VoiceMessage)
 
 	mu          sync.Mutex
 	entities    []Entity
@@ -54,6 +59,13 @@ type Server struct {
 	lastRefusal time.Time
 	subs        []Subscription
 	received    map[Subscription]string
+	voiceConn   *conn
+	voiceConfig VoiceConfig
+}
+
+type message struct {
+	kind uint16
+	body []byte
 }
 
 type state struct {
@@ -173,7 +185,7 @@ func (s *Server) Fire(e *Event, eventType string) {
 			continue
 		}
 		select {
-		case c.events <- body:
+		case c.out <- message{typeEvent, body}:
 		default:
 			s.debugf("esphome: event %s %s for %s dropped, the client is behind", e.ID, eventType, c.name)
 		}
@@ -208,7 +220,7 @@ func (s *Server) accept(l net.Listener) {
 			nc.Close()
 			continue
 		}
-		c := &conn{s: s, nc: nc, name: nc.RemoteAddr().String(), key: s.key, wake: make(chan struct{}, 1), events: make(chan []byte, queuedEvents), done: make(chan struct{}), sent: map[uint32]uint64{}}
+		c := &conn{s: s, nc: nc, name: nc.RemoteAddr().String(), key: s.key, wake: make(chan struct{}, 1), out: make(chan message, queued), done: make(chan struct{}), sent: map[uint32]uint64{}}
 		s.conns[c] = false
 		s.mu.Unlock()
 		go c.serve()
@@ -252,14 +264,14 @@ func (s *Server) debugf(format string, args ...any) {
 // conn is one client session. Its reader runs in serve; a second goroutine
 // writes state changes and events while the client is subscribed.
 type conn struct {
-	s      *Server
-	nc     net.Conn
-	name   string
-	key    []byte
-	wake   chan struct{}
-	events chan []byte
-	done   chan struct{}
-	once   sync.Once
+	s    *Server
+	nc   net.Conn
+	name string
+	key  []byte
+	wake chan struct{}
+	out  chan message
+	done chan struct{}
+	once sync.Once
 
 	// subscribed and asked are guarded by s.mu, sent by pushStates.
 	subscribed bool
@@ -284,9 +296,16 @@ func (c *conn) serve() {
 		hello := c.s.conns[c]
 		delete(c.s.conns, c)
 		c.s.forget(c)
+		voice := c.s.voiceConn == c
+		if voice {
+			c.s.voiceConn = nil
+		}
 		c.s.mu.Unlock()
 		if hello {
 			log.Printf("esphome: %s disconnected", c.name)
+		}
+		if voice {
+			c.s.voice(VoiceSubscribed{false})
 		}
 	}()
 	c.nc.SetDeadline(time.Now().Add(handshakeTimeout))
@@ -385,7 +404,7 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 	case typePingResponse:
 		return true
 	case typeDeviceInfoRequest:
-		return c.write(typeDeviceInfoResponse, deviceInfo(device, c.key == nil))
+		return c.write(typeDeviceInfoResponse, deviceInfo(device, c.key == nil, c.s.Voice != nil))
 	case typeListEntitiesRequest:
 		c.s.mu.Lock()
 		entities := c.s.entities
@@ -411,6 +430,9 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 		return c.subscribe()
 	case typeHomeAssistantState:
 		return c.homeAssistantState(body)
+	case typeSubscribeVoiceAssistant, typeVoiceAssistantResponse, typeVoiceAssistantEvent, typeVoiceAssistantAnnounce,
+		typeVoiceAssistantConfigReq, typeVoiceAssistantSetConfig:
+		return c.handleVoice(kind, body)
 	case typeLightCommand, typeSwitchCommand, typeNumberCommand, typeSelectCommand, typeTimeCommand, typeMediaPlayerCommand:
 		return c.command(kind, body)
 	}
@@ -516,7 +538,8 @@ func (c *conn) write(kind uint16, body []byte) bool {
 }
 
 // pushStates sends every state the client has not seen yet, whenever a
-// state changes or the client subscribes, and the events. A state set before
+// state changes or the client subscribes, and the events and voice
+// messages. A state set before
 // an event was fired is sent before that event. It also pings the client,
 // because aioesphomeapi does not ping while it receives states, and the
 // session ends after idleTimeout without a message from the client.
@@ -530,8 +553,8 @@ func (c *conn) pushStates() {
 			return
 		case <-ping.C:
 			ok = c.write(typePingRequest, nil)
-		case body := <-c.events:
-			ok = c.writeStates() && c.write(typeEvent, body)
+		case m := <-c.out:
+			ok = c.writeStates() && c.write(m.kind, m.body)
 		case <-c.wake:
 			ok = c.writeStates()
 		}
