@@ -38,6 +38,10 @@ func TestPresses(t *testing.T) {
 			tick(12300, Press{Alarm, Reset}), tick(20000),
 			ev(up(Alarm, 21000)), ev(up(Minus, 21000)),
 		},
+		"reset chord, minus first": {
+			ev(down(Minus, 0)), tick(1500), ev(down(Alarm, 1900)), tick(2500), tick(13800),
+			tick(13900, Press{Alarm, Reset}), ev(up(Minus, 14000)), ev(up(Alarm, 14000)),
+		},
 		"chord released early": {
 			ev(down(Alarm, 0)), ev(down(Minus, 300)), ev(up(Minus, 5000)), tick(13000),
 			ev(up(Alarm, 13100)),

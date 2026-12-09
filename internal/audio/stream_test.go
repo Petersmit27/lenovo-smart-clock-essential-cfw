@@ -2,7 +2,9 @@ package audio
 
 import (
 	"encoding/binary"
+	"maps"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"testing"
@@ -167,4 +169,96 @@ func TestCloseEndsStream(t *testing.T) {
 		t.Error("done is open after Close")
 	}
 	d.idleAndLow(t, testLateJob, "after Close")
+}
+
+type alarmDevice struct {
+	driverDevice
+	c *alarmCheck
+}
+
+type alarmCheck struct {
+	mu    sync.Mutex
+	d     *fakeDriver
+	first time.Time
+	other int
+}
+
+func (c *alarmCheck) open() (device, error) {
+	dev, err := c.d.openDevice()
+	if err != nil {
+		return nil, err
+	}
+	return alarmDevice{dev.(driverDevice), c}, nil
+}
+
+func (v alarmDevice) write(frames []byte) error {
+	err := v.driverDevice.write(frames)
+	level := float64(int32(binary.LittleEndian.Uint32(frames))) / math.MaxInt32
+	v.c.mu.Lock()
+	defer v.c.mu.Unlock()
+	switch {
+	case math.Abs(level-0.8) < 1e-3 && v.c.first.IsZero():
+		v.c.first = time.Now()
+	case math.Abs(level-0.8) >= 1e-3 && !v.c.first.IsZero():
+		v.c.other++
+	}
+	return err
+}
+
+func TestAlarmSoundsWhateverTheStream(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	streams := map[string]func(p *Player){
+		"none":    func(*Player) {},
+		"waiting": func(p *Player) { p.PlayStream(make(chan []float32)) },
+		"dry": func(p *Player) {
+			s := make(chan []float32, 1)
+			s <- constant(0.1, periodFrames)
+			p.PlayStream(s)
+		},
+		"playing": func(p *Player) {
+			s := make(chan []float32, 1)
+			s <- constant(0.1, 500*periodFrames)
+			p.PlayStream(s)
+		},
+		"ending": func(p *Player) {
+			s := make(chan []float32, 1)
+			s <- constant(0.1, (1+rng.IntN(8))*periodFrames)
+			close(s)
+			p.PlayStream(s)
+		},
+		"closed": func(p *Player) {
+			s := make(chan []float32)
+			close(s)
+			p.PlayStream(s)
+		},
+		"stopped": func(p *Player) {
+			p.PlayStream(make(chan []float32, 1))
+			p.StopStream()
+		},
+	}
+	names := slices.Sorted(maps.Keys(streams))
+	for run := range 30 {
+		name := names[rng.IntN(len(names))]
+		c := &alarmCheck{d: &fakeDriver{jobDelay: testJobDelay}}
+		p := start(c.d.amplifier, c.open, testLateJob)
+		p.SetStreamGain(1)
+		streams[name](p)
+		time.Sleep(time.Duration(rng.IntN(30)) * time.Millisecond)
+		asked := time.Now()
+		p.Play(Sound{Clip: constant(0.8, periodFrames), Gain: 1, Loop: true})
+		if rng.IntN(2) == 0 {
+			streams[names[rng.IntN(len(names))]](p)
+		}
+		time.Sleep(60 * time.Millisecond)
+		c.mu.Lock()
+		first, other := c.first, c.other
+		c.mu.Unlock()
+		c.d.mu.Lock()
+		silent := c.d.silent
+		c.d.mu.Unlock()
+		if first.IsZero() || first.Sub(asked) > 30*time.Millisecond || other > 0 || len(silent) > 0 {
+			t.Fatalf("run %d, %s: alarm after %s, %d other periods after it, %v", run, name, first.Sub(asked), other, silent)
+		}
+		p.Close()
+	}
 }
