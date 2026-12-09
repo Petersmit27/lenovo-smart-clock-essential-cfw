@@ -398,6 +398,7 @@ What feeds them:
 | `alarm_<n>_time` | time | hour and minute | | slot n's time |
 | `alarm_<n>` | switch | | | slot n's enabled flag |
 | `alarm_<n>_repeat` | select | `once`, `weekdays`, `weekend`, `daily`, `custom` | | slot n's repeat rule |
+| `alarm_<n>_silent` | switch | | | slot n's silent flag |
 
 The ranges and options are the constants and lists of `internal/settings` that the settings file and the web UI check, so there is one copy of them. `display_off_below_lux` got its upper limit of 50 lux with the controls, because a number in Home Assistant needs one. Before, any value from 0 up was taken. 50 lux is where the second-brightest step of the [brightness curve](#brightness) starts; room light with lamps on reads about 2 lux. A settings file with more than 50 gets the default, 0.5, with a line in the log, and the web UI refuses it. The light lists only the color mode brightness: with API 1.10, Home Assistant reads `supported_color_modes` and ignores the legacy flags (`supported_color_modes_compat` in aioesphomeapi's `model.py`); it sends the brightness as 0 to 1. Home Assistant offers flash and transition for every ESPHome light with brightness; the clock ignores both. `weather_alerts` is a select rather than a switch, because `auto` is a third state that a switch cannot show.
 
@@ -604,6 +605,26 @@ In a pairing window, aioesphomeapi 46.30.0: a key sent over plaintext was refuse
 Home Assistant's own log had one warning during each pairing, "Connection requires encryption", about 5 s after the key was set: a plaintext attempt by Home Assistant just before the Noise sessions that worked (?, which part of Home Assistant makes it was not looked into).
 
 The unit tests cover the protobuf encoding, the framing, a full handshake with `flynn/noise` as the client, pairing, the refusals, the limits, the window expiry, the key file and Unpair; for the controls, commands refused over plaintext and the zero key and taken with the key, a changed entity list ending the sessions, and the path through the main loop: a command over plaintext refused, commands checked, applied, saved at once and then once more for the rest of a burst, and sent back as states, refused ones changing nothing, a web UI change and button presses sent as states, a command for a removed slot refused. A reset with a key was not run on the clock: it calls the same Unpair, which the unit tests cover.
+
+The silent switches were checked on 2026-12-09 without the clock: the Home Assistant code of `clockd` (the server, `setControls`, the main loop's `change` and the alarms page) ran on a Linux computer as a second device, with a settings file and key file of its own, against the same Home Assistant 2026.12.1 in a container.
+
+| Step | Result |
+|------|--------|
+| paired with the build before the switches, then that build replaced by the new one with the same key and a settings file without `silent` | the file loaded without a problem. Home Assistant reconnected and added `switch.<name>_alarm_1_silent` to `_alarm_3_silent`, unique ids `<MAC>/0/switch/Alarm 1 silent` and so on, all `off`. The 28 entities from before kept their entity ids and unique ids (the entity registry compared before and after) |
+| `switch.turn_on` for Alarm 2 silent | `home assistant: alarm 2 silent on` in the log, `"silent": true` for slot 2 in the file, the state `on` |
+| the alarms page posted with slot 1 silent ticked and slot 2 not | the file and Home Assistant followed: 1 on, 2 off |
+| Alarm 3 silent switched on from Home Assistant, then the alarms page saved with a snapshot from before that, slot 3 unchanged on the page | slot 3 stayed silent, the other change on the page (slot 2's time) was taken |
+| `switch.turn_off` for Alarm 1 silent, the process stopped and started again | the file had 1 off, 3 on; Home Assistant showed the same after it reconnected, the entity registry was unchanged |
+| the alarms page, 3 slots to 4 | `switch.<name>_alarm_4_silent` added with the other three entities of slot 4 |
+
+The unit tests cover:
+
+- the flag in the file: missing reads as `false`, saved as `"silent"`;
+- the switch as a command and as a state, the alarms page and its snapshot;
+- with a recording player in place of the speaker: a silent alarm that rings, is snoozed, comes back and is dismissed, with only stops sent to the player; a silent alarm taking over from one with sound, and the other way round, and both at the same minute in either slot order, with the chime played in each case;
+- set mode saving slot 1 with `silent` off, and the alarm button keeping it.
+
+Nothing of the silent alarm was run on the clock yet: not that it stays quiet and leaves the amplifier off, not the display and wake-up light while it rings, not the events in Home Assistant for it.
 
 Not tried (?): discovery by a Home Assistant that sees the clock's mDNS, `luna.local` as the host in the manual step, a change of `device_name` after pairing, the Visit link, and Home Assistant versions other than 2026.12.1.
 
@@ -927,6 +948,10 @@ The long press length is chosen, not copied: `input_service` counts long presses
 - After a start, the search begins at the start of the current minute, so an alarm is not missed when `clockd` restarts in its minute, but not before `last_alarm`, so an alarm that rang before the restart does not ring again.
 - When an alarm time does not exist on a day because of daylight saving time, the alarm rings at the same time one hour later; when it exists twice, at the first.
 - A "once" alarm is disabled in the file when it starts ringing.
+- An alarm that comes due while another rings or is snoozed takes over: its event is sent, its time-out counts from then, and the snooze of the other one is gone.
+- Only one alarm per minute rings: the search returns the first alarm due, and the next search starts after `last_alarm`. Of alarms at the same time it takes one with sound before a silent one.
+- A ring is silent when its alarm is silent and, if it took over, the ring before was silent too. It keeps this until it stops, also across snoozes, so a silent alarm never quiets an alarm with sound that rings or is snoozed. Where a ring with sound starts the chime, a silent ring sends the player a stop: no sound starts and the [amplifier](#amplifier) is not switched on for it.
+- Set mode writes slot 1 as a new alarm, so it saves `silent` as `false`; the alarm button's short press only flips `enabled`.
 
 | Verified on the clock | Result |
 |-----------------------|--------|

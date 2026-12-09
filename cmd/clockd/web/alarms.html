@@ -9,6 +9,8 @@
 <label class="row">Time <input type="time" name="t{{.Number}}" value="{{.Time}}" required></label>
 <div class="chips">{{$n := .Number}}{{range .Days}}<label class="chip"><input type="checkbox" name="d{{$n}}" value="{{.Name}}"{{if .Checked}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div>
 <small>No day ticked: rings once, then switches off.</small>
+<div class="row"><label for="s{{.Number}}">Silent</label><input class="switch" type="checkbox" id="s{{.Number}}" name="s{{.Number}}"{{if .Silent}} checked{{end}}></div>
+<small>Rings without a sound, so Home Assistant can play something else.</small>
 </section>
 {{end}}</div>
 <label for="slots">Number of alarms</label>

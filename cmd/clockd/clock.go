@@ -35,7 +35,7 @@ type alarmClock struct {
 	unlock     func(now time.Time)
 	dismiss    func()
 	alarmEvent func(what string)
-	player     *audio.Player
+	player     player
 	chime      []float32
 	beep       []float32
 
@@ -60,8 +60,15 @@ type alarmClock struct {
 	haAlerts     haFeed
 }
 
+type player interface {
+	Play(audio.Sound)
+	Stop()
+	Close()
+}
+
 type ringing struct {
 	slot         int
+	silent       bool
 	started      time.Time
 	snoozedUntil time.Time
 }
@@ -103,19 +110,24 @@ func (c *alarmClock) tick(now time.Time, valid bool) {
 
 func (c *alarmClock) startRinging(slot int, at, now time.Time) {
 	a := &c.s.Alarms[slot]
-	log.Printf("alarm %d: ringing for %s", slot+1, at.Format("Mon 15:04 MST"))
+	silent := a.Silent && (c.ring == nil || c.ring.silent)
+	log.Printf("alarm %d: ringing for %s%s", slot+1, at.Format("Mon 15:04 MST"), silentText(silent))
 	if a.Repeat == settings.Once {
 		a.Enabled = false
 	}
 	c.s.LastAlarm = at
 	c.save()
-	c.ring = &ringing{slot: slot, started: now}
+	c.ring = &ringing{slot: slot, silent: silent, started: now}
 	c.set = nil
 	c.playAlarm()
 	c.event("ringing")
 }
 
 func (c *alarmClock) playAlarm() {
+	if c.ring.silent {
+		c.player.Stop()
+		return
+	}
 	c.player.Play(audio.Sound{Clip: c.chime, Gain: volumeGain(c.s.Volume), Loop: true, RampUp: rampUp})
 }
 
@@ -339,5 +351,12 @@ func pulseNightLight(stop <-chan struct{}, done chan<- struct{}) {
 
 func describe(a settings.Alarm) string {
 	repeat, _ := a.Repeat.MarshalText()
-	return fmt.Sprintf("%02d:%02d %s, %s", a.Time.Hour(), a.Time.Minute(), repeat, onOff(a.Enabled))
+	return fmt.Sprintf("%02d:%02d %s, %s%s", a.Time.Hour(), a.Time.Minute(), repeat, onOff(a.Enabled), silentText(a.Silent))
+}
+
+func silentText(silent bool) string {
+	if silent {
+		return ", silent"
+	}
+	return ""
 }

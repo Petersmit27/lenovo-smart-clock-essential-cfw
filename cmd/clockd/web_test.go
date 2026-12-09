@@ -145,14 +145,17 @@ func TestDeveloperAccessForm(t *testing.T) {
 func TestAlarmsPage(t *testing.T) {
 	ui := testUI(t, true)
 	form := url.Values{"slots": {"4"}, "t1": {"06:45"}, "on1": {"on"}, "d1": {"Mon", "Tue", "Wed", "Thu", "Fri"},
-		"t2": {"09:30"}, "d2": {"Sat", "Sun"}, "t3": {"07:15"}, "on3": {"on"}, "d3": {"Mon", "Fri"}}
+		"t2": {"09:30"}, "d2": {"Sat", "Sun"}, "t3": {"07:15"}, "on3": {"on"}, "s3": {"on"}, "d3": {"Mon", "Fri"}}
 	rw := post(ui.alarmsPage, "/alarms", form)
-	want := "06:45 weekdays, on; 09:30 weekend, off; 07:15 mon,fri, on; 07:00 once, off"
+	want := "06:45 weekdays, on; 09:30 weekend, off; 07:15 mon,fri, on, silent; 07:00 once, off"
 	if got := describeAll(ui.status.Load().Settings.Alarms); rw.Code != 200 || got != want {
 		t.Errorf("%d %s", rw.Code, got)
 	}
 	if !strings.Contains(rw.Body.String(), `name="t4" value="07:00"`) {
 		t.Errorf("slot 4 missing from the page")
+	}
+	if body := rw.Body.String(); !strings.Contains(body, `id="s3" name="s3" checked>`) || !strings.Contains(body, `id="s2" name="s2">`) {
+		t.Errorf("the silent switches do not show the settings:\n%s", body)
 	}
 
 	rw = post(ui.alarmsPage, "/alarms", url.Values{"slots": {"1"}, "t1": {"06:45"}})
@@ -211,17 +214,18 @@ func TestAlarmsSaveKeepsClockChanges(t *testing.T) {
 	base, _ := json.Marshal(alarmBaseOf(ui.status.Load().Settings.Alarms))
 	st := *ui.status.Load()
 	st.Settings.Alarms[0] = settings.Alarm{Time: 6*60 + 30, Repeat: settings.Weekdays, Enabled: true}
+	st.Settings.Alarms[1].Silent = true
 	ui.status.Store(&st)
 	form := url.Values{"slots": {"3"}, "t1": {"07:00"}, "t2": {"07:00"}, "t3": {"07:00"}}
 	form.Set("base", string(base))
 	rw := post(ui.alarmsPage, "/alarms", form)
-	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "06:30 weekdays, on; 07:00 once, off; 07:00 once, off" {
+	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "06:30 weekdays, on; 07:00 once, off, silent; 07:00 once, off" {
 		t.Errorf("the set-mode change to slot 1 did not survive: %d %s", rw.Code, describeAll(ui.status.Load().Settings.Alarms))
 	}
 	form = url.Values{"slots": {"3"}, "t1": {"08:15"}, "on1": {"on"}, "d1": {"Sat"}, "t2": {"07:00"}, "t3": {"07:00"}}
 	form.Set("base", string(base))
 	rw = post(ui.alarmsPage, "/alarms", form)
-	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "08:15 sat, on; 07:00 once, off; 07:00 once, off" {
+	if rw.Code != 200 || describeAll(ui.status.Load().Settings.Alarms) != "08:15 sat, on; 07:00 once, off, silent; 07:00 once, off" {
 		t.Errorf("the user's edit of slot 1 did not win: %d %s", rw.Code, describeAll(ui.status.Load().Settings.Alarms))
 	}
 }

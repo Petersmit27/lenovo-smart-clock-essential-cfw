@@ -351,12 +351,12 @@ func TestControls(t *testing.T) {
 	}()
 	read, send := plainSession(t, h, addr)
 	states := map[string]bool{}
-	for len(states) < 3+3+1+1+3*3 {
+	for len(states) < 3+3+1+1+3*4 {
 		states[read().body] = true
 	}
 	for _, want := range []string{floatBody("volume", 5), floatBody("display_off_below_lux", 0.5), entityKey("brightness_offset"),
 		stringBody("time_format", "24h"), stringBody("weather_alerts", "auto"), stringBody("weather_warning", "none"),
-		entityKey("alarm_2_time") + "\x18\x07", entityKey("alarm_3"), stringBody("alarm_1_repeat", "once"),
+		entityKey("alarm_2_time") + "\x18\x07", entityKey("alarm_3"), stringBody("alarm_1_repeat", "once"), entityKey("alarm_3_silent"),
 		floatBody("night_light", 64.0/255)[:5] + "\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"} {
 		if !states[want] {
 			t.Errorf("no state % x", want)
@@ -396,9 +396,10 @@ func TestControls(t *testing.T) {
 	slot.time.Set(6, 45)
 	slot.on.Set(true)
 	slot.repeat.Set("weekend")
+	slot.silent.Set(true)
 	want := []apiMessage{{50, floatBody("volume", 7)}, {50, floatBody("display_off_below_lux", 0.1)}, {53, stringBody("time_format", "12h")},
 		{104, entityKey("alarm_2_time") + "\x18\x06\x20\x2d"}, {26, entityKey("alarm_2") + "\x10\x01"},
-		{53, stringBody("alarm_2_repeat", "weekend")}}
+		{53, stringBody("alarm_2_repeat", "weekend")}, {26, entityKey("alarm_2_silent") + "\x10\x01"}}
 	last := map[string]apiMessage{}
 	for _, w := range want {
 		for last[w.body[:5]] != w {
@@ -406,7 +407,7 @@ func TestControls(t *testing.T) {
 			last[m.body[:5]] = m
 		}
 	}
-	if c.s.Volume != 7 || c.s.DisplayOffBelowLux != 0.1 || c.s.TimeFormat != "12h" || c.s.Alarms[1] != (settings.Alarm{Time: 6*60 + 45, Repeat: settings.Weekend, Enabled: true}) {
+	if c.s.Volume != 7 || c.s.DisplayOffBelowLux != 0.1 || c.s.TimeFormat != "12h" || c.s.Alarms[1] != (settings.Alarm{Time: 6*60 + 45, Repeat: settings.Weekend, Enabled: true, Silent: true}) {
 		t.Errorf("settings %+v", c.s)
 	}
 	if writes != 1 || !c.saveAt.Equal(now.Add(homeAssistantSave)) {
@@ -449,7 +450,7 @@ func TestControls(t *testing.T) {
 	if got := read(); got.kind != 5 {
 		t.Errorf("a slot fewer: message %d, want a disconnect request", got.kind)
 	}
-	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*3 {
+	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*4 {
 		t.Errorf("%d entities", ids)
 	}
 	h.resize(3)

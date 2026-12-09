@@ -101,6 +101,7 @@ type alarmSlot struct {
 	time   *esphome.Time
 	on     *esphome.Switch
 	repeat *esphome.Select
+	silent *esphome.Switch
 }
 
 type homeAssistantFile struct {
@@ -307,7 +308,7 @@ func (h *homeAssistant) entities() []esphome.Entity {
 	}
 	list = append(list, h.warning)
 	for _, s := range h.slots {
-		list = append(list, s.time, s.on, s.repeat)
+		list = append(list, s.time, s.on, s.repeat, s.silent)
 	}
 	return list
 }
@@ -320,6 +321,7 @@ func (h *homeAssistant) resize(slots int) {
 			time:   &esphome.Time{ID: fmt.Sprintf("alarm_%d_time", n+1), Name: fmt.Sprintf("Alarm %d time", n+1), Set: h.setAlarmTime(n)},
 			on:     &esphome.Switch{ID: fmt.Sprintf("alarm_%d", n+1), Name: fmt.Sprintf("Alarm %d", n+1), Set: h.setAlarmOn(n)},
 			repeat: &esphome.Select{ID: fmt.Sprintf("alarm_%d_repeat", n+1), Name: fmt.Sprintf("Alarm %d repeat", n+1), Options: repeatOptions, Set: h.setAlarmRepeat(n)},
+			silent: &esphome.Switch{ID: fmt.Sprintf("alarm_%d_silent", n+1), Name: fmt.Sprintf("Alarm %d silent", n+1), Set: h.setAlarmSilent(n)},
 		})
 	}
 	h.slots = h.slots[:slots]
@@ -358,6 +360,7 @@ func (h *homeAssistant) setControls(s settings.Settings, lightOn bool, warning s
 		h.server.SetTime(slot.time, a.Time.Hour(), a.Time.Minute())
 		h.server.SetSwitch(slot.on, a.Enabled)
 		h.server.SetSelect(slot.repeat, repeatOption(a.Repeat))
+		h.server.SetSwitch(slot.silent, a.Silent)
 	}
 }
 
@@ -459,6 +462,15 @@ func (h *homeAssistant) setAlarmOn(n int) func(on bool) {
 	return func(on bool) {
 		h.command(fmt.Sprintf("alarm %d %s", n+1, onOff(on)), request{change: changeAlarm(n, func(a *settings.Alarm) error {
 			a.Enabled = on
+			return nil
+		})})
+	}
+}
+
+func (h *homeAssistant) setAlarmSilent(n int) func(on bool) {
+	return func(on bool) {
+		h.command(fmt.Sprintf("alarm %d silent %s", n+1, onOff(on)), request{change: changeAlarm(n, func(a *settings.Alarm) error {
+			a.Silent = on
 			return nil
 		})})
 	}

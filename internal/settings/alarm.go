@@ -11,6 +11,7 @@ type Alarm struct {
 	Time    MinuteOfDay `json:"time"`
 	Repeat  Days        `json:"repeat"`
 	Enabled bool        `json:"enabled"`
+	Silent  bool        `json:"silent"`
 }
 
 // MinuteOfDay is written as "HH:MM".

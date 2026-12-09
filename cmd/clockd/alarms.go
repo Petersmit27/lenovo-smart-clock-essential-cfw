@@ -26,13 +26,14 @@ func nextRing(a settings.Alarm, after time.Time, loc *time.Location) time.Time {
 	}
 }
 
-// dueAlarm finds the enabled alarm that rings first in (from, to].
+// dueAlarm finds the enabled alarm that rings first in (from, to]. Of alarms
+// at the same time it prefers one with sound, because only one of them rings.
 func dueAlarm(alarms []settings.Alarm, from, to time.Time, loc *time.Location) (slot int, at time.Time, ok bool) {
 	for i, a := range alarms {
 		if !a.Enabled {
 			continue
 		}
-		if t := nextRing(a, from, loc); !t.After(to) && (!ok || t.Before(at)) {
+		if t := nextRing(a, from, loc); !t.After(to) && (!ok || t.Before(at) || t.Equal(at) && alarms[slot].Silent && !a.Silent) {
 			slot, at, ok = i, t, true
 		}
 	}

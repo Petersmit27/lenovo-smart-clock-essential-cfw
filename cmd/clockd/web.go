@@ -468,6 +468,7 @@ type slotView struct {
 	Number  int
 	Time    string
 	Enabled bool
+	Silent  bool
 	Days    []dayView
 }
 
@@ -483,6 +484,7 @@ var weekOrder = []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.T
 type alarmBase struct {
 	Time    string   `json:"time"`
 	Enabled bool     `json:"enabled"`
+	Silent  bool     `json:"silent"`
 	Days    []string `json:"days"`
 }
 
@@ -490,7 +492,7 @@ func alarmBaseOf(alarms []settings.Alarm) []alarmBase {
 	var base []alarmBase
 	for _, a := range alarms {
 		hhmm, _ := a.Time.MarshalText()
-		b := alarmBase{Time: string(hhmm), Enabled: a.Enabled}
+		b := alarmBase{Time: string(hhmm), Enabled: a.Enabled, Silent: a.Silent}
 		for _, d := range weekOrder {
 			if a.Repeat.Has(d) {
 				b.Days = append(b.Days, d.String()[:3])
@@ -505,7 +507,7 @@ func alarmBaseOf(alarms []settings.Alarm) []alarmBase {
 // with, so a change made at the clock (set mode) can keep the live slot.
 func sameAlarm(a settings.Alarm, b alarmBase) bool {
 	hhmm, _ := a.Time.MarshalText()
-	if string(hhmm) != b.Time || a.Enabled != b.Enabled {
+	if string(hhmm) != b.Time || a.Enabled != b.Enabled || a.Silent != b.Silent {
 		return false
 	}
 	var days settings.Days
@@ -556,7 +558,7 @@ func (w *webUI) alarmsPage(rw http.ResponseWriter, r *http.Request) {
 		live := w.status.Load().Settings.Alarms
 		for i, a := range live {
 			hhmm, _ := a.Time.MarshalText()
-			v := slotView{Number: i + 1, Time: string(hhmm), Enabled: a.Enabled}
+			v := slotView{Number: i + 1, Time: string(hhmm), Enabled: a.Enabled, Silent: a.Silent}
 			for _, d := range weekOrder {
 				v.Days = append(v.Days, dayView{d.String()[:3], a.Repeat.Has(d)})
 			}
@@ -569,9 +571,9 @@ func (w *webUI) alarmsPage(rw http.ResponseWriter, r *http.Request) {
 	render(rw, "alarms", map[string]any{"Slots": slots, "Count": count, "Max": maxAlarmSlots, "Errors": problems, "Saved": saved, "Base": base})
 }
 
-// alarmsFromForm reads slot n from tn (HH:MM), onn and dn (one value per
-// ticked weekday; none means once), and resizes the list to slots. It also
-// returns the slots as entered, so a rejected form can show them again.
+// alarmsFromForm reads slot n from tn (HH:MM), onn, sn (silent) and dn (one
+// value per ticked weekday; none means once), and resizes the list to slots.
+// It also returns the slots as entered, so a rejected form can show them again.
 func alarmsFromForm(r *http.Request) ([]settings.Alarm, []slotView, []string) {
 	r.ParseForm()
 	var alarms []settings.Alarm
@@ -584,6 +586,7 @@ func alarmsFromForm(r *http.Request) ([]settings.Alarm, []slotView, []string) {
 			problems = append(problems, fmt.Sprintf("alarm %d: %v", n, err))
 		}
 		a.Enabled = r.PostForm.Has(fmt.Sprint("on", n))
+		a.Silent = r.PostForm.Has(fmt.Sprint("s", n))
 		for _, day := range r.PostForm[fmt.Sprint("d", n)] {
 			i := slices.IndexFunc(weekOrder, func(d time.Weekday) bool { return d.String()[:3] == day })
 			if i < 0 {
@@ -592,7 +595,7 @@ func alarmsFromForm(r *http.Request) ([]settings.Alarm, []slotView, []string) {
 			}
 			a.Repeat |= 1 << weekOrder[i]
 		}
-		v := slotView{Number: n, Time: raw, Enabled: a.Enabled}
+		v := slotView{Number: n, Time: raw, Enabled: a.Enabled, Silent: a.Silent}
 		for _, d := range weekOrder {
 			v.Days = append(v.Days, dayView{d.String()[:3], a.Repeat.Has(d)})
 		}

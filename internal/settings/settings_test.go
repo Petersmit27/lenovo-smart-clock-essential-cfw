@@ -55,12 +55,12 @@ func TestParse(t *testing.T) {
 func TestAlarms(t *testing.T) {
 	s, _, err := parse([]byte(`{"alarms": [
 		{"time": "06:45", "repeat": "weekdays", "enabled": true},
-		{"time": "9:05", "repeat": "sat,mon"},
+		{"time": "9:05", "repeat": "sat,mon", "silent": true},
 		{"repeat": "daily"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Alarm{{6*60 + 45, Weekdays, true}, {9*60 + 5, 1<<time.Saturday | 1<<time.Monday, false}, {7 * 60, Daily, false}}
+	want := []Alarm{{6*60 + 45, Weekdays, true, false}, {9*60 + 5, 1<<time.Saturday | 1<<time.Monday, false, true}, {7 * 60, Daily, false, false}}
 	if !reflect.DeepEqual(s.Alarms, want) {
 		t.Errorf("%+v, want %+v", s.Alarms, want)
 	}
@@ -75,7 +75,7 @@ func TestAlarms(t *testing.T) {
 		t.Errorf("saved and loaded: %+v %v %v", again.Alarms, again.LastAlarm, err)
 	}
 	data, _ := os.ReadFile(path)
-	for _, text := range []string{`"time": "09:05"`, `"repeat": "mon,sat"`, `"repeat": "weekdays"`, `"developer_access": false`} {
+	for _, text := range []string{`"time": "09:05"`, `"repeat": "mon,sat"`, `"repeat": "weekdays"`, `"silent": true`, `"developer_access": false`} {
 		if !strings.Contains(string(data), text) {
 			t.Errorf("saved file lacks %s", text)
 		}
