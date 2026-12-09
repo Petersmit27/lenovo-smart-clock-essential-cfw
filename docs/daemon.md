@@ -424,7 +424,7 @@ What it does:
 
 - `assist_satellite.announce` plays a message or a media file on the clock. Home Assistant plays a short chime first, unless the action has `preannounce: false`.
 - `assist_satellite.start_conversation` plays a message and then listens, and Home Assistant answers what it heard. Home Assistant refuses this action when the pipeline uses its own built-in conversation agent; it needs an AI conversation agent.
-- `assist_satellite.ask_question` plays a question, listens, and gives the answer it heard to the automation.
+- `assist_satellite.ask_question` plays a question, listens, and gives the answer it heard to the automation. When the clock cannot listen (an alarm rings, the microphones are muted, the play button was pressed), the action ends at once with the error "No answer received from the satellite".
 - When the answer is itself a question, the clock listens again for the reply.
 
 There is no button to start talking. That is left to the wake word, which is not built yet.
