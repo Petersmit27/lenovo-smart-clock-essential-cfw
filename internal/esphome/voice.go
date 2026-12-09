@@ -41,7 +41,8 @@ const (
 )
 
 // VoiceMessage is what Home Assistant sends the voice assistant:
-// VoiceSubscribed, VoiceStarted, VoiceEvent or VoiceAnnounce.
+// VoiceSubscribed, VoiceStarted, VoiceEvent, VoiceAnnounce or
+// VoiceWakeWords.
 type VoiceMessage interface{ voiceMessage() }
 
 // VoiceSubscribed: Home Assistant subscribed to the voice assistant, or
@@ -67,7 +68,12 @@ type VoiceAnnounce struct {
 	StartConversation bool
 }
 
+// VoiceWakeWords: Home Assistant set the active wake words, already
+// limited to the available ones and to Max.
+type VoiceWakeWords struct{ Active []string }
+
 func (VoiceSubscribed) voiceMessage() {}
+func (VoiceWakeWords) voiceMessage()  {}
 func (VoiceStarted) voiceMessage()    {}
 func (VoiceEvent) voiceMessage()      {}
 func (VoiceAnnounce) voiceMessage()   {}
@@ -241,9 +247,10 @@ func (c *conn) subscribeVoice(on bool) {
 }
 
 // setVoiceConfig keeps the active wake words the clock has, at most Max.
+// Home Assistant asks for the configuration right after it, and the answer
+// already holds the change.
 func (c *conn) setVoiceConfig(fields []field) {
 	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
 	config := &c.s.voiceConfig
 	var active []string
 	for _, f := range fields {
@@ -254,7 +261,9 @@ func (c *conn) setVoiceConfig(fields []field) {
 		}
 	}
 	config.Active = active
+	c.s.mu.Unlock()
 	c.s.debugf("esphome: active wake words %q", active)
+	c.s.voice(VoiceWakeWords{active})
 }
 
 func configResponse(c VoiceConfig) []byte {

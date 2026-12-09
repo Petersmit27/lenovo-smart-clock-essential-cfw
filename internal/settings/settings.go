@@ -41,6 +41,11 @@ type Settings struct {
 	DeviceName      string `json:"device_name"`
 	WeatherEntity   string `json:"weather_entity"`
 	AlertEntity     string `json:"alert_entity"`
+	// WakeWords are the ids of the active wake words, in the order of Home
+	// Assistant's wake word selects.
+	WakeWords           []string `json:"wake_words"`
+	WakeWordSensitivity string   `json:"wake_word_sensitivity"`
+	WakeSound           string   `json:"wake_sound"`
 	// Zone is loaded from TimeZone, else from the place, else the system zone.
 	Zone *time.Location `json:"-"`
 }
@@ -57,19 +62,22 @@ type Place struct {
 
 func Defaults() Settings {
 	return Settings{
-		TimeFormat:         "24h",
-		DisplayOffBelowLux: 0.5,
-		Volume:             5,
-		MediaVolume:        5,
-		SnoozeMinutes:      9,
-		RingTimeoutMinutes: 15,
-		NightLightLevel:    64,
-		WakeLightMinutes:   15,
-		Alarms:             []Alarm{defaultAlarm, defaultAlarm, defaultAlarm},
-		TemperatureUnit:    "C",
-		WeatherAlerts:      "auto",
-		DeviceName:         "luna",
-		Zone:               time.Local,
+		TimeFormat:          "24h",
+		DisplayOffBelowLux:  0.5,
+		Volume:              5,
+		MediaVolume:         5,
+		SnoozeMinutes:       9,
+		RingTimeoutMinutes:  15,
+		NightLightLevel:     64,
+		WakeLightMinutes:    15,
+		Alarms:              []Alarm{defaultAlarm, defaultAlarm, defaultAlarm},
+		TemperatureUnit:     "C",
+		WeatherAlerts:       "auto",
+		DeviceName:          "luna",
+		WakeWords:           []string{"okay_nabu"},
+		WakeWordSensitivity: "slightly sensitive",
+		WakeSound:           "soft",
+		Zone:                time.Local,
 	}
 }
 
@@ -89,7 +97,14 @@ var (
 	TimeFormats      = []string{"24h", "12h"}
 	TemperatureUnits = []string{"C", "F"}
 	WeatherAlerts    = []string{"auto", "on", "off"}
+	// Sensitivities are named as on the Home Assistant Voice PE.
+	Sensitivities = []string{"slightly sensitive", "moderately sensitive", "very sensitive"}
+	WakeSounds    = []string{"soft", "rising", "low", "off"}
 )
+
+// MaxWakeWords is how many wake words can be active at once: Home
+// Assistant has two wake word selects per device.
+const MaxWakeWords = 2
 
 // SetPlace stores the resolved location. Its time zone applies while time_zone
 // is empty.
@@ -211,6 +226,18 @@ func parse(data []byte) (Settings, []string, error) {
 	}
 	if check(s.AlertEntity != "" && s.AlertEntity == OwnWarningEntity(s.DeviceName), "alert_entity %q is this clock's own Weather warning", s.AlertEntity) {
 		s.AlertEntity = d.AlertEntity
+	}
+	if check(!slices.Contains(Sensitivities, s.WakeWordSensitivity), "wake_word_sensitivity %q is not one of %q", s.WakeWordSensitivity, Sensitivities) {
+		s.WakeWordSensitivity = d.WakeWordSensitivity
+	}
+	if check(!slices.Contains(WakeSounds, s.WakeSound), "wake_sound %q is not one of %q", s.WakeSound, WakeSounds) {
+		s.WakeSound = d.WakeSound
+	}
+	if s.WakeWords == nil {
+		s.WakeWords = []string{}
+	}
+	if check(len(s.WakeWords) > MaxWakeWords, "wake_words has more than %d entries", MaxWakeWords) {
+		s.WakeWords = d.WakeWords
 	}
 	if check(len(s.Alarms) == 0, "alarms is empty, slot 1 is the button alarm") {
 		s.Alarms = d.Alarms

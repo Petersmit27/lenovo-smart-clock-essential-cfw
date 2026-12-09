@@ -49,6 +49,8 @@ The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two step
 
 Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
+The same page takes the [wake word](#wake-word) helper, `clockd-wakeword.tar.gz`, in the same two steps. Install puts it in `/data/cfw/bin/` without a restart.
+
 ## Developer access
 
 Root access (`factory_mode=0`, see [access.md](access.md)) opens two doors on the network: adb as root on port 5555, and a root shell over SSH on port 22. Both take anyone on the network, without a password. `clockd` keeps both closed unless the setting `developer_access` is on. It is off by default and after a [reset](#reset-and-setup-hotspot). With the setting off, the ways in are the web UI and adb over USB. adb over USB works either way.
@@ -118,6 +120,9 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `device_name` | string | `"luna"` | the clock's name on the network, `<name>.local`; see [The clock's name](#the-clocks-name) for the rules |
 | `weather_entity` | string | `""` | a Home Assistant weather entity, such as `"weather.home"`, shown in place of Open-Meteo's weather. Empty uses Open-Meteo. See [Weather from Home Assistant](#weather-from-home-assistant) |
 | `alert_entity` | string | `""` | a Home Assistant entity, such as `"binary_sensor.storm_warning"`, that lights the warning icon in place of MeteoAlarm. Empty uses MeteoAlarm |
+| `wake_words` | list | `["okay_nabu"]` | the active [wake words](#wake-word), at most two, in the order of Home Assistant's Wake word selects; `[]` for none. Set from Home Assistant |
+| `wake_word_sensitivity` | string | `"slightly sensitive"` | `"slightly sensitive"`, `"moderately sensitive"` or `"very sensitive"` |
+| `wake_sound` | string | `"soft"` | the sound at the wake word: `"soft"`, `"rising"`, `"low"` or `"off"` |
 
 Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
 
@@ -413,7 +418,7 @@ Music Assistant should be able to use the clock as a player (?): it reads the fo
 
 ### Voice assistant
 
-The clock is a voice satellite for Home Assistant's [Assist](https://www.home-assistant.io/voice_control/): Home Assistant can speak through it, ask it questions and hear the answers through the clock's microphones. When the clock connects, Home Assistant adds an Assist satellite entity for it, two Assistant selects, two Wake word selects and a Finished speaking detection select. The wake word selects stay unavailable, because the clock has no wake word yet.
+The clock is a voice satellite for Home Assistant's [Assist](https://www.home-assistant.io/voice_control/): it listens for a wake word, and Home Assistant can speak through it, ask it questions and hear the answers through the clock's microphones. When the clock connects, Home Assistant adds an Assist satellite entity for it, two Assistant selects, two Wake word selects and a Finished speaking detection select. The wake word needs a separate helper program; see [Wake word](#wake-word).
 
 To set it up:
 
@@ -427,7 +432,7 @@ What it does:
 - `assist_satellite.ask_question` plays a question, listens, and gives the answer it heard to the automation. When the clock cannot listen (an alarm rings, the microphones are muted, the play button was pressed), the action ends at once with the error "No answer received from the satellite".
 - When the answer is itself a question, the clock listens again for the reply.
 
-There is no button to start talking. That is left to the wake word, which is not built yet.
+There is no button to start talking: the wake word starts a conversation.
 
 The status LEDs show what the voice assistant does:
 
@@ -446,6 +451,37 @@ The status LEDs show what the voice assistant does:
 - With the mute switch set to mute, the microphones hear nothing. A conversation that listens ends with the red light, and `start_conversation` plays its message and then shows the red light instead of listening. Announcements still play.
 - The clock keeps the microphones open while Home Assistant is connected, so that they are ready when a conversation starts. Their sound leaves the clock only while the LEDs show listening.
 - When Home Assistant goes away during a conversation, the conversation ends with the red light.
+
+### Wake word
+
+Say the wake word, then the question. The clock plays a short sound, the LEDs light up blue, and Home Assistant listens. The clock listens for Okay Nabu or Hey Jarvis, at most two at once, each with its own assistant (pipeline). Both are trained on English speech.
+
+The wake word needs a helper program with the wake word models, `clockd-wakeword.tar.gz`. It is not part of `clockd`. To install it:
+
+- In the web UI: open Update, choose `clockd-wakeword.tar.gz`, Upload, check that the SHA-256 shown matches the one published with the file, then Install. The clock listens within a few seconds; no restart.
+- Over adb: `scripts/wakeword_push.sh clockd-wakeword.tar.gz`.
+
+To build it yourself on Linux: `scripts/build_wakeword.sh` (needs `curl` and Ubuntu's or Debian's `g++-arm-linux-gnueabihf`; about 10 minutes on two cores). It writes `build/clockd-wakeword.tar.gz`.
+
+Without the helper the clock works as before and only the wake word is off; the Home Assistant page of the web UI says so, and Home Assistant's Wake word selects stay unavailable.
+
+Choosing the wake words, on the clock's device page in Home Assistant:
+
+1. Wake word: the first wake word, Okay Nabu after the install. Assistant: the pipeline it starts.
+2. Wake word 2 and Assistant 2: a second wake word with another pipeline, for example one in another language. "No wake word" switches one off.
+
+The clock keeps the choice (`wake_words` in the settings), also when Home Assistant is away.
+
+Settings for the wake word, in Home Assistant and on the Settings page (Sound):
+
+- Wake word sensitivity: slightly sensitive (the default), moderately sensitive, very sensitive. More sensitive hears the wake word from further away and through more noise, and wakes up by mistake more often.
+- Wake sound: the sound when the clock hears the wake word: soft (the default), rising, low, or off. It plays at the media volume, 6 dB softer. To hear all three in a row: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
+
+The clock does not react to the wake word:
+
+- while it plays sound (media, a reply, an announcement, an alarm) and for 1 second after, so that its own speaker does not wake it;
+- while an alarm rings, also a silent one, and during a conversation;
+- while the microphones are muted, and while Home Assistant is not connected (the microphones are closed then).
 
 ### Weather from Home Assistant
 

@@ -400,6 +400,8 @@ var settingCards = []card{
 		{Key: "media_volume", Label: "Media volume", Type: "number", Hint: "1 to 10, for media and announcements from Home Assistant"},
 		{Key: "snooze_minutes", Label: "Snooze", Type: "number", Hint: "minutes, 1 to 60"},
 		{Key: "ring_timeout_minutes", Label: "Stop ringing after", Type: "number", Hint: "minutes, 1 to 120"},
+		{Key: "wake_word_sensitivity", Label: "Wake word sensitivity", Type: "select", Options: settings.Sensitivities},
+		{Key: "wake_sound", Label: "Wake sound", Type: "select", Hint: "played when the clock hears the wake word", Options: settings.WakeSounds},
 	}},
 	{Title: "Night light", Icon: "lamp", Fields: []field{
 		{Key: "night_light_level", Label: "Night light level", Type: "number", Hint: "1 to 255, for holding minus"},

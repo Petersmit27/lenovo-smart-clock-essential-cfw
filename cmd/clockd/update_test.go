@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
@@ -138,5 +140,96 @@ func TestUpdateFlow(t *testing.T) {
 	}
 	if _, err := os.Stat(uploadPath); err == nil {
 		t.Error("the upload is still there after installing")
+	}
+}
+
+func wakeArchive(t *testing.T, helper []byte, extra ...string) []byte {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	w := tar.NewWriter(z)
+	add := func(name string, data []byte) {
+		w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg})
+		w.Write(data)
+	}
+	add("wakeword", helper)
+	w.WriteHeader(&tar.Header{Name: "wakeword-models/", Mode: 0o755, Typeflag: tar.TypeDir})
+	add("wakeword-models/okay_nabu.json", []byte(`{"type": "micro", "wake_word": "Okay Nabu", "model": "okay_nabu.tflite", "version": 2,
+		"micro": {"probability_cutoff": 0.97, "feature_step_size": 10, "sliding_window_size": 5, "tensor_arena_size": 26080}}`))
+	add("wakeword-models/okay_nabu.tflite", []byte("model"))
+	add("wakeword-models/licenses/LICENSE", []byte("Apache"))
+	for _, name := range extra {
+		add(name, []byte("x"))
+	}
+	w.Close()
+	z.Close()
+	return b.Bytes()
+}
+
+func TestWakeWordUpload(t *testing.T) {
+	dir := t.TempDir()
+	paths, exit := [6]string{binaryPath, uploadPath, partPath, wakeHelperPath, wakeModelsDir, wakeStage}, exitSelf
+	t.Cleanup(func() {
+		binaryPath, uploadPath, partPath, wakeHelperPath, wakeModelsDir, wakeStage = paths[0], paths[1], paths[2], paths[3], paths[4], paths[5]
+		exitSelf = exit
+	})
+	binaryPath, uploadPath, partPath = filepath.Join(dir, "clockd"), filepath.Join(dir, "clockd.upload"), filepath.Join(dir, "clockd.upload.part")
+	wakeHelperPath, wakeModelsDir = filepath.Join(dir, "bin", "wakeword"), filepath.Join(dir, "bin", "wakeword-models")
+	wakeStage = wakeHelperPath + ".upload"
+	exited := false
+	exitSelf = func() { exited = true }
+	os.MkdirAll(wakeModelsDir, 0o700)
+	os.WriteFile(filepath.Join(wakeModelsDir, "old.json"), []byte("{}"), 0o644)
+	ui := testUI(t, true)
+	h := ui.handler()
+	cookie := loginCookie(t, ui)
+	helper, _ := os.ReadFile(elfFile(t, elf.ELFCLASS32, elf.EM_ARM, elf.ET_EXEC, elf.PT_LOAD))
+	request := func(path string, content []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		r := httptest.NewRequest("POST", path, &body)
+		if content != nil {
+			form := multipart.NewWriter(&body)
+			part, _ := form.CreateFormFile("binary", "clockd-wakeword.tar.gz")
+			part.Write(content)
+			form.Close()
+			r = httptest.NewRequest("POST", path, &body)
+			r.Header.Set("Content-Type", form.FormDataContentType())
+		}
+		r.AddCookie(cookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, r)
+		return rw
+	}
+
+	for _, bad := range [][]byte{wakeArchive(t, []byte("not a binary")), wakeArchive(t, helper, "../evil"), wakeArchive(t, helper, "clockd")} {
+		if rw := request("/update", bad); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "not a wake word archive") {
+			t.Errorf("a bad archive: %d\n%s", rw.Code, rw.Body)
+		}
+		if _, err := os.Stat(wakeStage); err == nil {
+			t.Error("a refused archive was kept")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil")); err == nil {
+		t.Error("an entry was written outside the directory")
+	}
+
+	good := wakeArchive(t, helper)
+	sum := sha256.Sum256(good)
+	rw := request("/update", good)
+	if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), hex.EncodeToString(sum[:])) || !strings.Contains(rw.Body.String(), "Uploaded wake word helper") || exited {
+		t.Errorf("upload: %d\n%s", rw.Code, rw.Body)
+	}
+	rw = request("/update/install", nil)
+	models, err := loadWakeModels(wakeModelsDir)
+	installed, _ := os.ReadFile(wakeHelperPath)
+	if rw.Code != http.StatusOK || exited || !strings.Contains(rw.Body.String(), "helper is installed") || err != nil || len(models) != 1 || models[0].ID != "okay_nabu" || !bytes.Equal(installed, helper) {
+		t.Errorf("install: %d exited %t, models %+v %v\n%s", rw.Code, exited, models, err, rw.Body)
+	}
+	if info, err := os.Stat(wakeHelperPath); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("helper %v %v", info, err)
+	}
+	for _, gone := range []string{wakeStage, wakeModelsDir + ".prev", filepath.Join(wakeModelsDir, "old.json")} {
+		if _, err := os.Stat(gone); err == nil {
+			t.Errorf("%s is left", gone)
+		}
 	}
 }

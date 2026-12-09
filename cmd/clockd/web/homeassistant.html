@@ -33,5 +33,9 @@
 <small>any entity, such as binary_sensor.storm_warning: any state but off, none, false, zero or empty lights the warning icon</small>{{with .AlertNote}}<small>{{.}}</small>{{end}}
 <button>Save</button>
 </form>
+<section class="card">
+<h2>{{template "icon" "home"}}Wake word</h2>
+<p>{{.WakeWord}}</p>
+</section>
 </div>
 {{end}}

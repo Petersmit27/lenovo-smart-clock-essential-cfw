@@ -129,6 +129,8 @@ func loadHomeAssistant(path, addr string, device esphome.Device, slots int, appl
 		h.settingSelect("time_format", "Time format", settings.TimeFormats),
 		h.settingSelect("temperature_unit", "Temperature unit", settings.TemperatureUnits),
 		h.settingSelect("weather_alerts", "Weather alerts", settings.WeatherAlerts),
+		h.settingSelect("wake_word_sensitivity", "Wake word sensitivity", settings.Sensitivities),
+		h.settingSelect("wake_sound", "Wake sound", settings.WakeSounds),
 	}
 	h.warning = &esphome.TextSensor{ID: "weather_warning", Name: "Weather warning"}
 	h.resize(slots)
@@ -615,7 +617,7 @@ func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 	st := full.Settings
 	v := w.ha.view()
 	data := map[string]any{"Errors": problems, "Paired": v.Paired, "Clients": v.Clients, "Host": st.DeviceName + ".local",
-		"WeatherEntity": st.WeatherEntity, "AlertEntity": st.AlertEntity}
+		"WeatherEntity": st.WeatherEntity, "AlertEntity": st.AlertEntity, "WakeWord": wakeWordNote()}
 	if posted != nil {
 		data["WeatherEntity"], data["AlertEntity"] = posted["weather_entity"], posted["alert_entity"]
 	} else {

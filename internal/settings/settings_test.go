@@ -52,6 +52,29 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestWakeWordSettings(t *testing.T) {
+	s, problems, _ := parse([]byte(`{"wake_words": ["hey_jarvis", "okay_nabu"], "wake_word_sensitivity": "very sensitive", "wake_sound": "off"}`))
+	if len(problems) != 0 || !reflect.DeepEqual(s.WakeWords, []string{"hey_jarvis", "okay_nabu"}) || s.WakeWordSensitivity != "very sensitive" || s.WakeSound != "off" {
+		t.Errorf("%q %q %q %v", s.WakeWords, s.WakeWordSensitivity, s.WakeSound, problems)
+	}
+	for _, none := range []string{`{"wake_words": []}`, `{"wake_words": null}`} {
+		if s, _, _ := parse([]byte(none)); s.WakeWords == nil || len(s.WakeWords) != 0 {
+			t.Errorf("%s: %q", none, s.WakeWords)
+		}
+	}
+	s, problems, _ = parse([]byte(`{"wake_words": ["a", "b", "c"], "wake_word_sensitivity": "loud", "wake_sound": "horn"}`))
+	d := Defaults()
+	if len(problems) != 3 || !reflect.DeepEqual(s.WakeWords, d.WakeWords) || s.WakeWordSensitivity != d.WakeWordSensitivity || s.WakeSound != d.WakeSound {
+		t.Errorf("%q %q %q %v", s.WakeWords, s.WakeWordSensitivity, s.WakeSound, problems)
+	}
+	if _, problems := Apply(d, map[string]string{"wake_words": "hey_jarvis"}); len(problems) != 1 {
+		t.Errorf("wake_words changed as text: %v", problems)
+	}
+	if s, problems := Apply(d, map[string]string{"wake_sound": "rising"}); problems != nil || s.WakeSound != "rising" {
+		t.Errorf("wake_sound: %v", problems)
+	}
+}
+
 func TestAlarms(t *testing.T) {
 	s, _, err := parse([]byte(`{"alarms": [
 		{"time": "06:45", "repeat": "weekdays", "enabled": true},

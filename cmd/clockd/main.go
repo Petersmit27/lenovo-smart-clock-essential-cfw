@@ -53,6 +53,9 @@ func debugf(format string, args ...any) {
 func main() {
 	flag.Parse()
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC)
+	if *verbose {
+		log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds | log.LUTC)
+	}
 	if *recordPath != "" {
 		if err := recordMic(*recordPath, *recordFor); err != nil {
 			log.Fatalf("record: %v", err)
@@ -61,6 +64,10 @@ func main() {
 	}
 	if *showLEDs {
 		showLEDPatterns()
+		return
+	}
+	if *playSounds {
+		playWakeSounds()
 		return
 	}
 
@@ -97,6 +104,7 @@ func main() {
 	}
 	os.Remove(uploadPath)
 	os.Remove(partPath)
+	os.RemoveAll(wakeStage)
 
 	wifiConf := cmp.Or(os.Getenv("CLOCKD_WIFI_CONF"), wifi.ConfPath)
 	if wifiConf != wifi.ConfPath {
@@ -127,6 +135,19 @@ func main() {
 		}
 		log.Printf("voice: sending %s (%.1f s) in place of the microphones at the start of each run, for tests", *micFile, float64(len(mic.file))/audio.MicRate)
 	}
+	var wakeModels []wakeModel
+	wakeStamp := "none"
+	words := newWakeHelper(wakeHelperPath)
+	go words.run()
+	mic.listener, mic.ungated = words.listen, *wakeUngated
+	if *wakeFile != "" {
+		if mic.live, err = readWAV(*wakeFile); err != nil {
+			log.Fatalf("-wake-file: %v", err)
+		}
+		mic.livePos.Store(int64(len(mic.live)))
+		log.Printf("voice: replacing the microphones with %s (%.1f s) at each SIGUSR2, for tests", *wakeFile, float64(len(mic.live))/audio.MicRate)
+	}
+	var voiceConfig esphome.VoiceConfig
 	go mic.run()
 	sat := newSatellite(ha.server, c.media, lights, mic)
 	c.voice = sat
@@ -207,6 +228,8 @@ func main() {
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	talk := make(chan os.Signal, 1)
 	signal.Notify(talk, syscall.SIGUSR1)
+	replay := make(chan os.Signal, 1)
+	signal.Notify(replay, syscall.SIGUSR2)
 
 	var shown display.Frame
 	var shownLevel display.Brightness
@@ -274,6 +297,10 @@ func main() {
 				}
 			}
 		}
+		if stamp := fileStamp(wakeHelperPath) + fileStamp(wakeModelsDir); everySecond && stamp != wakeStamp {
+			wakeStamp = stamp
+			wakeModels = reloadWakeModels(words)
+		}
 		c.saveDue(now)
 		access.apply(c.s.DeveloperAccess)
 		if mac == "" {
@@ -302,6 +329,15 @@ func main() {
 		c.resetLeft, _ = presses.ResetLeft(now)
 		c.tick(now, valid)
 		sat.update(now, c.sounding(), muted)
+		if vc := wakeConfig(wakeModels, c.s.WakeWords); !reflect.DeepEqual(vc, voiceConfig) {
+			voiceConfig = vc
+			ha.server.SetVoiceConfig(vc)
+		}
+		var wakeArgs []string
+		if sat.subscribed {
+			wakeArgs = helperArgs(wakeModels, c.s.WakeWords, c.s.WakeWordSensitivity)
+		}
+		words.set(wakeArgs)
 		c.media.update(c.s.MediaVolume)
 		ha.setMedia(c.media.state(), c.s.MediaVolume, c.media.muted)
 		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid, c.haWeather.active(now), c.haAlerts.active(now)}); in != sentInput {
@@ -358,7 +394,29 @@ func main() {
 		case e := <-c.media.ended:
 			c.media.end(e)
 		case m := <-voiceIn:
+			if w, ok := m.(esphome.VoiceWakeWords); ok {
+				log.Printf("home assistant: wake words %q", w.Active)
+				c.change(request{homeAssistant: true, change: func(s settings.Settings) (settings.Settings, []string) {
+					s.WakeWords = append([]string{}, w.Active...)
+					return s, nil
+				}}, time.Now())
+				break
+			}
 			sat.message(m, time.Now())
+		case d := <-words.detections:
+			now := time.Now()
+			if why := wakeBlocked(sat, c.ring != nil && !c.ring.snoozed(), muted, mic.echoFree(now), mic.ready()); why != "" {
+				log.Printf("wake word: %s heard (%.2f), ignored: %s", d.ID, d.Probability, why)
+				break
+			}
+			log.Printf("wake word: %s heard (%.2f)", d.ID, d.Probability)
+			sat.start(phrase(wakeModels, d.ID), now)
+			if clip := wakeSounds[c.s.WakeSound]; sat.busy() && clip != nil {
+				c.player.Play(audio.Sound{Clip: clip, Gain: wakeGain(c.s.MediaVolume)})
+			}
+		case <-replay:
+			log.Printf("voice: SIGUSR2, replacing the microphones with the -wake-file")
+			mic.replay()
 		case <-talk:
 			log.Printf("voice: SIGUSR1, starting a conversation")
 			sat.start("", time.Now())
@@ -398,6 +456,7 @@ func main() {
 			disp.Show(display.Frame{}, display.Off)
 			disp.Close()
 			os.WriteFile(nightLightPath, []byte("0"), 0)
+			words.close()
 			mic.close()
 			c.player.Close()
 			lights.Close()

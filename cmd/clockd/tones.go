@@ -23,6 +23,32 @@ func beep() []float32 {
 	return normalize(clip)
 }
 
+// wakeSounds are the sounds to choose from for a heard wake word, each
+// under 0.3 s.
+var wakeSounds = map[string][]float32{
+	"soft":   wakeSound(0.2, note{0, 987.77, 0.06}),
+	"rising": wakeSound(0.25, note{0, 659.25, 0.05}, note{0.08, 987.77, 0.06}),
+	"low":    wakeSound(0.15, note{0, 523.25, 0.025}),
+}
+
+type note struct{ at, freq, decay float64 }
+
+// wakeSound is pure tones with a 10 ms attack and the decay's time
+// constant, softer than the bell of addNote.
+func wakeSound(length float64, notes ...note) []float32 {
+	clip := make([]float32, int(length*audio.Rate))
+	for _, n := range notes {
+		for i := int(n.at * audio.Rate); i < len(clip); i++ {
+			t := float64(i)/audio.Rate - n.at
+			clip[i] += float32(min(1, t/0.01) * math.Exp(-t/n.decay) * math.Sin(2*math.Pi*n.freq*t))
+		}
+	}
+	return normalize(clip)
+}
+
+// wakeGain is 6 dB below the media volume.
+func wakeGain(mediaVolume int) float64 { return volumeGain(mediaVolume) * audio.Decibels(-6) }
+
 // addNote adds a bell-like note: a 5 ms attack, then a decay with a time
 // constant of 250 ms, with a soft second harmonic.
 func addNote(clip []float32, freq float64) {

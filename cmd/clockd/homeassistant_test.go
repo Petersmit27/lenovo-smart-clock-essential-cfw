@@ -362,11 +362,12 @@ func TestControls(t *testing.T) {
 	}()
 	read, send := plainSession(t, h, addr)
 	states := map[string]bool{}
-	for len(states) < 3+3+1+1+3*4 {
+	for len(states) < 3+5+1+1+3*4 {
 		states[read().body] = true
 	}
 	for _, want := range []string{floatBody("volume", 5), floatBody("display_off_below_lux", 0.5), entityKey("brightness_offset"),
 		stringBody("time_format", "24h"), stringBody("weather_alerts", "auto"), stringBody("weather_warning", "none"),
+		stringBody("wake_word_sensitivity", "slightly sensitive"), stringBody("wake_sound", "soft"),
 		entityKey("alarm_2_time") + "\x18\x07", entityKey("alarm_3"), stringBody("alarm_1_repeat", "once"), entityKey("alarm_3_silent"),
 		floatBody("night_light", 64.0/255)[:5] + "\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"} {
 		if !states[want] {
@@ -461,7 +462,7 @@ func TestControls(t *testing.T) {
 	if got := read(); got.kind != 5 {
 		t.Errorf("a slot fewer: message %d, want a disconnect request", got.kind)
 	}
-	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*4+1 {
+	if ids := len(h.entities()); ids != len(entities)+1+3+5+1+2*4+1 {
 		t.Errorf("%d entities", ids)
 	}
 	h.resize(3)

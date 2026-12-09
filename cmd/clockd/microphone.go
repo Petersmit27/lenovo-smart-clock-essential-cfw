@@ -58,6 +58,16 @@ type micFeed struct {
 	// file, when set, is sent in place of the microphones at the start of
 	// each run, for tests.
 	file []int16
+	// listener gets the microphones once they have settled, except while
+	// the speaker sounds, unless ungated is set for tests.
+	listener func(chunk []int16)
+	ungated  bool
+	// live, when set, replaces the microphones from each replay on, for
+	// tests of the wake word.
+	live    []int16
+	livePos atomic.Int64
+	// soundAt is when the speaker last sounded, in Unix nanoseconds.
+	soundAt atomic.Int64
 
 	// holding is locked while the microphones are open.
 	holding sync.Mutex
@@ -100,6 +110,14 @@ func (f *micFeed) close() {
 }
 
 func (f *micFeed) ready() bool { return f.settled.Load() }
+
+// echoFree: the speaker has been quiet long enough that the microphones
+// hear the room, not the clock's own sound.
+func (f *micFeed) echoFree(now time.Time) bool {
+	return !f.sounding() && now.Sub(time.Unix(0, f.soundAt.Load())) >= echoGuard
+}
+
+func (f *micFeed) replay() { f.livePos.Store(0) }
 
 func (f *micFeed) wanted() bool {
 	f.mu.Lock()
@@ -162,6 +180,16 @@ func (f *micFeed) read(mic micReader) error {
 		}
 		if !f.settled.Load() && time.Since(opened) >= micSettle {
 			f.settled.Store(true)
+		}
+		if pos := int(f.livePos.Load()); pos < len(f.live) {
+			f.livePos.Store(int64(pos + copy(chunk, f.live[pos:])))
+		}
+		sounding := f.sounding()
+		if sounding {
+			f.soundAt.Store(time.Now().UnixNano())
+		}
+		if f.listener != nil && f.settled.Load() && (!sounding || f.ungated) {
+			f.listener(chunk)
 		}
 		f.feed(chunk)
 		chunk = chunk[:0]

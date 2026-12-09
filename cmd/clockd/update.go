@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
@@ -11,6 +14,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -23,12 +29,19 @@ var (
 	exitSelf   = func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }
 )
 
-// upload is a binary that passed the check and waits for the person to
-// compare its hash and confirm.
+// upload is a binary, or the wake word archive, that passed the check and
+// waits for the person to compare its hash and confirm.
 type upload struct {
 	SHA256 string
 	Size   int64
+	// WakeWord: the archive, unpacked in wakeStage.
+	WakeWord bool
 }
+
+var wakeStage = wakeHelperPath + ".upload"
+
+// maxUnpacked limits the wake word archive's unpacked size.
+const maxUnpacked = 32 << 20
 
 func (w *webUI) updatePage(rw http.ResponseWriter, r *http.Request) {
 	data := map[string]any{}
@@ -49,7 +62,7 @@ func (w *webUI) renderUpdate(rw http.ResponseWriter, data map[string]any) {
 	running, _ := os.Executable()
 	data["Running"], data["Build"] = running, buildDate
 	if u := w.upload.Load(); u != nil {
-		if _, err := os.Stat(uploadPath); err == nil {
+		if _, err := os.Stat(pendingPath(u)); err == nil {
 			data["Pending"] = u
 		} else {
 			w.upload.Store(nil)
@@ -63,9 +76,24 @@ func (w *webUI) renderUpdate(rw http.ResponseWriter, data map[string]any) {
 // starts the new one.
 func (w *webUI) installUpdate(rw http.ResponseWriter, r *http.Request) {
 	u := w.upload.Load()
-	if _, err := os.Stat(uploadPath); u == nil || !w.upload.CompareAndSwap(u, nil) || err != nil {
+	if u == nil || !w.upload.CompareAndSwap(u, nil) {
 		rw.WriteHeader(http.StatusBadRequest)
 		w.renderUpdate(rw, map[string]any{"Errors": []string{"there is no uploaded binary to install"}})
+		return
+	}
+	if _, err := os.Stat(pendingPath(u)); err != nil {
+		rw.WriteHeader(http.StatusBadRequest)
+		w.renderUpdate(rw, map[string]any{"Errors": []string{"there is no uploaded binary to install"}})
+		return
+	}
+	if u.WakeWord {
+		if err := installWakeWord(); err != nil {
+			rw.WriteHeader(http.StatusInternalServerError)
+			w.renderUpdate(rw, map[string]any{"Errors": []string{err.Error()}})
+			return
+		}
+		log.Printf("update: installed the wake word helper and models (SHA-256 %s) in %s", u.SHA256, filepath.Dir(wakeHelperPath))
+		w.renderUpdate(rw, map[string]any{"WakeInstalled": true})
 		return
 	}
 	if err := os.Rename(binaryPath, binaryPath+".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -86,7 +114,7 @@ func (w *webUI) installUpdate(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *webUI) cancelUpdate(rw http.ResponseWriter, r *http.Request) {
-	if w.upload.Swap(nil) != nil && os.Remove(uploadPath) == nil {
+	if u := w.upload.Swap(nil); u != nil && os.RemoveAll(pendingPath(u)) == nil {
 		log.Printf("update: upload removed")
 	}
 	http.Redirect(rw, r, "/update", http.StatusSeeOther)
@@ -125,13 +153,138 @@ func receive(r *http.Request) (*upload, error) {
 	if err != nil {
 		return nil, err
 	}
+	u := &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}
+	if gzipped(partPath) {
+		u.WakeWord = true
+		return u, unpackWakeWord(partPath, wakeStage)
+	}
 	if err := checkBinary(partPath); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(partPath, uploadPath); err != nil {
 		return nil, err
 	}
-	return &upload{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}, nil
+	return u, nil
+}
+
+func pendingPath(u *upload) string {
+	if u.WakeWord {
+		return wakeStage
+	}
+	return uploadPath
+}
+
+func gzipped(name string) bool {
+	f, err := os.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	magic := make([]byte, 2)
+	_, err = io.ReadFull(f, magic)
+	return err == nil && magic[0] == 0x1f && magic[1] == 0x8b
+}
+
+// unpackWakeWord unpacks the wake word archive into dir, replacing an
+// earlier one, and checks it: only the helper, a static 32-bit ARM
+// binary named wakeword, and the directory wakeword-models with at least
+// one model.
+func unpackWakeWord(archive, dir string) error {
+	os.RemoveAll(dir)
+	err := unpack(archive, dir)
+	if err == nil {
+		err = checkBinary(filepath.Join(dir, "wakeword"))
+	}
+	if err == nil {
+		var models []wakeModel
+		models, err = loadWakeModels(filepath.Join(dir, "wakeword-models"))
+		if err == nil && len(models) == 0 {
+			err = errors.New("no wake word models in wakeword-models")
+		}
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return fmt.Errorf("not a wake word archive: %v", err)
+	}
+	return nil
+}
+
+func unpack(archive, dir string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(bufio.NewReader(f))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	r := tar.NewReader(io.LimitReader(z, maxUnpacked))
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name := path.Clean(h.Name)
+		if name != "wakeword" && name != "wakeword-models" && !strings.HasPrefix(name, "wakeword-models/") || strings.Contains(name, "..") {
+			return fmt.Errorf("unexpected entry %s", h.Name)
+		}
+		target := filepath.Join(dir, filepath.FromSlash(name))
+		switch h.Typeflag {
+		case tar.TypeDir:
+			err = os.MkdirAll(target, 0o700)
+		case tar.TypeReg:
+			err = writeEntry(target, r, map[bool]os.FileMode{true: 0o755, false: 0o644}[name == "wakeword"])
+		default:
+			err = fmt.Errorf("%s is not a file or a directory", h.Name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func writeEntry(name string, r io.Reader, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, r)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+// installWakeWord moves the unpacked helper and models in place of the
+// installed ones.
+func installWakeWord() error {
+	old := wakeModelsDir + ".prev"
+	os.RemoveAll(old)
+	if err := os.Rename(wakeModelsDir, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(filepath.Join(wakeStage, "wakeword-models"), wakeModelsDir); err != nil {
+		os.Rename(old, wakeModelsDir)
+		return err
+	}
+	if err := os.Rename(filepath.Join(wakeStage, "wakeword"), wakeHelperPath); err != nil {
+		return err
+	}
+	os.RemoveAll(old)
+	return os.RemoveAll(wakeStage)
 }
 
 // checkBinary accepts a static executable for 32-bit ARM: the clock has no

@@ -84,6 +84,8 @@ The Update page streams the upload to `/data/cfw/clockd.upload.part` (at most 16
 
 A file that passes is renamed to `/data/cfw/clockd.upload`, with mode 755, replacing an upload that was still waiting. The page shows its size and SHA-256 with an Install and a Cancel button; `clockd` keeps the hash and size in memory, and shows nothing waiting once the file is gone. Install (`POST /update/install`) renames `clockd` to `clockd.prev` and `clockd.upload` to `clockd`. The page answers, and `clockd` sends itself `SIGTERM`, so it exits as described in [Exit](daemon.md#exit) and the start script starts the new binary. Cancel (`POST /update/cancel`) removes the upload; `clockd` removes a leftover `clockd.upload` and `clockd.upload.part` at start.
 
+A file that starts with gzip's magic bytes is taken as the [wake word](#wake-word) archive instead: it is unpacked into `/data/cfw/bin/wakeword.upload/` (at most 32 MB unpacked) and checked there. Only a regular file `wakeword`, which must pass the ELF check above, and the directory `wakeword-models/` with files and directories in it are allowed; any other entry, a link, or a name with `..` refuses the whole archive with `not a wake word archive: ...`, as does a `wakeword-models/` without a valid manifest. Install renames `wakeword-models` to `wakeword-models.prev`, the unpacked directory and helper into place, and removes the old one; `clockd` does not exit, because it reads the models again when the helper or the directory changes (checked every second). Cancel and a start of `clockd` remove the unpacked directory.
+
 The ELF check only proves the file can run on the clock, not that it is `clockd`. The hash is there for the person to see that the file arrived as built, and the start script's fallback covers a binary that exits. The page is behind the [login](#login) like every page, and the setup hotspot does not reach it (see [Setup hotspot](#setup-hotspot)); the earlier rule that refused uploads while the hotspot runs is gone.
 
 Verified with `curl -F binary=@...` from another computer:
@@ -1054,7 +1056,7 @@ Checked on the clock on 2026-12-09 without seeing the LEDs: `clockd -show-leds -
 - `cmd/clockd/satellite.go`: the conversation's states, in the main loop.
 - `cmd/clockd/microphone.go`: the microphones, in their own goroutine.
 
-The replies and announcements play through the [media player's](#media) `announce`. No wake word yet: a conversation starts from Home Assistant (`start_conversation`, `ask_question`), or from `kill -USR1` on `clockd`, the test trigger the wake word is to replace. No button starts one.
+The replies and announcements play through the [media player's](#media) `announce`. A conversation starts with the [wake word](#wake-word), from Home Assistant (`start_conversation`, `ask_question`), or from `kill -USR1` on `clockd`, a test trigger. No button starts one.
 
 The protocol was read on 2026-12-09 in aioesphomeapi 46.30.0 (`api_pb2.py`, `client.py`, `model.py`), Home Assistant 2026.12.1 (`esphome/assist_satellite.py`, `assist_satellite/entity.py`, `assist_pipeline/pipeline.py`) and ESPHome's `voice_assistant.cpp` and `api.proto`.
 
@@ -1063,14 +1065,14 @@ The protocol was read on 2026-12-09 in aioesphomeapi 46.30.0 (`api_pb2.py`, `cli
 | Type | Direction | Message | The clock |
 |------|-----------|---------|-----------|
 | 89 | from Home Assistant | `SubscribeVoiceAssistantRequest` | the session becomes the one that runs the voice assistant; a newer session takes over from an older one. Home Assistant sends it after the entities, with `flags` 1 (audio over the API connection). Unsubscribing or the session's end ends a conversation |
-| 90 | to Home Assistant | `VoiceAssistantRequest` | `start` true, `flags` 1 (`USE_VAD`), `audio_settings` with `volume_multiplier` 1, and the wake word phrase, empty for now. `start` false stops a run |
+| 90 | to Home Assistant | `VoiceAssistantRequest` | `start` true, `flags` 1 (`USE_VAD`), `audio_settings` with `volume_multiplier` 1, and the wake word's phrase, empty for a run without one. `start` false stops a run |
 | 91 | from | `VoiceAssistantResponse` | the run started, or `error` true |
 | 92 | from | `VoiceAssistantEventResponse` | a step of the run, with name and value pairs; below |
 | 106 | to | `VoiceAssistantAudio` | 512 samples of 16-bit mono at 16 kHz (32 ms, 1024 bytes), as ESPHome sends them |
 | 119 | from | `VoiceAssistantAnnounceRequest` | the URL of the message, the text, the URL of the preannouncement and `start_conversation` |
 | 120 | to | `VoiceAssistantAnnounceFinished` | a reply or an announcement has ended, `success` false when it did not play to its end |
-| 121, 122 | from, to | `VoiceAssistantConfigurationRequest`, `...Response` | the wake words available, the active ones, and how many may be active: none, none and 0 for now |
-| 123 | from | `VoiceAssistantSetConfiguration` | the active wake words, kept when the clock has them, at most the maximum |
+| 121, 122 | from, to | `VoiceAssistantConfigurationRequest`, `...Response` | the wake words available (id, phrase, trained languages, from the installed manifests), the active ones, and how many may be active: 2. The request's list of Home Assistant's own wake word models is ignored |
+| 123 | from | `VoiceAssistantSetConfiguration` | the active wake words, kept when the clock has them, at most 2, and saved as `wake_words`. There is no answer; Home Assistant sends 121 right after it |
 
 All of them are taken only in a session encrypted with the key; 91, 92 and 119 only from the session that subscribed. The device info's `voice_assistant_feature_flags` is 53: voice assistant (1), audio over the API (4), announce (16) and start conversation (32). Without the speaker flag (2), Home Assistant sends every reply as a URL. That flag would have Home Assistant stream the audio over the API connection. The media player then plays the URLs, as for a Voice PE.
 
@@ -1086,7 +1088,7 @@ Events used:
 | `RUN_END` (2) | idle, unless a reply plays |
 | `ERROR` (0) | logs `code` and `message`, idle, red light |
 
-Read in Home Assistant 2026.12.1 and seen on the clock: Home Assistant ignores a conversation id from the device. It sets the satellite back to idle when 120 arrives. When the announcement asked for a conversation, it waits for 120 before it starts the run. It refuses `start_conversation` while the pipeline uses its built-in conversation agent. With no wake words offered, its wake word selects stay unavailable.
+Read in Home Assistant 2026.12.1 and seen on the clock: Home Assistant ignores a conversation id from the device. It sets the satellite back to idle when 120 arrives. When the announcement asked for a conversation, it waits for 120 before it starts the run. It refuses `start_conversation` while the pipeline uses its built-in conversation agent. With no wake words offered (no helper installed), its wake word selects stay unavailable.
 
 ### States
 
@@ -1157,6 +1159,101 @@ On the clock on 2026-12-09, against Home Assistant 2026.12.1 in a container, thr
 | an alarm during listening with Home Assistant frozen (`docker pause`) 4 s before | `voice: an alarm ends the listening` and `audio: amplifier on` in the alarm's second; dismissed 20 s later; after `docker unpause` the next conversation worked |
 | three runs with the real microphones that Home Assistant ended after about 2 s without anyone speaking | the same floor of about -60 dBFS as a run that ran its full 15 s; Home Assistant's own VAD (`pymicro_vad`, run on its debug recordings) scored the short ones 0.4 to 0.9 and the long one at most 0.01, so there was sound in the room that it took for speech (?, nobody listened to the recordings) |
 | CPU and memory, without `-debug` | see [Resource use](#resource-use): the open microphones cost about 2.5 % of one core, listening about 4 % more |
+
+### Wake word
+
+The wake word runs in a helper program, `wakeword`, next to `clockd`: the official microWakeWord runtime is C++ (TensorFlow Lite Micro and its feature front end), and `clockd` stays pure Go. The helper does the same as ESPHome 2026.11's `micro_wake_word` component; `clockd` starts it, feeds it the microphones and acts on what it hears.
+
+#### The helper
+
+`wakeword/wakeword.cc`, about 240 lines:
+
+```
+wakeword MODEL CUTOFF WINDOW ARENA STEP [MODEL CUTOFF WINDOW ARENA STEP]...
+```
+
+It reads 16-bit little endian mono samples at 16 kHz from standard input until its end. For each model: the `.tflite` file, the probability cutoff (0 to 1), the sliding window size, the tensor arena size and the feature step in ms, all from the model's manifest. All models share one feature front end, so they need the same step; every v2 model has 10 ms. It writes `ready` once the models are loaded, then a line per detection with the model's file name without `.tflite`, the average probability over the window and the position in the input in seconds: `okay_nabu 0.979 4.64`. Errors go to standard error, which `clockd` logs.
+
+What it copies from ESPHome (`micro_wake_word.cpp`, `streaming_model.cpp`, `preprocessor_settings.h` of 2026.11.2):
+
+- the front end's settings: 30 ms window, 40 channels from 125 to 7500 Hz, noise reduction, PCAN gain control and log scale with ESPHome's values, and the conversion of each feature to int8;
+- the 20 operations of the op resolver, and 20 resource variables;
+- the streaming inference: each feature vector goes into row `step % stride` of the input, and the model runs when the stride is full (every 30 ms for both models);
+- the detection: the sum of the last `WINDOW` probabilities above `cutoff × 255 × WINDOW`, with the cutoff quantized as `int(cutoff × 255)`; after loading and after its own detection a model waits until 100 features in a row were below the cutoff.
+
+Two differences: the tensor arena is twice the manifest's size and the variable arena 4096 bytes instead of 1024 (ESPHome tries 1, 1.5 and 2 times; memory is no concern here), and there is no voice activity model.
+
+#### Build
+
+`scripts/build_wakeword.sh` downloads pinned sources, checks their SHA-256 and builds with Ubuntu's cross compiler (`g++-arm-linux-gnueabihf` 13.3): the TensorFlow Lite Micro sources that Espressif's own CMake list names, with the reference kernels, and the feature front end's 21 C files, `-O2` for the Cortex-A53 with NEON and hard float, linked statically. No CMake, no other library.
+
+| Source | Version | Licence |
+|--------|---------|---------|
+| `espressif/esp-tflite-micro` (TensorFlow Lite Micro, with flatbuffers, gemmlowp, ruy and kissfft) | v1.3.3.1, commit `78e5532e`, the version ESPHome 2026.11 pins | Apache-2.0; kissfft BSD-3-Clause |
+| `esphome-libs/esp-micro-speech-features` | v1.2.3, commit `351c4c69` | Apache-2.0 |
+| `esphome/micro-wake-word-models`, `models/v2/okay_nabu` and `hey_jarvis` | commit `40ff33f5` | Apache-2.0 for the code, the weights and the manifests, per its `NOTICE` (added 2026-10-01) |
+| the GNU C library, linked in | Ubuntu's `libc6-dev-armhf-cross` 2.39 | LGPL-2.1-or-later |
+
+The licences checked by reading the `LICENSE`, `COPYING` and `NOTICE` files in the downloaded sources. The archive carries them in `wakeword-models/licenses/`, with a README naming the sources. A statically linked C library under the LGPL asks that a user can relink the program with another version of it; the helper's source and build script are in the repo for that (?, not a legal review).
+
+The build took 12 minutes on a 2-core VPS. The helper is 558,704 bytes stripped. The script writes `build/clockd-wakeword.tar.gz` (421,788 bytes): `wakeword`, and `wakeword-models/` with the two manifests and models and the licences. Unpacked on the clock: `/data/cfw/bin/wakeword` and `/data/cfw/bin/wakeword-models/`. Nothing of it is committed: the models are 52 and 60 kB and could be under Apache-2.0, but they belong with the helper, which is a download.
+
+The two Okay Nabu models: the v2 `okay_nabu` in `micro-wake-word-models` has cutoff 0.97 and English as its only language. The Voice PE firmware uses a newer one, `okay_nabu_20241226.3` from a release of `kahrendt/microWakeWord`, with cutoff 0.85 and seven languages including Dutch (its manifest read on 2026-12-09); its licence was not checked, so it is not used.
+
+#### In `clockd`
+
+`cmd/clockd/wakeword.go`:
+
+- The models are the `*.json` manifests in `/data/cfw/bin/wakeword-models` of type `micro`, version 2, with their `.tflite` next to them; the id is the manifest's file name. A manifest that does not qualify is logged and left out. `clockd` reads them again when the helper's or the directory's modification time or size changes, checked every second, and starts the helper again.
+- The helper runs while Home Assistant is subscribed to the voice assistant (the microphones are open then) and an active wake word has a model, with the active models in the order of `wake_words`. A change of the arguments (wake words, sensitivity) stops it and starts it again.
+- Audio: the microphone reader hands every 32 ms chunk, once the microphones have settled (2.5 s after opening), to a buffered channel of 16 chunks, without waiting; a full channel drops the chunk, with one log line per helper start. A goroutine writes the channel into the helper's standard input. While the speaker sounds the chunks are not handed on at all, so the helper never hears the clock's own sound.
+- The helper is started with `Pdeathsig` `SIGKILL`, from a goroutine locked to its thread, so it dies with `clockd` also when `clockd` is killed; at a normal exit `clockd` kills it first. It also ends at the end of its input.
+- A helper that exits is started again after 1 s, then 2, 4 and so on up to 5 minutes, back to 1 s after one that ran 5 minutes. A missing helper is logged once (`no helper at /data/cfw/bin/wakeword; the wake word is off`) and not retried until the files change.
+- A detection goes to the main loop. It is ignored, with a log line, while an alarm rings (silent or not, not snoozed), the microphones are muted, the speaker sounds or sounded less than 1 s ago, a conversation or announcement runs, Home Assistant is not subscribed, or the microphones have not settled. Otherwise `satellite.start` sends the start request with the model's phrase, and when that started a run the wake sound plays.
+- Sensitivity: the cutoff is the manifest's for slightly sensitive, 0.05 lower for moderately and 0.14 lower for very sensitive. These are the steps of the Voice PE firmware (`home-assistant-voice.yaml`, `apply_wake_word_sensitivity`, read 2026-12-09) for `hey_jarvis` v2, 0.97, 0.92 and 0.83; ESPHome itself has no sensitivity, only a settable cutoff per model. For `okay_nabu` v2, which has the same manifest cutoff, the same steps are an assumption (?): the Voice PE's values for Okay Nabu belong to its newer model.
+- The wake sounds are made in code (`tones.go`): soft, one 988 Hz tone of 0.2 s; rising, 659 then 988 Hz, 0.25 s; low, a 523 Hz tick of 0.15 s; each with a 10 ms attack and an exponential decay, at the media volume's gain less 6 dB (-35 dBFS peak at media volume 5).
+
+Home Assistant: the configuration response lists every model (id, phrase, trained languages), the active ones that have a model, and 2 as the maximum (`settings.MaxWakeWords`). A set configuration keeps the known ids, at most 2, answers the next request with them, and passes them to the main loop, which saves them as `wake_words` like any change from Home Assistant. Home Assistant picks the pipeline whose wake word select shows the phrase in the start request (`esphome/assist_satellite.py`, 2026.12.1). The selects Wake word sensitivity and Wake sound are ordinary setting selects. The API version stays 1.10: nothing here needs more.
+
+Hidden flags for tests: `-wake-file FILE` replaces the microphones with a WAV file (16-bit mono, 16 kHz) at each `kill -USR2`, for the wake word and Home Assistant alike; `-wake-ungated` hands the helper the microphones also while the speaker sounds, and logs what it hears then; `-play-wake-sounds` plays the three sounds at the settings' media volume and exits. With `-debug` the log has microseconds.
+
+#### Verification
+
+Unit tests (`cmd/clockd/wakeword_test.go`, `update_test.go`, `internal/esphome/voice_test.go`, `internal/settings`): the manifests (a v1 manifest and one without its model are left out), the helper's arguments for each sensitivity, order and step, the configuration; the supervision with the test binary as a fake helper (start, a detection, a helper that exits and is started again after 1 s, a helper that stops reading while 1000 chunks are handed on in under 100 ms and dropped, new arguments, stop); a missing helper; the reasons a detection is ignored; the microphone feed's hand-over and `-wake-file`; the archive upload (a text file as helper, an entry `../evil` and an entry outside the two names refused and nothing left behind; a good one installed in place of an old models directory); the settings; and the bytes of the configuration response with two active wake words and of the set configuration, compared with aioesphomeapi 46.30.0's `api_pb2`. `go test -race ./...`, `go vet ./...` and `gofmt -l` were clean, and the ARM build passed.
+
+On the clock on 2026-12-09, against Home Assistant 2026.12.1 in a container (`ha-test`) through the SSH tunnel, with local Whisper (`base-int8`) and Piper and the repeating test agent as a second pipeline, `clockd` mostly with `-debug`:
+
+| Test | Result |
+|------|--------|
+| the helper alone, the six public test files of `OHF-Voice/pymicro-wakeword` joined with silence (28.4 s) | Okay Nabu at 4.64, 8.24, 12.11 and 16.70 s, Hey Jarvis at 20.36, 23.96 and 26.87 s, none crossed: the same as the research build on the VPS and the clock, and under `qemu-arm-static` on the VPS. 3.20 s CPU with both models (11.3 % of one core), 1.75 s with Okay Nabu alone (6.2 %); `VmRSS` and `VmHWM` 748 kB |
+| first pairing | Home Assistant listed both wake words and Okay Nabu as active (its debug log: `Received satellite configuration`), but its first Wake word select showed No wake word; after a reload of the config entry it showed Okay Nabu (?, the select seems to miss a configuration that arrives before it is added). The clock listened for Okay Nabu either way |
+| `-wake-file` with Okay Nabu, 0.3 s of silence and "What time is it?" (Piper), `kill -USR2`, five times | heard four times (probability 0.97 or 0.98, the cutoff is 0.97); Whisper heard " What time is it?" each time; reply, idle. The one miss was the first replacement after a restart (?) |
+| the same, times in the `-debug` log | the wake word's speech ends 3.90 s into the file; heard 4.18 s after the signal, so about 0.25 s after the end of the speech. LEDs on 0.1 ms after, amplifier on 1.6 ms after, Home Assistant's run started (`voice: listening`) 23 ms after, the first chunk sent 27 ms after, amplifier off 301 ms after: the chunks of those 0.3 s go out as silence |
+| the question 0.1, 0.4 and 0.7 s after the end of the wake word's speech, twice each | 0.1 s: " time is it?", "What" lost both times; 0.4 and 0.7 s: " What time is it?". Words spoken before the wake word is heard are not sent: no audio from before the start is buffered |
+| Hey Jarvis chosen in Wake word 2 with the Echo pipeline in Assistant 2, from Home Assistant | `home assistant: wake words ["okay_nabu" "hey_jarvis"]`, the helper started again with both within 8 ms, `wake_words` saved in the settings. Hey Jarvis from the file: heard (0.99, 1.00), and the two runs were in the Echo pipeline's debug list; Okay Nabu afterwards ran in the Home Assistant pipeline |
+| a restart of `clockd` | the selects kept both, the helper started with both after Home Assistant subscribed again |
+| sensitivity from Home Assistant: very, moderately, slightly | the helper started again with cutoffs 0.83, 0.92 and 0.97 within 4 ms of each change |
+| `kill -9` of the helper | `helper exited (signal: killed); starting it again in 1s`, started 1.0 s later, and Hey Jarvis was heard again |
+| `kill -9` of `clockd` | the helper was gone 0.3 s later; the start script started `clockd`, which started a new helper |
+| `killall clockd` | `helper stopped`, no `wakeword` process left |
+| helper removed | `helper not installed` and once `no helper at /data/cfw/bin/wakeword; the wake word is off`, nothing more in the next 45 s; the Home Assistant page said the helper is not installed |
+| the archive uploaded on the Update page with `curl` | the page showed the SHA-256 that `sha256sum` printed on the computer; Install put the helper and models in place; `clockd` read them and started the helper 1 s later, without a restart |
+| the six test phrases played as media from the clock's own speaker, `-wake-ungated` | media volume 3: none heard; 5: 1 of 7 (Hey Jarvis); 5 and very sensitive: 2 of 7. The speaker reaches the microphones through the case, not like a voice across a room, so this says little about a person at a distance; it only shows the path from the microphones to the helper works |
+| the same, media volume 5, very sensitive, gated (normal) | nothing heard: the helper gets no audio while the speaker sounds |
+| 15 minutes of NPO Radio 1 as media at volume 3, `-wake-ungated`, slightly sensitive, both wake words | no detection |
+| 15 minutes of the quiet room after it, both wake words | no detection |
+| an alarm (sound, volume unchanged) due 20 ms after the wake word was heard | heard at 19:47:59.983, start request sent, the wake sound started; the alarm rang at 19:48:00.003, which ended the start (`voice: an alarm ends the starting`); dismissed 3 s later, idle |
+| `clockd -play-wake-sounds` next to the running `clockd`, media volume 3 | the three sounds, each with the amplifier on for about 1 s; gpio-453 low afterwards |
+| after the room test | `Dummy Power` off and gpio-453 low |
+
+Resource use with `-debug` (which costs `clockd` CPU of its own), Home Assistant connected, the microphones open, nothing playing:
+
+| Run | `clockd` | helper |
+|-----|----------|--------|
+| 600 s, both wake words | 33.4 s CPU, 5.6 % of one core, `VmRSS` 15.8 to 16.2 MB | 70.5 s, 11.7 %, 748 kB |
+| 300 s, no wake word (helper stopped) | 13.2 s, 4.4 %, 15.7 MB | |
+
+What nobody has tried: a real voice saying the wake word at the clock, near or across a room; false wake-ups over days of normal life; the wake sounds by ear; the mute switch with the wake word; a second Home Assistant session taking over while the helper runs.
 
 ## Tap detection
 
@@ -1360,6 +1457,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 120 s, twice, with the voice assistant: Home Assistant connected, the microphones open and read, no conversation | 5.19 s and 5.18 s (user 1.9 and 1.7 s, system 3.3 and 3.5 s) | 4.3 % | 15.4 to 15.5 MB, 11 threads |
 | 120 s right after, Home Assistant stopped, the microphones closed | 2.14 s (user 0.9 s, system 1.2 s) | 1.8 % | 15.7 MB |
 | 13 s of listening (a run started with `kill -USR1`, nobody speaking, Home Assistant ended it after 14 s) | 1.09 s | 8.4 % | 15.8 MB |
+| 600 s with `-debug`, the [wake word](#wake-word) helper running with both wake words, nothing playing; then 300 s without wake words | `clockd` 33.4 s, the helper 70.5 s; then `clockd` 13.2 s | `clockd` 5.6 %, the helper 11.7 %; then `clockd` 4.4 % | `clockd` 15.8 to 16.2 MB, the helper 0.7 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
 - Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, 11.1 MB with the Home Assistant controls, and 11.3 MB with the voice assistant.
@@ -1381,6 +1479,8 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
 | `cmd/clockd/media.go` | the media player's state: pause, the alarm's hold, announcements, starting and stopping the stream |
 | `cmd/clockd/satellite.go`, `cmd/clockd/microphone.go` | the voice assistant: the conversation's states, and the microphones streamed to Home Assistant |
+| `cmd/clockd/wakeword.go` | the wake word: the manifests, running the helper and what it hears |
+| `wakeword/wakeword.cc`, `scripts/build_wakeword.sh` | the wake word helper, in C++, and its build |
 | `cmd/clockd/homeassistant.go` | Home Assistant: the key file, the pairing window, the entities and what feeds them, the commands of the controls, the Home Assistant page |
 | `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls, the media player entity, the voice assistant messages |
 | `internal/media` | fetching a FLAC stream over HTTP and decoding it |

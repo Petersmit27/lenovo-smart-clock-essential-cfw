@@ -21,6 +21,8 @@ func TestVoiceMatchesAioesphomeapi(t *testing.T) {
 		{"DeviceInfoResponse with the voice flags", deviceInfo(Device{Name: "luna"}, false, true), "12046c756e61880135980101"},
 		{"VoiceAssistantConfigurationResponse", configResponse(VoiceConfig{Available: []WakeWord{{"okay_nabu", "Okay Nabu", []string{"en"}}, {"hey_jarvis", "Hey Jarvis", []string{"en"}}}, Active: []string{"okay_nabu"}, Max: 2}),
 			"0a1a0a096f6b61795f6e61627512094f6b6179204e6162751a02656e0a1c0a0a6865795f6a6172766973120a486579204a61727669731a02656e12096f6b61795f6e6162751802"},
+		{"VoiceAssistantConfigurationResponse two active", configResponse(VoiceConfig{Available: []WakeWord{{"okay_nabu", "Okay Nabu", []string{"en"}}, {"hey_jarvis", "Hey Jarvis", []string{"en"}}}, Active: []string{"hey_jarvis", "okay_nabu"}, Max: 2}),
+			"0a1a0a096f6b61795f6e61627512094f6b6179204e6162751a02656e0a1c0a0a6865795f6a6172766973120a486579204a61727669731a02656e120a6865795f6a617276697312096f6b61795f6e6162751802"},
 		{"VoiceAssistantConfigurationResponse empty", configResponse(VoiceConfig{}), ""},
 	} {
 		if got := hex.EncodeToString(c.got); got != c.want {
@@ -104,6 +106,42 @@ func TestVoiceConfiguration(t *testing.T) {
 	c.send(typeVoiceAssistantConfigReq, nil)
 	if f := c.expect(typeVoiceAssistantConfigResp); string(f[2].bytes) != "okay_nabu" {
 		t.Errorf("active wake words after setting two of max 1: %+v", f)
+	}
+}
+
+// TestVoiceSetWakeWords: the set configuration's bytes are aioesphomeapi's
+// for ["hey_jarvis", "okay_nabu"] and for none.
+func TestVoiceSetWakeWords(t *testing.T) {
+	s, addr, _ := startServer(t, testKey)
+	got := make(chan VoiceMessage, 4)
+	s.Voice = func(m VoiceMessage) { got <- m }
+	s.SetVoiceConfig(VoiceConfig{Available: []WakeWord{{"okay_nabu", "Okay Nabu", nil}, {"hey_jarvis", "Hey Jarvis", nil}}, Active: []string{"okay_nabu"}, Max: 2})
+	c := dial(t, addr)
+	if reason := c.handshake(testKey); reason != "" {
+		t.Fatal(reason)
+	}
+	c.hello()
+	both, _ := hex.DecodeString("0a0a6865795f6a61727669730a096f6b61795f6e616275")
+	for _, step := range []struct {
+		body []byte
+		want []string
+	}{{both, []string{"hey_jarvis", "okay_nabu"}}, {nil, nil}} {
+		c.send(typeVoiceAssistantSetConfig, step.body)
+		c.send(typeVoiceAssistantConfigReq, nil)
+		kind, body, err := c.tr.readMessage()
+		fields, _ := decode(body)
+		var active []string
+		for _, field := range fields {
+			if field.num == 2 {
+				active = append(active, string(field.bytes))
+			}
+		}
+		if err != nil || kind != typeVoiceAssistantConfigResp {
+			t.Fatalf("message %d, %v", kind, err)
+		}
+		if m := <-got; !reflect.DeepEqual(m, VoiceWakeWords{step.want}) || !reflect.DeepEqual(active, step.want) {
+			t.Errorf("set %q: message %+v, configuration %q", step.want, m, active)
+		}
 	}
 }
 
