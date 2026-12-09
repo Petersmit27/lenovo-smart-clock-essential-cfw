@@ -20,6 +20,7 @@ import (
 
 	"smart-clock-cfw/internal/buttons"
 	"smart-clock-cfw/internal/display"
+	"smart-clock-cfw/internal/esphome"
 	"smart-clock-cfw/internal/settings"
 	"smart-clock-cfw/internal/weather"
 	"smart-clock-cfw/internal/wifi"
@@ -64,6 +65,7 @@ type status struct {
 type request struct {
 	change        func(settings.Settings) (settings.Settings, []string)
 	nightLight    *bool
+	media         *esphome.MediaCommand
 	homeAssistant bool
 	startSetup    bool
 	setTime       time.Time
@@ -393,13 +395,14 @@ var settingCards = []card{
 		{Key: "brightness_offset", Label: "Brightness offset", Type: "number", Hint: "-9 to 9 steps"},
 		{Key: "display_off_below_lux", Label: "Display off below", Type: "decimal", Hint: "lux, 0 to 50; 0 keeps the display on"},
 	}},
-	{Title: "Alarm sound", Icon: "bell", Fields: []field{
-		{Key: "volume", Label: "Volume", Type: "number", Hint: "1 to 10"},
+	{Title: "Sound", Icon: "bell", Fields: []field{
+		{Key: "volume", Label: "Alarm volume", Type: "number", Hint: "1 to 10"},
+		{Key: "media_volume", Label: "Media volume", Type: "number", Hint: "1 to 10, for media and announcements from Home Assistant"},
 		{Key: "snooze_minutes", Label: "Snooze", Type: "number", Hint: "minutes, 1 to 60"},
 		{Key: "ring_timeout_minutes", Label: "Stop ringing after", Type: "number", Hint: "minutes, 1 to 120"},
 	}},
 	{Title: "Night light", Icon: "lamp", Fields: []field{
-		{Key: "night_light_level", Label: "Night light level", Type: "number", Hint: "1 to 255, for the play button"},
+		{Key: "night_light_level", Label: "Night light level", Type: "number", Hint: "1 to 255, for holding minus"},
 		{Key: "wake_light", Label: "Wake-up light", Type: "checkbox", Hint: "fade the night light in before each alarm"},
 		{Key: "wake_light_minutes", Label: "Wake-up light fade", Type: "number", Hint: "minutes, 1 to 120"},
 	}},

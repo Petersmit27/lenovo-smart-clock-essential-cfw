@@ -287,7 +287,7 @@ Not tried (?): a real mDNS client on the clock's network (a browser opening `lun
 The protocol was read on 2026-12-08 in three places:
 
 - aioesphomeapi 46.30.0, the client library of Home Assistant 2026.12.1: `_frame_helper/noise.py`, `_frame_helper/plain_text.py`, `connection.py`, `client.py`, and the message definitions in `api_pb2.py`;
-- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `entry_data.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `light.py`, `number.py`, `select.py`, `switch.py`, `time.py`;
+- Home Assistant 2026.12.1, `homeassistant/components/esphome/`: `config_flow.py`, `manager.py`, `entry_data.py`, `entity.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `light.py`, `number.py`, `select.py`, `switch.py`, `time.py`, and on 2026-12-09 `media_player.py` and `ffmpeg_proxy.py`;
 - ESPHome's `dev` branch of that day: `api_frame_helper_noise.cpp`, `api_frame_helper_plaintext.cpp`, `api_connection.cpp`, `api_server.cpp`, `api.proto`, `mdns_component.cpp` and `noise.h`.
 
 ### Framing
@@ -321,9 +321,9 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 | 5 | `DisconnectRequest` | `DisconnectResponse` (6), then closes |
 | 7 | `PingRequest` | `PingResponse` (8) |
 | 9 | `DeviceInfoRequest` | `DeviceInfoResponse` (10), below |
-| 11 | `ListEntitiesRequest` | one list message per [entity](#entities): `ListEntitiesBinarySensorResponse` (12), `...LightResponse` (15), `...SensorResponse` (16), `...SwitchResponse` (17), `...TextSensorResponse` (18), `...NumberResponse` (49), `...SelectResponse` (52), `...TimeResponse` (103) or `...EventResponse` (107); then `ListEntitiesDoneResponse` (19) |
-| 20 | `SubscribeStatesRequest` | a state message for each state it has, another one at every change: `BinarySensorStateResponse` (21), `LightStateResponse` (24), `SensorStateResponse` (25), `SwitchStateResponse` (26), `TextSensorStateResponse` (27), `NumberStateResponse` (50), `SelectStateResponse` (53) or `TimeStateResponse` (104); and an `EventResponse` (108) for each event from then on |
-| 32, 33, 51, 54, 105 | `LightCommandRequest`, `SwitchCommandRequest`, `NumberCommandRequest`, `SelectCommandRequest`, `TimeCommandRequest` | passes the command to the entity, only in a session encrypted with the key; see [Controls](#controls) |
+| 11 | `ListEntitiesRequest` | one list message per [entity](#entities): `ListEntitiesBinarySensorResponse` (12), `...LightResponse` (15), `...SensorResponse` (16), `...SwitchResponse` (17), `...TextSensorResponse` (18), `...NumberResponse` (49), `...SelectResponse` (52), `...MediaPlayerResponse` (63), `...TimeResponse` (103) or `...EventResponse` (107); then `ListEntitiesDoneResponse` (19) |
+| 20 | `SubscribeStatesRequest` | a state message for each state it has, another one at every change: `BinarySensorStateResponse` (21), `LightStateResponse` (24), `SensorStateResponse` (25), `SwitchStateResponse` (26), `TextSensorStateResponse` (27), `NumberStateResponse` (50), `SelectStateResponse` (53), `MediaPlayerStateResponse` (64) or `TimeStateResponse` (104); and an `EventResponse` (108) for each event from then on |
+| 32, 33, 51, 54, 65, 105 | `LightCommandRequest`, `SwitchCommandRequest`, `NumberCommandRequest`, `SelectCommandRequest`, `MediaPlayerCommandRequest`, `TimeCommandRequest` | passes the command to the entity, only in a session encrypted with the key; see [Controls](#controls) and [Media player](#media-player) |
 | 38 | `SubscribeHomeAssistantStatesRequest` | one `SubscribeHomeAssistantStateResponse` (39) per state the clock wants, only in a session encrypted with the key; see [Weather and alerts from Home Assistant](#weather-and-alerts-from-home-assistant) |
 | 40 | `HomeAssistantStateResponse` | kept when it is one of the states asked for, in a session that got them |
 | 124 | `NoiseEncryptionSetKeyRequest` | `NoiseEncryptionSetKeyResponse` (125), see [Pairing](#pairing) |
@@ -331,7 +331,7 @@ A handshake that fails gets a frame with `01` and the reason, then the connectio
 
 Before the hello only a ping or a disconnect is taken; anything else closes the connection.
 
-The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, below 1.6 lights use the old color fields, and below 1.10 the voice assistant features come from an old field. From 1.14 on the object id may be left out. From 1.15 on Home Assistant asks for `DeviceCapabilities` (149) after the device info and waits for the answer, which `clockd` does not give. So 1.10 covers the lights and the voice planned for the clock, and stays below 1.15.
+The API version is 1.10. In aioesphomeapi 46.30.0 and Home Assistant 2026.12.1, below 1.6 lights use the old color fields, and below 1.10 the voice assistant features come from an old field. From 1.14 on the object id may be left out. From 1.15 on Home Assistant asks for `DeviceCapabilities` (149) after the device info and waits for the answer, which `clockd` does not give. Below 1.11 the media player's features are made up from its `supports_pause` field; from 1.11 on they come from its `feature_flags` field (see [Media player](#media-player)). So 1.10 covers the lights, the media player and the voice planned for the clock, and stays below 1.15.
 
 `DeviceInfoResponse`:
 
@@ -389,7 +389,7 @@ What feeds them:
 
 | Object id | Type | Range, options | Category | Setting |
 |-----------|------|----------------|----------|---------|
-| `night_light` | light, color mode brightness (3) | brightness 0 to 1 | | on: the play button's state; brightness: `night_light_level` / 255 |
+| `night_light` | light, color mode brightness (3) | brightness 0 to 1 | | on: the state set by holding minus; brightness: `night_light_level` / 255 |
 | `brightness_offset` | number | -9 to 9, step 1 | config | `brightness_offset` |
 | `display_off_below_lux` | number, lx | 0 to 50, step 0.1 | config | `display_off_below_lux` |
 | `volume` | number | 1 to 10, step 1 | config | `volume` |
@@ -422,6 +422,18 @@ Limits for the controls, against a client that has the key and misbehaves:
 - commands are taken one at a time, at most every 50 ms over all sessions; the reader of the session waits, so a flood fills the socket buffers and delays the commands, Home Assistant's included, but not the main loop;
 - commands write the settings file at most once per 5 s, also under a steady flood. The file is about 1 KB. `/data` is UBIFS on 476 erase blocks of 248 KiB with 4 KiB pages; the highest erase count in `/sys/class/ubi/ubi8/max_ec` was 240 on 2026-12-08. How many erase cycles the NAND takes is not known (?), so the limit guards against an automation that loops, not against normal use;
 - out-of-range and non-finite values, unknown options and keys and long strings are refused before or in the main loop, as above. Messages stay below the 8 KiB limit of every session.
+
+### Media player
+
+The entity `media_player`, named `Media player`, is listed with `ListEntitiesMediaPlayerResponse` (63): `supports_pause` (field 8) set, and two `supported_formats` (field 9), both `flac`, 48000 Hz, 2 channels, `sample_bytes` 2, the first with purpose default (0) and the second with purpose announcement (1). Its state is `MediaPlayerStateResponse` (64): state idle (1), playing (2) or paused (3), `volume` as `media_volume` / 10, and `muted`. Read on 2026-12-09 in Home Assistant 2026.12.1 (`esphome/media_player.py`, `esphome/ffmpeg_proxy.py`) and aioesphomeapi 46.30.0 (`model.py`, `client.py`):
+
+- Below API 1.11, aioesphomeapi gives the player play media, browse media, stop, volume set, mute and announce, and pause and play when `supports_pause` is set (`feature_flags_compat`). That is everything the clock does, so it stays at 1.10. At 1.11 the field `feature_flags` (11) would be used instead; it would add turn on and off, volume step, enqueue, repeat and clear playlist, none of which the clock does. Measured: Home Assistant showed `supported_features` 1200653, which is pause, volume set, mute, play media, stop, play, browse media and announce.
+- Home Assistant maps the states idle, playing, paused, off and on, but has no state for announcing (`_STATES` in `media_player.py`), so the clock reports playing during an announcement, as ESPHome does.
+- For a URL, Home Assistant hands the clock a URL of its own ffmpeg proxy, `/api/esphome/ffmpeg_proxy/<device>/<random>.flac`, made absolute with Home Assistant's internal URL. It picks the first format with purpose default, or for an announcement the first with purpose announcement. The proxy needs no login and runs `ffmpeg -i <url> -f flac -ar 48000 -ac 2 -sample_fmt s16 ... pipe:`, and streams ffmpeg's output without a `Content-Length`. So a radio station is one endless FLAC stream, and a file one that ends. `extra: {bypass_proxy: true}` in `play_media` skips the proxy; Music Assistant does that and sends its own stream in the first listed format (read in Music Assistant 2.10.15, not tried).
+- `MediaPlayerCommandRequest` (65) carries `has_command`/`command` (3), `has_volume`/`volume` (5), `has_media_url`/`media_url` (7) and `has_announcement`/`announcement` (9). A URL with the announcement flag is an announcement; any other URL replaces the media, also with `command` enqueue (8), because the clock keeps no queue. Commands play (0), pause (1), stop (2), mute (3), unmute (4) and toggle (5) act on the player, volume up (6) and down (7) change `media_volume` by one; repeat, clear playlist and turn on or off do nothing. A volume becomes `round(volume × 10)`, held to 1 to 10, so 0 gives 1.
+- The volume goes to the main loop as a change of `media_volume`, like the other [controls](#controls), and is saved with the same 5 s rule. Mute and the other commands go to the main loop as a request for the player and are not saved. The URL is logged without its query, because Home Assistant signs media URLs with a token there.
+
+How the clock plays it is in [Media](#media).
 
 ### Weather and alerts from Home Assistant
 
@@ -567,7 +579,7 @@ The sensors and events were checked the same way on 2026-12-08, with a script in
 | mute | `off` with the switch as it is. A key-down of the switch (`KEY_POWER`, 116) injected with `sendevent`, then a key-up 3 s later: `on`, then `off`. Flipping the real switch was not tried |
 | Wi-Fi signal | -56, -61, -55, -59 dBm over 10 minutes; by hand, `/proc/net/wireless` and `wpa_cli signal_poll` both read -57 |
 | time synced | `on` |
-| a second client, paired with Home Assistant's key through aioesphomeapi, subscribed and then stopped with `SIGSTOP`; 40 play presses, 300 ms apart | all 40 handled in the clock's log at the usual pace (the night light on and off), all 40 events in Home Assistant, none dropped for the stopped client (they fit in the socket buffers); the stopped client's session ended when it was killed |
+| a second client, paired with Home Assistant's key through aioesphomeapi, subscribed and then stopped with `SIGSTOP`; 40 play presses, 300 ms apart | all 40 handled in the clock's log at the usual pace (the night light on and off, as play did then), all 40 events in Home Assistant, none dropped for the stopped client (they fit in the socket buffers); the stopped client's session ended when it was killed |
 | `clockd` restarted | the same 10 entities in Home Assistant's entity registry, none twice; the event entities kept the time of their last event; no new line in Home Assistant's log |
 | an alarm snoozed twice with taps, then the alarm button while snoozed (second check, same day) | `ringing`, `snoozed`, `ringing`, `snoozed`, then `press` for the alarm button and `dismissed` |
 | `clockd` stopped with `killall` 6 s into a ring; the start script started it again 4 s later | the entities went `unavailable`, then back; the `alarm` entity came back with its last event, `ringing`. The new `clockd` did not ring that alarm again, so no further `alarm` event came |
@@ -724,7 +736,7 @@ Codes:
 Guesses and the lock:
 
 - Wrong guesses are counted since the last login, in memory and in the file. At 5 the login locks: no code is shown, no guess is taken, and the page says to hold play. A right code sets the count to 0.
-- Play held for 2 s (`buttons.Long`, reported by the press detector while the key is still down, see [Button presses](#button-presses)) sets the count and the hourly budget to 0 and makes a fresh code, locked or not. A short press on play switches the night light as before; the long press no longer does. In set mode and while an alarm rings the long press goes where it went before (set mode ignores it, a ringing alarm takes only the alarm button), so the unlock needs the clock to be idle.
+- Play held for 2 s (`buttons.Long`, reported by the press detector while the key is still down, see [Button presses](#button-presses)) sets the count and the hourly budget to 0 and makes a fresh code, locked or not. A short press on play pauses and resumes media; the long press does not. In set mode and while an alarm rings the long press goes where it went before (set mode ignores it, a ringing alarm takes only the alarm button), so the unlock needs the clock to be idle.
 
 Sessions:
 
@@ -744,7 +756,7 @@ Verified on the clock with `-debug`, which logs every display write (the first f
 | `GET /login?next=/alarms` with `Sec-Fetch-Dest: document` | the form with the numeric field and `next` as a hidden field; `login: new code on the display`; the next display write `3f 3f 66 5b 00 00 / 00 7d 01 10 02 04`: `0042` on the digits, colon bits (byte 2 of the second chip) off, the temperature, °C and weekday icons as before |
 | three guesses of a wrong code | `Wrong code, 2 guesses left.`, `Wrong code, 1 guess left.`, `Wrong code three times, a new code is shown.`; the log counted 1 to 3 `since the last login`, the file had `"wrong_guesses": 3`, the display showed a new code |
 | two more wrong guesses | `Wrong code, 2 guesses left.`, then `Wrong code.` with the locked text; `login: locked after 5 wrong codes; hold play for 2 s to unlock`; the display went back to the time with the colon; the right code and a navigation both got the locked text |
-| play held 3 s with `sendevent` (key 139) | `press play long`, `buttons: play held for 2 s`, `login: new code on the display`, `login: play held for 2 s: unlocked, wrong codes and code budget cleared`; the file had 0 wrong codes; a new code on the display; the night light stayed at 0. A 200 ms press then switched the night light to 64 and a second one back to 0 |
+| play held 3 s with `sendevent` (key 139) | `press play long`, `buttons: play held for 2 s`, `login: new code on the display`, `login: play held for 2 s: unlocked, wrong codes and code budget cleared`; the file had 0 wrong codes; a new code on the display; the night light stayed at 0. A 200 ms press then switched the night light to 64 and a second one back to 0 (that build; a short press on play now pauses media) |
 | the right code with `next=/alarms` | 303 to `/alarms` with `Set-Cookie: session=<32 hex>; Path=/; Max-Age=604800; HttpOnly; SameSite=Strict`; `login: <address> logged in`; the display back to the time |
 | with the cookie | `/alarms`, `/settings`, `/update`, `/status.json` 200; `/login?next=/settings` 303 to `/settings`; the status page `Wrong codes: none since the last login` |
 | set mode (alarm held 2 s) while a code was live | the Login page said the clock is busy; after a short press on alarm (set mode left without saving) it showed the form again, with no new code made |
@@ -903,7 +915,7 @@ The display's own light changes the reading by at most one count (see [hardware.
 
 `clockd` drives the speaker through the ALSA kernel interface directly, without `libasound`: it opens `/dev/snd/pcmC0D2p` (`hw:AMLAUGESOUND,2`) and sets it up with ioctls, see [hardware.md](hardware.md#alsa-from-a-static-program) for the ioctl layouts. The stream is 2 channels, 48 kHz, `S32_LE`, with periods of 1024 frames (21 ms) and a buffer of 4096 frames (85 ms). Both channels carry the same samples.
 
-`internal/audio` plays one sound at a time: a mono clip with a gain, optionally looped and with a rising level at the start. A new sound replaces the one that is playing. On a write error to the device it closes the device, switches the amplifier off and drops the sound.
+`internal/audio` plays one sound at a time: a mono clip with a gain, optionally looped and with a rising level at the start. A new sound replaces the one that is playing. On a write error to the device it closes the device, switches the amplifier off and drops the sound. Next to the sound it plays one stream, the [media](#media).
 
 ### Amplifier
 
@@ -946,6 +958,48 @@ Only volumes 1 and 2 were played on the clock (the higher levels are uncomfortab
 The alarm sound is generated, with no sound files: a rising A major arpeggio (880, 1109 and 1319 Hz, a quarter of a second apart, each a bell-like note with a 250 ms decay), repeated every 2 seconds. The volume tone is the 1319 Hz note alone, 0.3 s long. An alarm's level rises from 30 dB below the set volume to the set volume over the first 30 s, evenly in decibels, and starts from the low level again after a snooze.
 
 Verified with the microphones at volume 2: the chime rose from below the noise floor to its full level (~-80 dBFS at the microphones, 2.5 s averages) in the first 30 s and then stayed level. With `ring_timeout_minutes` 1 it stopped 60 s after the alarm time. A tap 10 s into the ringing stopped the sound at once, the alarm rang again 60 s later with `snooze_minutes` 1, and the alarm button dismissed it.
+
+## Media
+
+Three parts play the [media player](#media-player)'s URLs:
+
+- `internal/media` fetches a URL with Go's HTTP client (redirects followed, at most 10) and decodes it with `github.com/mewkiz/flac` v1.0.14 (Unlicense), frame by frame from the response body. Anything but status 200, a body that does not start as FLAC, or a sample rate other than 48000 Hz ends the stream with an error. The channels of each frame are averaged into one, scaled to -1 to 1, and each frame is sent on as one slice; Home Assistant's ffmpeg writes frames of 4608 samples, 96 ms. The channel to the player holds 8 frames, so a stream holds at most the response's read buffer, one frame being decoded, 8 waiting and the player's 85 ms of ALSA buffer, whatever its length. When no data arrives for 10 s while the decoder waits for it, the fetch ends with `the stream stalled`; the time a full channel waits for the speaker does not count. A panic in the decoder is recovered and ends the stream with an error.
+- The player in `internal/audio` has a slot for one stream next to the sound. A sound always wins: while one plays, the stream is not read, and it goes on after the sound without closing the device. The device is opened for a stream only when its first samples have arrived, so a URL that never delivers leaves the amplifier off. When the stream runs dry, the player writes silence and keeps the amplifier on; when the stream ends, it drains the device, closes it and switches the amplifier off as after a sound, and only then reports the end. The stream has its own gain (`SetStreamGain`), 0 while muted. When opening the device or a write fails, the stream is dropped, unlike the alarm, which is tried again.
+- `cmd/clockd/media.go` belongs to the main loop: the URL, whether the person paused it, whether an alarm holds it, the announcement and mute. After every change the loop calls `update`, which compares the stream that should run with the one that runs, and cancels or starts a fetch. A pause cancels the fetch, which closes the connection; play starts a new request for the same URL. So a radio station resumes live and a file starts over; Home Assistant's proxy starts its ffmpeg again for a URL that is requested again. A fetch reports its end on a channel the main loop waits on; an end from a stream that was replaced in the meantime is ignored. The end of the media sets the player to idle; the end of an announcement resumes the media.
+
+The alarm never waits for the media. A ringing alarm calls `Play` as before, and the chime takes the speaker from the stream at the next period. The media code in the main loop only sends requests on the player's buffered channel and starts goroutines; the network and the decoder run in the fetch goroutine.
+
+Alarms: a ring with sound holds the media from its start until it is dismissed or times out, also through snoozes; then the media resumes from its URL. A media command during that time is taken, and its stream starts when the hold ends. A silent ring does not hold the media, because a silent alarm is meant for an automation that plays something else, perhaps on this player.
+
+`announce(url, done)` plays a URL over the media and calls `done` with whether it played to its end; the voice assistant is to use it for its replies. The play button and Home Assistant's pause end an announcement, with `done(false)`.
+
+### Verification
+
+The unit tests decode FLAC files written with the same library's encoder from an `httptest` server: a file to its end, a redirect, an endless stream cut by the caller, the player's `done`, a stall before and after the header, and the refusals (status 404, an MP3 body, 44.1 kHz, a cut file, an `ftp` URL). The player's tests run a stream against a fake device: a sound taking over a stream and the stream going on after it, a stream without samples leaving the device closed, an alarm during a stalled stream, a stream dropped when the device fails, and `Close` ending a stream; the random test of the player plays streams among its sounds. The main loop's tests use a fake fetch: the commands, an announcement over media, an alarm holding media until dismissal or time-out, the buttons, and a command from Home Assistant. The protobuf bytes of the media player's messages were compared with those aioesphomeapi 46.30.0 encodes and decodes for the same values.
+
+On the clock on 2026-12-09, against Home Assistant 2026.12.1 in a container on another computer. The clock could not open connections to that computer, so Home Assistant's port was forwarded to the clock's `127.0.0.1:8123` through an SSH tunnel (`ssh -R` to the clock's Dropbear) and Home Assistant's internal URL set to that address; the tunnel holds about 16 s of audio in its buffers. A shell loop on the clock read gpio-453, the number of files under `/dev/snd` that `clockd` held open, its CPU ticks and its `VmRSS` twice a second; `clockd -record` recorded the microphones. Media volume 3 or lower; the alarm at volume 3.
+
+| Check | Result |
+|-------|--------|
+| entities before and after the update, read from Home Assistant's entity registry | the same 32, plus `media_player.luna_media_player`; `supported_features` 1200653, state idle, volume 0.5 |
+| a 4 s 1 kHz WAV file through `media_player.play_media` | playing for about 4 s, then idle; `audio: amplifier on`, `media: idle`, `audio: amplifier off`; gpio-453 high and one file open only while it played; at the microphones -51.7 dBFS against a floor of -60 |
+| an internet radio station (MP3, 128 kbit/s): play, pause, play, volume 0.2, mute, unmute, volume 0.3, stop | Home Assistant's state after each: playing, paused, playing, volume 0.2, muted, unmuted, volume 0.3, idle. At the microphones about -49 dBFS playing, -52 at volume 0.2, -60 paused, muted or stopped. Paused and stopped: gpio-453 low, no file open |
+| the play button, short press, with the radio playing, then again | paused (gpio-453 low, no file open), then playing again live; Home Assistant followed. With no media: nothing, the night light stayed off |
+| plus and minus | with the radio playing: `media_volume` 2 to 3 and back, Home Assistant 0.2 and 0.3, no tone. Idle: the alarm volume one step and back, each with the tone |
+| minus held 2.6 s | the night light to `night_light_level`, held again to 0; with the radio playing the same, and the radio went on |
+| an announcement (the 4 s WAV, `announce: true`) over the radio | Home Assistant showed playing throughout. During the tone the 1 kHz component at the microphones was -49.2 dBFS and the whole band -51.7, as for the tone alone, so the radio was silent; the radio came back about 1 s after the tone |
+| an alarm 2 minutes ahead, set through Home Assistant, during the radio | `alarm 3: ringing` and `media: held for the alarm` in the alarm's second; the radio's level at the microphones fell from -50 to -59 dBFS within 0.2 s of the alarm time and the chime rose from there as usual; Home Assistant showed paused. Between the chime's notes the quietest 0.1 s of each 2 s was -60 to -64 dBFS, the floor, for the whole 45 s of ringing. Dismissed with the alarm button: `media: the alarm is over`, the radio back at the microphones 1.1 s later, Home Assistant playing. gpio-453 stayed high throughout |
+| Home Assistant's ffmpeg stopped (`SIGSTOP`) | `media: the stream stalled` and idle 26 s later (the tunnel's buffer, then the 10 s), amplifier off, gpio-453 low |
+| Home Assistant's ffmpeg killed | idle about 16 s later, once the buffered audio had played; no error in the log, because the proxy ended the response cleanly. Amplifier off, gpio-453 low |
+| `clockd` restarted while playing | `audio: amplifier off` at the exit; Home Assistant reconnected and showed idle |
+| 15 minutes of the radio, without `-debug` | Home Assistant playing throughout, gpio-453 high and one file open; at the microphones -52.8 dBFS median in 50 ms windows. The music has quiet passages down to the floor, so a gap in the sound could not be told from them; see the tone below. CPU 14.6 % of one core (126 s in 867 s: user 102 s, system 24 s), against about 2 % idle; `VmRSS` 16.4 to 16.9 MB from the second minute to the 16th, with no growth |
+| 15 minutes of a 1 kHz tone (a 920 s FLAC file at -3 dBFS, in Home Assistant's `www` folder), without `-debug` | at the microphones the 1 kHz component in each of 45449 windows of 20 ms over 909 s was between -32.7 and -32.5 dBFS, so not one window had a gap. CPU 10.3 % of one core over 792 s (user 58 s, system 24 s); `VmRSS` 16.5 to 16.9 MB, no growth. At the end of the file `media: idle` and `audio: amplifier off` in the same second, gpio-453 low and no file open |
+
+Decoding alone takes a small part of that CPU time: 35.5 s of the radio's FLAC from Home Assistant's proxy decoded in 2.7 s of CPU on the clock, 7.6 % of a core (a test program with the same library). The rest is the HTTP read, the player's mixing and the writes to the device (?, not profiled on the clock).
+
+`docker logs` of that Home Assistant had no error or warning caused by the media player; the only warning from the clock was one `Connection requires encryption` during the pairing.
+
+Not tried (?): Music Assistant, text to speech, a file from Home Assistant's media browser, a station that redirects, a stream that is not 48 kHz from `bypass_proxy`, an announcement during an alarm, and Wi-Fi dropping during playback.
 
 ## Microphones
 
@@ -1016,7 +1070,7 @@ The stock `lenovo_alarm` reads the Android properties `vendor.gsensor.tap.mintim
 Short and long presses are told apart in software, because the kernel only reports key down and key up (see [hardware.md](hardware.md#buttons-and-mute-switch)). Press lengths are measured from the time `clockd` reads each event, on the monotonic clock: the kernel's event timestamps follow the system time, which jumps when it is set.
 
 - A short press is reported when the key comes up within 2 s.
-- A long press is reported when the key has been held for 2 s, while it is still down (checked every half second), and the key gives nothing when it comes up. A key released after 2 s but before that check gives the long press on release. The alarm button's long press starts set mode, play's unlocks the [login](#login).
+- A long press is reported when the key has been held for 2 s, while it is still down (checked every half second), and the key gives nothing when it comes up. A key released after 2 s but before that check gives the long press on release. The alarm button's long press starts set mode, play's unlocks the [login](#login), minus's switches the night light, plus's is a step of the volume like a short press.
 - A key that is down together with another key gives neither.
 - Alarm and minus held together for 12 s are reported as the reset chord.
 
@@ -1202,12 +1256,14 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `cmd/clockd/login.go` | the web UI login: codes, guesses, the lock, sessions and their file |
 | `cmd/clockd/access.go` | the developer access switch: holding adbd's port, stopping and starting sshd |
 | `cmd/clockd/dns.go` | DNS: Google's servers switched off in the dhcpcd hook, Quad9 kept in `/etc/resolv.conf` |
+| `cmd/clockd/media.go` | the media player's state: pause, the alarm's hold, announcements, starting and stopping the stream |
 | `cmd/clockd/homeassistant.go` | Home Assistant: the key file, the pairing window, the entities and what feeds them, the commands of the controls, the Home Assistant page |
-| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls |
+| `internal/esphome` | the ESPHome native API server: framing, Noise, protobuf, messages, entities, controls, the media player entity |
+| `internal/media` | fetching a FLAC stream over HTTP and decoding it |
 | `internal/mdns` | the mDNS responder: the clock's name and services on the network |
 | `internal/display` | frames, digits, icons by name, temperature digits, brightness byte, serial ports |
 | `internal/buttons` | `gpio_keypad`: current key state (`EVIOCGKEY`), key down/up events, and short presses, long presses and the reset chord |
-| `internal/audio` | ALSA PCM and mixer controls through ioctls, sound player, amplifier handling, microphone capture, WAV writer |
+| `internal/audio` | ALSA PCM and mixer controls through ioctls, sound and stream player, amplifier handling, microphone capture, WAV writer |
 | `internal/leds` | the status LED patterns |
 | `internal/tap` | accelerometer events and the tap detector |
 | `internal/brightness` | light sensor and brightness curve |

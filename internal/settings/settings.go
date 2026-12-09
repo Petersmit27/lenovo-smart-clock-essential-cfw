@@ -25,6 +25,7 @@ type Settings struct {
 	BrightnessOffset   int       `json:"brightness_offset"`
 	DisplayOffBelowLux float64   `json:"display_off_below_lux"`
 	Volume             int       `json:"volume"`
+	MediaVolume        int       `json:"media_volume"`
 	SnoozeMinutes      int       `json:"snooze_minutes"`
 	RingTimeoutMinutes int       `json:"ring_timeout_minutes"`
 	NightLightLevel    int       `json:"night_light_level"`
@@ -59,6 +60,7 @@ func Defaults() Settings {
 		TimeFormat:         "24h",
 		DisplayOffBelowLux: 0.5,
 		Volume:             5,
+		MediaVolume:        5,
 		SnoozeMinutes:      9,
 		RingTimeoutMinutes: 15,
 		NightLightLevel:    64,
@@ -181,6 +183,9 @@ func parse(data []byte) (Settings, []string, error) {
 	}
 	if check(s.Volume < MinVolume || s.Volume > MaxVolume, "volume %d is outside %d to %d", s.Volume, MinVolume, MaxVolume) {
 		s.Volume = d.Volume
+	}
+	if check(s.MediaVolume < MinVolume || s.MediaVolume > MaxVolume, "media_volume %d is outside %d to %d", s.MediaVolume, MinVolume, MaxVolume) {
+		s.MediaVolume = d.MediaVolume
 	}
 	if check(s.SnoozeMinutes < 1 || s.SnoozeMinutes > 60, "snooze_minutes %d is outside 1 to 60", s.SnoozeMinutes) {
 		s.SnoozeMinutes = d.SnoozeMinutes

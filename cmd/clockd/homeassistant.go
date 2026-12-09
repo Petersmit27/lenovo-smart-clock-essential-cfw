@@ -59,6 +59,12 @@ var (
 	signalSensor = &esphome.Sensor{ID: "wifi_signal", Name: "Wi-Fi signal", Unit: "dBm", DeviceClass: "signal_strength", StateClass: esphome.StateClassMeasurement, Diagnostic: true}
 	entities     = []esphome.Entity{illuminance, muteSwitch, buttonEvents[buttons.Alarm], buttonEvents[buttons.Play],
 		buttonEvents[buttons.Plus], buttonEvents[buttons.Minus], tapEvent, alarmEvent, alarmRinging, ringingAlarm, timeSynced, signalSensor}
+	// Home Assistant converts all media to the first format of its purpose
+	// with ffmpeg; 48 kHz is the speaker's rate.
+	mediaFormats = []esphome.MediaFormat{
+		{Format: "flac", SampleRate: 48000, Channels: 2, SampleBytes: 2},
+		{Format: "flac", SampleRate: 48000, Channels: 2, SampleBytes: 2, Announcement: true},
+	}
 )
 
 // homeAssistant is the pairing with Home Assistant over the ESPHome API:
@@ -82,6 +88,7 @@ type homeAssistant struct {
 	cmdMu      sync.Mutex
 	lastCmd    time.Time
 	nightLight *esphome.Light
+	media      *esphome.MediaPlayer
 	numbers    []*esphome.Number
 	selects    []*esphome.Select
 	warning    *esphome.TextSensor
@@ -112,6 +119,7 @@ type homeAssistantFile struct {
 func loadHomeAssistant(path, addr string, device esphome.Device, slots int, apply func(request) []string) *homeAssistant {
 	h := &homeAssistant{path: path, addr: addr, device: device, apply: apply}
 	h.nightLight = &esphome.Light{ID: "night_light", Name: "Night light", Set: h.setNightLight}
+	h.media = &esphome.MediaPlayer{ID: "media_player", Name: "Media player", Formats: mediaFormats, Set: h.mediaCommand}
 	h.numbers = []*esphome.Number{
 		h.settingNumber("brightness_offset", "Brightness offset", "", settings.MinBrightnessOffset, settings.MaxBrightnessOffset, 1),
 		h.settingNumber("display_off_below_lux", "Display off below", "lx", 0, settings.MaxDisplayOffBelowLux, 0.1),
@@ -320,7 +328,7 @@ func (h *homeAssistant) entities() []esphome.Entity {
 	for _, s := range h.slots {
 		list = append(list, s.time, s.on, s.repeat, s.silent)
 	}
-	return list
+	return append(list, h.media)
 }
 
 // resize keeps the entities of the slots that stay, so that their pointers,
@@ -423,7 +431,37 @@ func (h *homeAssistant) settingSelect(key, name string, options []string) *espho
 	return s
 }
 
-// setNightLight is the play button's night light: on and off switch it,
+func (h *homeAssistant) setMedia(state esphome.MediaState, volume int, muted bool) {
+	h.server.SetMediaPlayer(h.media, state, float32(volume)/settings.MaxVolume, muted)
+}
+
+// mediaCommand passes a command to the media player; a volume goes to
+// media_volume, Home Assistant's 0 to 1 onto 1 to 10.
+func (h *homeAssistant) mediaCommand(m esphome.MediaCommand) {
+	r := request{media: &m}
+	what := "media player"
+	step := map[int]int{esphome.MediaVolumeUp: 1, esphome.MediaVolumeDown: -1}[m.Command]
+	switch {
+	case m.HasVolume:
+		volume := strconv.Itoa(min(max(int(math.Round(float64(m.Volume)*settings.MaxVolume)), settings.MinVolume), settings.MaxVolume))
+		r.change = changeSetting("media_volume", volume)
+		what += " volume " + volume
+	case m.HasCommand && step != 0:
+		r.change = func(s settings.Settings) (settings.Settings, []string) {
+			return settings.Apply(s, map[string]string{"media_volume": strconv.Itoa(min(max(s.MediaVolume+step, settings.MinVolume), settings.MaxVolume))})
+		}
+		what += " volume step"
+	}
+	if m.URL != "" {
+		what += " " + map[bool]string{true: "announce", false: "play"}[m.Announcement] + " " + redact(m.URL)
+	} else if m.HasCommand && step == 0 {
+		what += " " + map[int]string{esphome.MediaPlay: "play", esphome.MediaPause: "pause", esphome.MediaStop: "stop",
+			esphome.MediaMute: "mute", esphome.MediaUnmute: "unmute", esphome.MediaToggle: "toggle"}[m.Command]
+	}
+	h.command(what, r)
+}
+
+// setNightLight is the night light of holding minus: on and off switch it,
 // and the brightness is night_light_level.
 func (h *homeAssistant) setNightLight(on *bool, brightness *float32) {
 	var r request

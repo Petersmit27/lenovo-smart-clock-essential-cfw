@@ -33,14 +33,24 @@ func TestLit(t *testing.T) {
 
 type recorder []string
 
-func (r *recorder) Play(audio.Sound) { *r = append(*r, "play") }
-func (r *recorder) Stop()            { *r = append(*r, "stop") }
-func (r *recorder) Close()           {}
+func (r *recorder) Play(audio.Sound)      { *r = append(*r, "play") }
+func (r *recorder) Stop()                 { *r = append(*r, "stop") }
+func (r *recorder) Close()                {}
+func (r *recorder) StopStream()           { *r = append(*r, "stop stream") }
+func (r *recorder) SetStreamGain(float64) {}
+
+// PlayStream gives a stream that has played to its end at once.
+func (r *recorder) PlayStream(<-chan []float32) <-chan struct{} {
+	*r = append(*r, "stream")
+	done := make(chan struct{})
+	close(done)
+	return done
+}
 
 func TestSilentAlarm(t *testing.T) {
 	var events []string
 	var played recorder
-	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, player: &played,
+	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, player: &played, media: newMediaPlayer(&played),
 		alarmEvent: func(what string, _ int) { events = append(events, what) }}
 	c.s.Zone = time.UTC
 	c.s.Alarms[1] = settings.Alarm{Time: 7 * 60, Repeat: settings.Daily, Enabled: true, Silent: true}
@@ -75,7 +85,7 @@ func TestSilentAlarmKeepsSound(t *testing.T) {
 		{"silent second, same time", []settings.Alarm{{Time: 7 * 60, Enabled: true}, {Time: 7 * 60, Enabled: true, Silent: true}}, 0, []string{"play"}},
 	} {
 		var played recorder
-		c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, player: &played}
+		c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, player: &played, media: newMediaPlayer(&played)}
 		c.s.Zone = time.UTC
 		c.s.Alarms = tc.alarms
 		at := time.Date(2026, 12, 8, 7, 0, 0, 0, time.UTC)

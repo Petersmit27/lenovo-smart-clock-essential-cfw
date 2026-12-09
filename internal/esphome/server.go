@@ -411,7 +411,7 @@ func (c *conn) handle(kind uint16, body []byte) bool {
 		return c.subscribe()
 	case typeHomeAssistantState:
 		return c.homeAssistantState(body)
-	case typeLightCommand, typeSwitchCommand, typeNumberCommand, typeSelectCommand, typeTimeCommand:
+	case typeLightCommand, typeSwitchCommand, typeNumberCommand, typeSelectCommand, typeTimeCommand, typeMediaPlayerCommand:
 		return c.command(kind, body)
 	}
 	c.s.debugf("esphome: message type %d from %s ignored", kind, c.name)

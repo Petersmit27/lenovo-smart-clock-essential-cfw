@@ -132,6 +132,13 @@ func TestAmplifierHighWheneverWritten(t *testing.T) {
 		{"longer than the late job", func(p *Player) { p.Play(soundOf(250, false)) }},
 		{"loop", func(p *Player) { p.Play(soundOf(3, true)) }},
 		{"stop", func(p *Player) { p.Stop() }},
+		{"stream", func(p *Player) {
+			samples := make(chan []float32, 1)
+			samples <- make([]float32, 40*periodFrames)
+			close(samples)
+			p.PlayStream(samples)
+		}},
+		{"stop stream", func(p *Player) { p.StopStream() }},
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for run := range 5 {
@@ -145,6 +152,7 @@ func TestAmplifierHighWheneverWritten(t *testing.T) {
 			time.Sleep(time.Duration(rng.IntN(150)) * time.Millisecond)
 		}
 		p.Stop()
+		p.StopStream()
 		d.idleAndLow(t, testLateJob, fmt.Sprintf("run %d %v", run, seq))
 		p.Close()
 	}

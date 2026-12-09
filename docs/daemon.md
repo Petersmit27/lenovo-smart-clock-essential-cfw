@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its sensors, buttons and alarms. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
+`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its sensors, buttons and alarms, and can play media and announcements on it. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
 Installed, it starts at boot in place of Lenovo's updater. It can also run by hand over adb without being installed; a reboot then brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
 
@@ -101,10 +101,11 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `time_server` | string | `""` | host name or address of an NTP server. Empty uses the server from DHCP if there is one, otherwise `pool.ntp.org` |
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
 | `display_off_below_lux` | number | `0.5` | turns the display off below this light level in lux, 0 to 50; 0 never does |
-| `volume` | integer | `5` | alarm and button sound volume, 1 to 10, see [Volume](daemon-internals.md#volume) |
+| `volume` | integer | `5` | alarm volume, also of the tone for + and -, 1 to 10, see [Volume](daemon-internals.md#volume) |
+| `media_volume` | integer | `5` | volume of the [media player](#media-player), 1 to 10, on the same scale as `volume` |
 | `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
 | `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
-| `night_light_level` | integer | `64` | night light brightness when switched on with the play button, 1 to 255 |
+| `night_light_level` | integer | `64` | night light brightness when switched on by holding minus, 1 to 255 |
 | `wake_light` | boolean | `false` | fade the night light in before each alarm |
 | `wake_light_minutes` | integer | `15` | how long the wake-up light fades in, 1 to 120 |
 | `alarms` | list | 3 slots, `07:00`, `once`, off | the alarm slots, see [Alarms](#alarms) |
@@ -126,7 +127,7 @@ adb pull /data/cfw/settings.json
 adb push settings.json /data/cfw/settings.json
 ```
 
-`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, the volume changes, an alarm rings (`last_alarm`), `location` is resolved (the `location_` keys), or [Home Assistant](#home-assistant) changes a setting or an alarm. A change from Home Assistant is saved at once, like one from the web UI. Only when Home Assistant changes something again within 5 seconds of its last save does the clock wait: it saves 5 seconds after that save, together with whatever came in between. A power cut in those seconds loses those changes.
+`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, a volume changes, an alarm rings (`last_alarm`), `location` is resolved (the `location_` keys), or [Home Assistant](#home-assistant) changes a setting or an alarm. A change from Home Assistant is saved at once, like one from the web UI. Only when Home Assistant changes something again within 5 seconds of its last save does the clock wait: it saves 5 seconds after that save, together with whatever came in between. A power cut in those seconds loses those changes.
 
 The time zone is `time_zone` when set, otherwise the location's (`location_time_zone`), otherwise the system zone: what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). Any IANA zone name works.
 
@@ -154,7 +155,7 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 |------|----------|
 | Clock | `time_format`, `time_zone`, `time_server` |
 | Display | `brightness_offset`, `display_off_below_lux` |
-| Alarm sound | `volume`, `snooze_minutes`, `ring_timeout_minutes` |
+| Sound | `volume`, `media_volume`, `snooze_minutes`, `ring_timeout_minutes` |
 | Night light | `night_light_level`, `wake_light`, `wake_light_minutes` |
 | Weather | `location`, `temperature_unit`, `weather_alerts` |
 | Network | `device_name`, see [The clock's name](#the-clocks-name) |
@@ -203,7 +204,7 @@ Opening `luna.local` from a phone or a computer on the same network was not trie
 The pages need a login, which proves that the person at the browser can see the clock. Opening a page in a browser without one leads to the Login page. The clock then shows a 4-digit code on its time digits alone, at full brightness, with every icon off, and the night light breathes to draw attention to it. The code stays on the display while the page is open and goes away about 3 seconds after the page is closed, or at once when the clock is tapped; a page without JavaScript keeps it for a minute. A code that was typed still works for 5 minutes after it was shown. Entering the code logs the browser in for 7 days from its last visit. There is no password to remember or to store. A Logout button at the right end of the navigation ends the login. The page after it has a Show code button, so logging out does not put a code on the display.
 
 - The code is good for 5 minutes and 3 tries, and the page says how many tries are left. After 3 wrong tries, or after 5 minutes, the page shows a new one. At most 10 codes are shown per hour; beyond that the page says to wait, or to hold play.
-- After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code. That works whether the login is locked or not, so the person at the clock is never shut out. A short press on play still switches the night light. A correct code clears the count as well, and the status page shows it under Wrong codes.
+- After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code. That works whether the login is locked or not, so the person at the clock is never shut out. A short press on play still pauses and resumes media. A correct code clears the count as well, and the status page shows it under Wrong codes.
 - No code is shown while the digits are in use at the clock, in [set mode](#set-mode) or during the reset countdown; the page then says the clock is busy. The code shows at full brightness, also when the display is off because of `display_off_below_lux`.
 - Only a page load by a browser shows a code at once. Any other request, such as `curl` or a network scanner, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes. The limit of 10 codes per hour bounds that.
 - Logins survive a restart and an update: they are kept in `/data/cfw/sessions.json`, with the count of wrong codes. A [reset](#reset-and-setup-hotspot) logs every browser out.
@@ -246,12 +247,15 @@ The display turns off below 0.5 lux by default. Set `display_off_below_lux` to 0
 |--------|--------|
 | alarm, short press | switches the button alarm (slot 1) on or off; its time is shown for 3 s, with the alarm icon showing the new state |
 | alarm, long press (2 s) | [set mode](#set-mode) for the button alarm |
-| +, - | volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
-| play, short press | night light on (at `night_light_level`) or off |
-| play, long press (2 s) | unlocks the web UI [login](#login) and shows a fresh code; the night light does not change |
+| +, - | alarm volume up or down by one; the level is shown for 3 s and a short tone plays at that level. While media plays or is paused: the [media volume](#media-player), shown for 3 s, without the tone |
+| minus, long press (2 s) | night light on (at `night_light_level`) or off |
+| play, short press | pauses or resumes the [media player](#media-player); nothing while no media plays |
+| play, long press (2 s) | unlocks the web UI [login](#login) and shows a fresh code |
 | alarm and minus, held 12 s | [reset](#reset-and-setup-hotspot); the digits count down from 12 while both are held, and releasing either one before 0 cancels it |
 
 The volume tone comes from the speaker about 0.1 s after the press (see [Amplifier](daemon-internals.md#amplifier)).
+
+The night light and the reset share the minus button. Pressing alarm and minus within 2 s of each other leaves the night light as it is. Minus held alone for 2 s switches the night light first, and pressing alarm after that still starts the reset countdown (?, read in the code, not tried on the clock).
 
 ### Set mode
 
@@ -310,6 +314,7 @@ The alarm sound is a chime generated by `clockd` itself: a rising three-note arp
 - Ringing stops by itself after `ring_timeout_minutes`, counted from the start of each ringing (so also after a snooze).
 - A snooze is not kept across a restart of `clockd`.
 - A silent alarm plays no sound at all, also after a snooze. Whether an alarm is silent is fixed when it starts to ring: changing `silent` while it rings or is snoozed takes effect at its next ring.
+- An alarm with sound pauses the [media player](#media-player) when it starts to ring. The media stays paused through snoozes and resumes when the alarm is dismissed or stops by itself. A silent alarm leaves the media playing.
 - When an alarm comes due while another one rings or is snoozed, the new one takes over. It plays the chime if either of the two has sound. Of two alarms set to the same minute, only one rings, and one with sound goes first.
 
 ## Weather
@@ -326,8 +331,8 @@ With a weather entity or an alert entity set, [Home Assistant](#weather-from-hom
 
 ## Night light
 
-- The play button switches it between off and `night_light_level`.
-- Wake-up light: with `wake_light` on, the light fades in over `wake_light_minutes` before each enabled alarm, up to full brightness. It stays at full brightness while the alarm rings or is snoozed, and goes back to the play button's state when the alarm is dismissed or stops by itself.
+- Holding minus for 2 seconds switches it between off and `night_light_level`. Earlier versions of `clockd` used a short press on play.
+- Wake-up light: with `wake_light` on, the light fades in over `wake_light_minutes` before each enabled alarm, up to full brightness. It stays at full brightness while the alarm rings or is snoozed, and goes back to the state set with minus when the alarm is dismissed or stops by itself.
 - When both apply, the brighter one wins.
 - While a [login](#login) code shows, the light breathes, from off to full brightness and back every 3 seconds, and goes back to the state above when the code goes.
 
@@ -343,7 +348,7 @@ To pair:
 
 If the clock does not show up as discovered, add it by hand within the 5 minutes: Add integration, ESPHome, and enter the clock's address as the host, with port 6053. Its name, `luna.local`, should work there as well (?).
 
-In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has these sensors and events:
+In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has a [media player](#media-player) and these sensors and events:
 
 | Entity | Type | What it shows |
 |--------|------|---------------|
@@ -368,7 +373,7 @@ The device also has these controls:
 
 | Entity | Type | What it does |
 |--------|------|--------------|
-| Night light | light with brightness | switches the night light on and off, as the play button does. The brightness is `night_light_level` and is saved |
+| Night light | light with brightness | switches the night light on and off, as holding minus does. The brightness is `night_light_level` and is saved |
 | Brightness offset | number, -9 to 9, configuration | `brightness_offset` |
 | Display off below | number, 0 to 50 lux in steps of 0.1, configuration | `display_off_below_lux` |
 | Volume | number, 1 to 10, configuration | `volume` |
@@ -384,11 +389,26 @@ Home Assistant lists the configuration entities in their own section of the devi
 
 - Each control changes the same setting as the web UI, with the same rules. A value the clock does not take, such as a volume of 2.5, changes nothing, and Home Assistant keeps showing the clock's value. The clock's log says why.
 - A setting changed anywhere else, in the web UI, with the buttons or in the settings file, shows in Home Assistant within a second.
-- The night light entity shows the play button's state, not the light itself. The [wake-up light](#night-light) and the breathing during a login code work as before, and the light shows the brighter of them, so the entity can be off while the light is on.
+- The night light entity shows the state set with minus, not the light itself. The [wake-up light](#night-light) and the breathing during a login code work as before, and the light shows the brighter of them, so the entity can be off while the light is on.
 - Alarm 1 is the button alarm: the alarm button switches it on and off, and [set mode](#set-mode) sets it. Set mode also switches its silent switch off, because an alarm set at the clock should be heard; the alarm button leaves it as it is.
 - An alarm set to `once` switches itself off when it rings, and its switch goes off in Home Assistant.
 - `custom` means a set of weekdays that is none of the other rules, such as `mon,wed,fri`. Such sets are made on the alarms page of the web UI. Choosing `custom` in Home Assistant changes nothing.
 - There is one set of alarm entities per alarm slot. When the number of slots changes in the web UI, Home Assistant reconnects to the clock and lists the entities again. For about 5 seconds every entity of the clock shows as unavailable. The entities of a removed slot are removed from Home Assistant, and automations that use them stop working. Adding the slot again brings them back under the same names.
+
+### Media player
+
+The Media player entity plays audio that Home Assistant sends: a file from Home Assistant's media browser, a URL given to the `media_player.play_media` action, such as an internet radio station, and announcements (`announce: true`). Home Assistant converts all of it to FLAC at 48 kHz with its own ffmpeg before the clock gets it, so whatever that ffmpeg reads works. The clock itself plays only FLAC at 48 kHz.
+
+- Play, pause, stop, volume and mute work from Home Assistant, and the player shows playing, paused or idle. An announcement shows as playing.
+- The volume is `media_volume`, 1 to 10, separate from the alarm volume. Home Assistant shows it as 10 % to 100 %, and a volume set there is rounded to the nearest step; 0 gives 1. Mute is not saved: a restart of `clockd` unmutes.
+- Pause stops the stream. Play starts it again from the beginning: a radio station resumes live, a file starts over.
+- An announcement pauses the media and the media resumes after it, after a gap of about a second.
+- When the stream ends or breaks off, the player goes idle once the audio it got has played. A stream that stops sending plays silence for 10 seconds first. The clock does not try again.
+- The play button pauses and resumes; + and - change `media_volume` while media plays or is paused. See [Buttons](#buttons).
+- An alarm with sound pauses the media while it rings and while it is snoozed, and the media resumes when the alarm is dismissed or stops by itself. Media sent in that time waits for the alarm. A silent alarm does not pause it. See [Ringing](#ringing).
+- A restart of `clockd` stops the media; Home Assistant then shows the player as idle.
+
+Music Assistant should be able to use the clock as a player (?): it reads the format the clock lists from Home Assistant and sends one endless FLAC stream to it. That was read in Music Assistant's source, not tried.
 
 ### Weather from Home Assistant
 
@@ -434,7 +454,7 @@ Once paired, the clock talks to Home Assistant only encrypted, with that key. Wh
 
 Only Home Assistant, with the key it set when pairing, can change settings and alarms, and supply the weather and warnings. During the 5 minutes of pairing, any device on the network can connect and read the clock's states, such as the alarm times, but it cannot change them.
 
-Not tried (?): discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
+Not tried (?): Music Assistant, text to speech as an announcement, discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
 
 ## Stock services
 

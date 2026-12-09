@@ -26,8 +26,10 @@ const (
 )
 
 // The API version the clock claims: 1.6 gives lights with color modes and
-// 1.10 the voice assistant feature flags; from 1.15 on Home Assistant asks
-// for DeviceCapabilities, which the clock does not answer.
+// 1.10 the voice assistant feature flags. Below 1.11 Home Assistant gives the
+// media player its features from supports_pause instead of feature flags.
+// From 1.15 on Home Assistant asks for DeviceCapabilities, which the clock
+// does not answer.
 const (
 	apiMajor = 1
 	apiMinor = 10

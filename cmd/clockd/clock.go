@@ -27,7 +27,7 @@ const (
 )
 
 // alarmClock is the behaviour on top of the hardware: alarms, ringing, the
-// buttons, the volume and the night light.
+// buttons, the volumes, the media player and the night light.
 type alarmClock struct {
 	s          settings.Settings
 	save       func() error
@@ -36,6 +36,7 @@ type alarmClock struct {
 	dismiss    func()
 	alarmEvent func(what string, slot int)
 	player     player
+	media      *mediaPlayer
 	chime      []float32
 	beep       []float32
 
@@ -123,7 +124,10 @@ func (c *alarmClock) startRinging(slot int, at, now time.Time) {
 	c.event("ringing")
 }
 
+// playAlarm holds the media for an alarm with sound. A silent alarm leaves
+// it playing, as it is meant for an automation that plays something else.
 func (c *alarmClock) playAlarm() {
+	c.media.hold(!c.ring.silent)
 	if c.ring.silent {
 		c.player.Stop()
 		return
@@ -147,6 +151,7 @@ func (c *alarmClock) ringingSlot() int {
 
 func (c *alarmClock) stopRinging() {
 	c.player.Stop()
+	c.media.hold(false)
 	c.ring = nil
 }
 
@@ -194,21 +199,32 @@ func (c *alarmClock) press(p buttons.Press, now time.Time) {
 		log.Printf("alarm 1: %s", describe(*a))
 		c.show(clockFrame(clockText(a.Time.Hour(), a.Time.Minute(), c.hour12()), a.Time.Hour(), c.hour12()), now)
 		c.message.SetIcon("alarm", a.Enabled)
+	case p.Key == buttons.Minus && p.Kind == buttons.Long:
+		c.lightOn = !c.lightOn
+		log.Printf("night light %s", onOff(c.lightOn))
+	case (p.Key == buttons.Plus || p.Key == buttons.Minus) && c.media.active():
+		c.s.MediaVolume = min(max(c.s.MediaVolume+plusMinus(p.Key), settings.MinVolume), settings.MaxVolume)
+		c.save()
+		log.Printf("media volume %d", c.s.MediaVolume)
+		c.showVolume(c.s.MediaVolume, now)
 	case p.Key == buttons.Plus || p.Key == buttons.Minus:
 		c.s.Volume = min(max(c.s.Volume+plusMinus(p.Key), settings.MinVolume), settings.MaxVolume)
 		c.save()
 		log.Printf("volume %d", c.s.Volume)
-		var f display.Frame
-		f.SetTime(fmt.Sprintf("%4d", c.s.Volume))
-		c.show(f, now)
+		c.showVolume(c.s.Volume, now)
 		c.player.Play(audio.Sound{Clip: c.beep, Gain: volumeGain(c.s.Volume)})
 	case p.Key == buttons.Play && p.Kind == buttons.Long:
 		log.Printf("buttons: play held for 2 s")
 		c.unlock(now)
 	case p.Key == buttons.Play:
-		c.lightOn = !c.lightOn
-		log.Printf("night light %s", onOff(c.lightOn))
+		c.media.toggle()
 	}
+}
+
+func (c *alarmClock) showVolume(volume int, now time.Time) {
+	var f display.Frame
+	f.SetTime(fmt.Sprintf("%4d", volume))
+	c.show(f, now)
 }
 
 // change applies a change from the web UI or Home Assistant, checked by
@@ -226,6 +242,9 @@ func (c *alarmClock) change(r request, now time.Time) []string {
 	c.s = s
 	if r.nightLight != nil {
 		c.lightOn = *r.nightLight
+	}
+	if r.media != nil {
+		c.media.command(*r.media)
 	}
 	switch {
 	case r.change == nil:
@@ -296,7 +315,7 @@ func (c *alarmClock) frame(now time.Time, valid, muted bool) display.Frame {
 }
 
 // updateNightLight writes the night light when its level changes: the level
-// set with the play button, or the wake-up light before and while an alarm
+// set by holding minus, or the wake-up light before and while an alarm
 // rings, whichever is brighter.
 func (c *alarmClock) updateNightLight(now time.Time, valid, code bool) {
 	if code && c.pulseStop == nil {

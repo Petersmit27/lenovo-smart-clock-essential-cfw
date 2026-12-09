@@ -35,8 +35,8 @@ func TestParse(t *testing.T) {
 	}
 
 	s, problems, _ = parse([]byte(`{"time_format": "13h", "time_zone": "Mars/Base", "brightness_offset": 12, "display_off_below_lux": -1,
-		"volume": 0, "snooze_minutes": 0, "ring_timeout_minutes": 0, "night_light_level": 256, "wake_light_minutes": 0, "alarms": []}`))
-	if len(problems) != 10 || !reflect.DeepEqual(s, Defaults()) {
+		"volume": 0, "media_volume": 11, "snooze_minutes": 0, "ring_timeout_minutes": 0, "night_light_level": 256, "wake_light_minutes": 0, "alarms": []}`))
+	if len(problems) != 11 || !reflect.DeepEqual(s, Defaults()) {
 		t.Errorf("%+v %v", s, problems)
 	}
 
@@ -101,6 +101,7 @@ func TestApply(t *testing.T) {
 
 	for want, values := range map[string]map[string]string{
 		"volume 11 is outside 1 to 10":                                               {"volume": "11"},
+		"media_volume 0 is outside 1 to 10":                                          {"media_volume": "0"},
 		`volume "loud" is not a number`:                                              {"volume": "loud"},
 		"volume must be a whole number":                                              {"volume": "2.5"},
 		"time_zone: unknown time zone Europe/Amsterdan":                              {"time_zone": "Europe/Amsterdan"},

@@ -297,7 +297,8 @@ func TestSignalRate(t *testing.T) {
 
 func TestAlarmEvents(t *testing.T) {
 	var events []string
-	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, dismiss: func() {}, player: audio.Start(),
+	speaker := audio.Start()
+	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, dismiss: func() {}, player: speaker, media: newMediaPlayer(speaker),
 		alarmEvent: func(what string, slot int) {
 			if what == "ringing" && slot != 2 {
 				t.Errorf("ringing came with alarm %d, want 2", slot)
@@ -347,7 +348,7 @@ func TestControls(t *testing.T) {
 	ui := &webUI{requests: make(chan request)}
 	h.apply = ui.apply
 	writes := 0
-	c := &alarmClock{s: settings.Defaults(), save: func() error { writes++; return nil }}
+	c := &alarmClock{s: settings.Defaults(), save: func() error { writes++; return nil }, media: newMediaPlayer(&recorder{})}
 	now := time.Now()
 	h.setControls(c.s, false, "none")
 	loop := make(chan struct{})
@@ -460,7 +461,7 @@ func TestControls(t *testing.T) {
 	if got := read(); got.kind != 5 {
 		t.Errorf("a slot fewer: message %d, want a disconnect request", got.kind)
 	}
-	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*4 {
+	if ids := len(h.entities()); ids != len(entities)+1+3+3+1+2*4+1 {
 		t.Errorf("%d entities", ids)
 	}
 	h.resize(3)
@@ -483,7 +484,7 @@ func TestRepeatOption(t *testing.T) {
 
 func TestControlsFollowTheButtons(t *testing.T) {
 	h, _, addr := newTestHomeAssistant(t)
-	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }}
+	c := &alarmClock{s: settings.Defaults(), save: func() error { return nil }, media: newMediaPlayer(&recorder{})}
 	h.setControls(c.s, c.lightOn, "none")
 	read := plainClient(t, h, addr)
 	now := time.Now()
@@ -492,7 +493,7 @@ func TestControlsFollowTheButtons(t *testing.T) {
 		want  apiMessage
 	}{
 		{buttons.Press{Key: buttons.Alarm}, apiMessage{26, entityKey("alarm_1") + "\x10\x01"}},
-		{buttons.Press{Key: buttons.Play}, apiMessage{24, floatBody("night_light", 64.0/255)[:5] + "\x10\x01\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"}},
+		{buttons.Press{Key: buttons.Minus, Kind: buttons.Long}, apiMessage{24, floatBody("night_light", 64.0/255)[:5] + "\x10\x01\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"}},
 		{buttons.Press{Key: buttons.Alarm}, apiMessage{26, entityKey("alarm_1")}},
 	} {
 		c.press(step.press, now)

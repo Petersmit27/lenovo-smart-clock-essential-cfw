@@ -86,6 +86,7 @@ func main() {
 	lights := leds.Start(leds.WriteFile)
 	speaker := audio.Start()
 	c.player = speaker
+	c.media = newMediaPlayer(speaker)
 	go keepCastStopped(lights, speaker)
 	go keepFallbackDNS()
 
@@ -286,6 +287,8 @@ func main() {
 		}
 		c.resetLeft, _ = presses.ResetLeft(now)
 		c.tick(now, valid)
+		c.media.update(c.s.MediaVolume)
+		ha.setMedia(c.media.state(), c.s.MediaVolume, c.media.muted)
 		if in := (weatherInput{c.s.Location, c.s.Place, c.s.AlertsOn(), valid, c.haWeather.active(now), c.haAlerts.active(now)}); in != sentInput {
 			logSources(in, sentInput, c.s)
 			if in.location != sentInput.location {
@@ -337,6 +340,8 @@ func main() {
 			c.wakeUntil = t.Add(wakeTime)
 			ha.tap()
 			c.tap(t)
+		case e := <-c.media.ended:
+			c.media.end(e)
 		case r := <-weatherResults:
 			c.weatherResult(r)
 		case <-setupDone:
@@ -348,7 +353,7 @@ func main() {
 			trusted, justSynced, lastSync = true, true, time.Now()
 		case r := <-ui.requests:
 			var problems []string
-			if r.change != nil || r.nightLight != nil {
+			if r.change != nil || r.nightLight != nil || r.media != nil {
 				server := c.s.TimeServer
 				problems = c.change(r, time.Now())
 				if c.s.TimeServer != server {
@@ -422,8 +427,8 @@ func loadSettings(previous settings.Settings) settings.Settings {
 func logSettings(s settings.Settings) {
 	log.Printf("settings: time_format %s, time_zone %q (%s), time_server %q, brightness_offset %d, display_off_below_lux %g",
 		s.TimeFormat, s.TimeZone, s.Zone, s.TimeServer, s.BrightnessOffset, s.DisplayOffBelowLux)
-	log.Printf("settings: volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
-		s.Volume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
+	log.Printf("settings: volume %d, media_volume %d, snooze_minutes %d, ring_timeout_minutes %d, night_light_level %d, wake_light %t, wake_light_minutes %d",
+		s.Volume, s.MediaVolume, s.SnoozeMinutes, s.RingTimeoutMinutes, s.NightLightLevel, s.WakeLight, s.WakeLightMinutes)
 	log.Printf("settings: location %q (%s), temperature_unit %s, weather_alerts %s, developer_access %t, device_name %s, weather_entity %q, alert_entity %q",
 		s.Location, s.Place.Name, s.TemperatureUnit, s.WeatherAlerts, s.DeveloperAccess, s.DeviceName, s.WeatherEntity, s.AlertEntity)
 	for i, a := range s.Alarms {
