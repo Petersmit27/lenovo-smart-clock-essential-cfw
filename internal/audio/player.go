@@ -21,6 +21,8 @@ const (
 	lateJob = 3500 * time.Millisecond
 )
 
+var retryEvery = time.Second
+
 // Sound is a mono clip at Rate, samples from -1 to 1, played on both channels.
 type Sound struct {
 	Clip []float32
@@ -166,7 +168,7 @@ func (p *Player) run() {
 				dev = nil
 				log.Printf("audio: %v", err)
 				switchOff()
-				current = nil
+				current = retry(current)
 				continue
 			}
 			lead = leadPeriods
@@ -182,13 +184,23 @@ func (p *Player) run() {
 		if err := dev.write(buf); err != nil {
 			log.Printf("audio: write: %v", err)
 			closeDevice()
-			current = nil
+			current = retry(current)
 			continue
 		}
 		if current == nil {
 			dev.drain()
 		}
 	}
+}
+
+// retry keeps a looped sound, the alarm, after a failure and waits before
+// the next try; any other sound is dropped.
+func retry(current *playing) *playing {
+	if current == nil || !current.Loop {
+		return nil
+	}
+	time.Sleep(retryEvery)
+	return current
 }
 
 // switchOn writes "Dummy Power" on twice: the first write only starts the

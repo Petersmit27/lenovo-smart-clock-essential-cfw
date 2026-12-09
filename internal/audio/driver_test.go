@@ -183,10 +183,39 @@ func TestFailuresLeaveAmplifierOff(t *testing.T) {
 	} {
 		d := tc.d
 		p := start(d.amplifier, d.openDevice, testLateJob)
-		p.Play(soundOf(3, true))
+		p.Play(soundOf(3, false))
 		d.idleAndLow(t, testLateJob, tc.name)
 		p.Play(soundOf(1, false))
 		d.idleAndLow(t, testLateJob, tc.name+", next sound")
+		p.Close()
+	}
+}
+
+func TestLoopedSoundSurvivesFailures(t *testing.T) {
+	old := retryEvery
+	retryEvery = 10 * time.Millisecond
+	t.Cleanup(func() { retryEvery = old })
+	for _, tc := range []struct {
+		name string
+		d    *fakeDriver
+	}{
+		{"first on fails", &fakeDriver{jobDelay: testJobDelay, failOnAt: 1}},
+		{"second on fails", &fakeDriver{jobDelay: testJobDelay, failOnAt: 2}},
+		{"open fails", &fakeDriver{jobDelay: testJobDelay, failOpen: 1}},
+		{"write fails", &fakeDriver{jobDelay: testJobDelay, failWrite: 1}},
+	} {
+		d := tc.d
+		p := start(d.amplifier, d.openDevice, testLateJob)
+		p.Play(soundOf(3, true))
+		time.Sleep(200 * time.Millisecond)
+		d.mu.Lock()
+		sounding := d.gpio && d.open
+		d.mu.Unlock()
+		if !sounding {
+			t.Errorf("%s: the looped sound did not come back", tc.name)
+		}
+		p.Stop()
+		d.idleAndLow(t, testLateJob, tc.name+", stopped")
 		p.Close()
 	}
 }

@@ -912,6 +912,7 @@ The amplifier is switched with the `Dummy Power` mixer control, through `/dev/sn
 - When a sound starts and the amplifier is off, `clockd` writes `on` twice, opens the PCM device and writes one buffer (85 ms) of silence before the sound, because the amplifier needs about 70 ms from the GPIO edge to full sound.
 - When the sound ends, it drains the device, closes it and switches the amplifier off at once. `Stop` (a snooze, a dismissed alarm) does the same without the drain.
 - The delayed job of the first `on` still sets gpio-453 high 2.3 to 2.7 s later, also after the `off`. So when the amplifier goes off less than 3.5 s after it went on, `clockd` writes `off` again 3.5 s after the `on`, unless a new sound has started by then. At exit it waits for that second `off`.
+- When switching on, opening the device or a write fails, the sound is dropped with a line in the log. A looped sound, the alarm, is kept and tried again every second until it plays or is stopped (unit test `TestLoopedSoundSurvivesFailures`; no such failure was seen on the clock).
 - At start it switches the amplifier off, with the same second `off` 3.5 s later.
 - Each time it stops Cast, it switches the amplifier off the same way, unless a sound plays. Cast switches the amplifier on during its own start: after a reboot on 2026-12-09, once `clockd` had stopped Cast, `Dummy Power` read `on` and gpio-453 was `hi` with no sound and no PCM device open (`/proc/asound/card0/pcm2p/sub0/status` `closed`). Earlier builds left it on like that until the first sound.
 
