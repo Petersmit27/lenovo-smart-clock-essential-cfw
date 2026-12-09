@@ -9,10 +9,10 @@ Installed, it starts at boot in place of Lenovo's updater. It can also run by ha
 With root over adb (see [access.md](access.md)):
 
 ```
-scripts/install_clockd.sh
+go run ./cmd/cfw install
 ```
 
-The script builds `clockd` and installs:
+The command builds `clockd` and installs:
 
 | File | Content |
 |------|---------|
@@ -36,7 +36,7 @@ The log is `/data/cfw/clockd.log`: `clockd`'s own lines, and a line from the sta
 `stop ota_service` stops the start script and `clockd`, without the clean exit described under [Exit](#exit), and `start ota_service` starts them again.
 
 ```
-scripts/uninstall_clockd.sh
+go run ./cmd/cfw uninstall
 ```
 
 undoes the installation: it stops `clockd`, puts the original `ota` and `dnsmasq.conf` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings, the log and the web UI logins (`sessions.json`) stay. The stock services come back with the next reboot.
@@ -45,9 +45,9 @@ That is also the way back to Google: after uninstalling and rebooting, Cast and 
 
 ## Updates
 
-The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. First the upload is checked and kept next to the binary as `/data/cfw/clockd.upload`. The page shows its size and SHA-256, to compare with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `scripts/install_clockd.sh`.
+The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. First the upload is checked and kept next to the binary as `/data/cfw/clockd.upload`. The page shows its size and SHA-256, to compare with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `cfw install`.
 
-Over adb, `scripts/clockd_push.sh` (below) replaces `/data/cfw/clockd` as well, installed or not.
+Over adb, `cfw push` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
 ## Developer access
 
@@ -57,22 +57,22 @@ The switch is the Developer access card on the Settings page of the [web UI](#we
 
 While the setting is off:
 
-- While `clockd` is not running, adb over the network is open: the stock `adbd` takes port 5555 back within seconds. That happens during the restart after an [update](#updates), after a crash, and after `scripts/uninstall_clockd.sh`. SSH stays closed until the next reboot starts `sshd` again.
+- While `clockd` is not running, adb over the network is open: the stock `adbd` takes port 5555 back within seconds. That happens during the restart after an [update](#updates), after a crash, and after `cfw uninstall`. SSH stays closed until the next reboot starts `sshd` again.
 - When `clockd` starts with the setting off, it restarts `adbd`, which drops adb sessions over USB for about 2 seconds.
 
 A clock that ran an older build has no `developer_access` in its settings file yet, so the setting counts as off. The first start of a build with the setting then closes adb over the network. To open it again: log in to the web UI, switch Developer access on under Settings and save. That takes about a minute and needs no cable.
 
-`scripts/clockd_push.sh` and `scripts/install_clockd.sh` refuse to run over adb on the network while the setting is off on the clock, because the `clockd` they start would cut that connection. Over USB they work in both states.
+`cfw push` and `cfw install` refuse to run over adb on the network while the setting is off on the clock, because the `clockd` they start would cut that connection. Over USB they work in both states.
 
 How the port is kept from `adbd` is in [Developer access](daemon-internals.md#developer-access).
 
 ## Building and running
 
-`scripts/clockd_push.sh` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background. Over adb on the network this works only while [developer access](#developer-access) is on. With `clockd` installed, it stops `ota_service` before that start and starts it again after, so that the start script does not start the binary first, without the arguments:
+`go run ./cmd/cfw push` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background. Over adb on the network this works only while [developer access](#developer-access) is on. With `clockd` installed, it stops `ota_service` before that start and starts it again after, so that the start script does not start the binary first, without the arguments:
 
 ```
-scripts/clockd_push.sh            # normal logging
-scripts/clockd_push.sh -debug     # also log every display write, light reading, key event, press and night light level
+go run ./cmd/cfw push            # normal logging
+go run ./cmd/cfw push -debug     # also log every display write, light reading, key event, press and night light level
 ```
 
 By hand, the same steps are:
@@ -319,15 +319,15 @@ It logs each one, skips those that are already stopped, and checks that `adbd`, 
 
 ## Wi-Fi
 
-The Wi-Fi page joins another network: the network, chosen from the list of networks in range (or "A hidden network" and its name), the password, and the two-letter code of the country the clock is in, which tells the Wi-Fi radio which channels it may use. The page fills the code in from the browser's language when the clock still has the stock `US`, and shows it for checking. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `scripts/setup_wifi.sh`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page may no longer be reachable at the old address. Like `setup_wifi.sh`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
+The Wi-Fi page joins another network: the network, chosen from the list of networks in range (or "A hidden network" and its name), the password, and the two-letter code of the country the clock is in, which tells the Wi-Fi radio which channels it may use. The page fills the code in from the browser's language when the clock still has the stock `US`, and shows it for checking. It writes `/data/wifi/wpa_supplicant.conf` in the same format as `cfw wifi`, keeps the previous file as `wpa_supplicant.conf.bak`, and tells `wpa_supplicant` to reload it. The clock then leaves its current network for the new one, and the page may no longer be reachable at the old address. Like `cfw wifi`, it only supports networks with WPA2 personal (a password of 8 to 63 characters, or a 64-digit hex key) and no double quotes in the name or password.
 
 The page loads at once and, about 4 s later, lists the networks in range; tap one to fill in the name, or type the name of a hidden network. Without JavaScript the list stays empty and the name is typed.
 
-After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `scripts/setup_wifi.sh` over USB works as well. The page says so and links to the hotspot address `http://192.168.255.249/`, where the Login and Wi-Fi pages are reachable while the hotspot runs.
+After saving, the clock also starts the [setup hotspot](#reset-and-setup-hotspot) until it is connected to the new network, so a wrong name or password can be corrected from a phone on the hotspot; `cfw wifi` over USB works as well. The page says so and links to the hotspot address `http://192.168.255.249/`, where the Login and Wi-Fi pages are reachable while the hotspot runs.
 
 ## DNS
 
-The clock looks names up (the time server, Open-Meteo, MeteoAlarm) with the DNS server that the router announces over DHCP. When that server does not answer within a second, it falls back to [Quad9](https://quad9.net/) (`9.9.9.9`), a non-profit resolver that says it does not log the addresses of its users. The stock firmware asks Google's `8.8.8.8` first and `8.8.4.4` last; `clockd` takes those out, adds Quad9 instead and keeps it that way. Google's servers are still used for the first seconds after boot, until `clockd` starts, and after `scripts/uninstall_clockd.sh` plus a reboot. How the file, `/etc/resolv.conf`, is kept is in [DNS](daemon-internals.md#dns).
+The clock looks names up (the time server, Open-Meteo, MeteoAlarm) with the DNS server that the router announces over DHCP. When that server does not answer within a second, it falls back to [Quad9](https://quad9.net/) (`9.9.9.9`), a non-profit resolver that says it does not log the addresses of its users. The stock firmware asks Google's `8.8.8.8` first and `8.8.4.4` last; `clockd` takes those out, adds Quad9 instead and keeps it that way. Google's servers are still used for the first seconds after boot, until `clockd` starts, and after `cfw uninstall` plus a reboot. How the file, `/etc/resolv.conf`, is kept is in [DNS](daemon-internals.md#dns).
 
 ## Reset and setup hotspot
 
@@ -352,7 +352,7 @@ A phone that joins the hotspot should treat it like a hotel network with a sign-
 
 If no prompt appears, type the address. If the page does not load because the phone keeps using mobile data on a network without internet access, switch mobile data off, or choose to stay on the network.
 
-The sign-in page needs the `dnsmasq.conf` that `scripts/install_clockd.sh` installs. Without it there is no DNS server on the hotspot, and the address has to be typed. That is the case for a `clockd` run by hand on a stock clock, and for a clock installed before the sign-in page and updated through the Update page or `scripts/clockd_push.sh`. Run `scripts/install_clockd.sh` once, or type the address.
+The sign-in page needs the `dnsmasq.conf` that `cfw install` installs. Without it there is no DNS server on the hotspot, and the address has to be typed. That is the case for a `clockd` run by hand on a stock clock, and for a clock installed before the sign-in page and updated through the Update page or `cfw push`. Run `go run ./cmd/cfw install` once, or type the address.
 
 One phone was tried with an earlier build, before the sign-in page. The reset counted down on the digits, the phone reached the typed address once mobile data was off, and the clock connected to the entered network and stopped the hotspot.
 

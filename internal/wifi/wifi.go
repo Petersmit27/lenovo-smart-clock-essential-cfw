@@ -35,7 +35,7 @@ var (
 
 var hexPSK = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
-// Config is the configuration that scripts/setup_wifi.sh writes, byte for byte.
+// Config is the configuration that `cfw wifi` writes, byte for byte.
 func Config(ssid, password, country string) ([]byte, error) {
 	psk := `"` + password + `"`
 	switch {

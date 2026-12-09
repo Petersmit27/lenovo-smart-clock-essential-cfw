@@ -1,0 +1,93 @@
+// Command cfw unlocks the clock over USB burn mode, backs up its flash and
+// installs clockd over adb.
+//
+// The unlock is inspired by luna-unlock (https://github.com/pullasuti/luna-unlock).
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+)
+
+var errUsage = errors.New("usage")
+
+func main() {
+	wait := flag.Duration("wait", 5*time.Minute, "how long to wait for the clock to enter burn mode")
+	flag.Usage = usage
+	flag.Parse()
+
+	command := flag.Arg(0)
+	err := run(command, flag.Args()[min(1, flag.NArg()):], *wait)
+	switch {
+	case err == nil:
+		return
+	case errors.Is(err, errUsage):
+		usage()
+		os.Exit(2)
+	case errors.As(err, new(argError)):
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	case command == "status" || command == "unlock" || command == "lock" || command == "dump":
+		logf("FAIL: %v", err)
+	default:
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(1)
+}
+
+func run(command string, args []string, wait time.Duration) error {
+	switch command {
+	case "status":
+		return status(wait)
+	case "unlock":
+		return setFactoryMode(0, wait)
+	case "lock":
+		return setFactoryMode(1, wait)
+	case "dump":
+		return dump(wait, args)
+	case "backup":
+		if len(args) > 1 {
+			return errUsage
+		}
+		return backup(append(args, "")[0])
+	case "wifi":
+		if len(args) != 3 {
+			return errUsage
+		}
+		return wifi(args[0], args[1], args[2])
+	case "install":
+		if len(args) != 0 {
+			return errUsage
+		}
+		return install()
+	case "uninstall":
+		if len(args) != 0 {
+			return errUsage
+		}
+		return uninstall()
+	case "push":
+		return push(args)
+	}
+	return errUsage
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage: go run ./cmd/cfw [-wait 5m] <command>
+
+Over USB burn mode (start the command, then unplug and replug the clock's power):
+  status                               show factory_mode, then leave the clock parked in U-Boot
+  unlock                               set factory_mode=0 (root over adb) and reboot
+  lock                                 set factory_mode=1 (stock) and reboot
+  dump <addr> <len> <file>             save a RAM range, e.g. dump 0x1ec9e000 0x2500 env.bin
+
+Over adb, on an unlocked clock:
+  backup [dir]                         copy every flash partition, by default to dumps/flash-<date>
+  wifi <network> <password> <country>  join a Wi-Fi network; the country is a code such as NL
+  install                              build clockd and install it to start at boot
+  uninstall                            undo install; settings and log stay in /data/cfw
+  push [clockd arguments]              build clockd, copy it to /data/cfw and restart it, e.g. push -debug
+`)
+}

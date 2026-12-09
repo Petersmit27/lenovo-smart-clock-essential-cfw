@@ -1,54 +1,12 @@
-// Command unlock switches the clock between locked (stock) and unlocked (root
-// over adb) by setting U-Boot's factory_mode through USB burn mode.
-//
-// Inspired by luna-unlock (https://github.com/pullasuti/luna-unlock).
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
-
-func main() {
-	wait := flag.Duration("wait", 5*time.Minute, "how long to wait for the clock to enter burn mode")
-	flag.Usage = usage
-	flag.Parse()
-
-	var err error
-	switch flag.Arg(0) {
-	case "status":
-		err = status(*wait)
-	case "unlock":
-		err = setFactoryMode(0, *wait)
-	case "lock":
-		err = setFactoryMode(1, *wait)
-	case "dump":
-		err = dump(*wait, flag.Args()[1:])
-	default:
-		usage()
-		os.Exit(2)
-	}
-	if err != nil {
-		logf("FAIL: %v", err)
-		os.Exit(1)
-	}
-}
-
-func usage() {
-	fmt.Fprintf(os.Stderr, `usage: unlock [-wait 5m] <command>
-
-  status                   show factory_mode, then leave the clock parked in U-Boot
-  unlock                   set factory_mode=0 (root over adb) and reboot
-  lock                     set factory_mode=1 (stock) and reboot
-  dump <addr> <len> <file> save a RAM range, e.g. dump 0x1ec9e000 0x2500 env.bin
-
-Start the command, then unplug and replug the clock's power.
-`)
-}
 
 func logf(format string, args ...any) {
 	fmt.Printf("[%s] %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))

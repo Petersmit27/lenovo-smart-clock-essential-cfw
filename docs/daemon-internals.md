@@ -65,11 +65,39 @@ Verified on the clock, after installing and rebooting, and then with the files m
 
 At start, `clockd` switches the four status LEDs off: it writes 12 zero bytes to the SN3112 file in one `write()` (see [hardware.md](hardware.md#status-leds-sn3112)), because `panel_service`'s boot animation leaves them lit when `clockd` stops it, and logs `status LEDs off`. It does the same each time it stops Cast, which also drives them.
 
-`scripts/install_clockd.sh` copies the original `ota` to `ota.orig` with `cp -p` and checks the MD5 of the copy. It does so only when `ota.orig` does not exist and `ota` is not already the start script (it contains the word `clockd`). `scripts/uninstall_clockd.sh` copies `ota.orig` back and checks the MD5 before it removes anything. Checked on the clock: after uninstalling, `/system/bin/ota` had the MD5 of the original, `72c591c9dba30d351394adb6e8aca76a`, and after a reboot `ota`, Cast, `update_engine` and the Lenovo services ran; installing again and rebooting brought `clockd` back.
+`cfw install` copies the original `ota` to `ota.orig` with `cp -p` and checks the MD5 of the copy. It does so only when `ota.orig` does not exist and `ota` is not already the start script (it contains the word `clockd`). `cfw uninstall` copies `ota.orig` back and checks the MD5 before it removes anything. Checked on the clock, with the bash scripts that `cfw` replaced (see [Host tool](#host-tool)): after uninstalling, `/system/bin/ota` had the MD5 of the original, `72c591c9dba30d351394adb6e8aca76a`, and after a reboot `ota`, Cast, `update_engine` and the Lenovo services ran; installing again and rebooting brought `clockd` back.
 
-The scripts treat `/system/etc/dnsmasq.conf` the same way, with `dnsmasq.conf.orig` as the copy; the installed file is recognised by an `address=` line (see [Setup hotspot](#setup-hotspot)). The uninstall script checks both copies before it changes anything. It leaves a stock `dnsmasq.conf` alone when there is no `.orig` (a clock installed before the sign-in page). Checked on the clock: after uninstalling, `dnsmasq.conf` had the MD5 of the stock file, `4fbf78160e8866d8271ad76befb779ca`, with its owner and date, and `.orig` was gone; installing again put the new file and `.orig` back. The new file is owned by root, which `dnsmasq` does not mind.
+Both commands treat `/system/etc/dnsmasq.conf` the same way, with `dnsmasq.conf.orig` as the copy; the installed file is recognised by an `address=` line (see [Setup hotspot](#setup-hotspot)). `cfw uninstall` checks both copies before it changes anything. It leaves a stock `dnsmasq.conf` alone when there is no `.orig` (a clock installed before the sign-in page). Checked on the clock: after uninstalling, `dnsmasq.conf` had the MD5 of the stock file, `4fbf78160e8866d8271ad76befb779ca`, with its owner and date, and `.orig` was gone; installing again put the new file and `.orig` back. The new file is owned by root, which `dnsmasq` does not mind.
 
 `/system` free space, from `df`: 26380 kB before installing, 15004 kB right after copying the 10.6 MB binary and 19704 kB after the next reboot (UBIFS compresses, and `df` overestimates the use of a file until it is committed); 26364 kB after uninstalling and rebooting.
+
+## Host tool
+
+`cmd/cfw` replaced the bash scripts `backup_flash.sh`, `setup_wifi.sh`, `install_clockd.sh`, `uninstall_clockd.sh` and `clockd_push.sh`, and the separate unlock tool `cmd/unlock`, on 2026-12-09. The USB code moved over unchanged. The commands run on the clock are the scripts' commands: each goes to `adb shell` as one argument, with stdin closed and `\r` stripped from the output. The host side moved into Go: MD5, file sizes, the build date, the temporary file for `wifi`, and reading the free space from `df`. So the computer needs Go and `adb`, but no shell and no GNU tools.
+
+Where `cfw` differs from the scripts:
+
+- `push` and `install` exit with status 1 when `clockd` is not running at the end. The scripts meant to, but the clock's `adbd` does not pass the exit status of a remote command back (`adb shell false` returns 0), so they exited with 0.
+- The arguments after `push` are quoted for the clock's shell. The script put them into the command unquoted.
+- Comparing two MD5s on the clock fails when both are empty, that is when the files are missing. The scripts took two empty strings as equal.
+- `wifi` silences `adb push` by discarding its output instead of with `-q`, which adb 34 does not know.
+
+Verified on 2026-12-09 over adb on the network, with developer access on. There was no USB cable.
+
+| Step | Result |
+|------|--------|
+| `go vet`, `go test -race` | pass. The tests cover the argument checks, the parsing of `/proc/mtd` and `df`, the Wi-Fi file (compared byte for byte with `internal/wifi`), quoting through two shells, and the refusal while developer access is off, with a fake `adb` on the `PATH` |
+| builds and `go vet` for other systems | pass for Linux, Linux with `-tags libusb`, macOS arm64 and amd64, Windows amd64 and arm64 |
+| `push` | the MD5 of `/data/cfw/clockd` matched `build/clockd`; `clockd` ran without arguments; the settings file was unchanged |
+| `push -debug` | `clockd -debug` ran |
+| quoting with the clock's shell | `two words`, `it's`, `$HOME "x" \n` and an empty argument came through two levels of `sh -c` unchanged |
+| `install` on a clock with `clockd` installed | it said that `ota.orig` and `dnsmasq.conf.orig` exist and kept them (MD5s unchanged); `/data/cfw/clockd` and `/system/bin/clockd` matched `build/clockd`, and `ota` and `dnsmasq.conf` the repository's files; no `.new` file was left; the start script ran `clockd`; the settings file was unchanged |
+| `install` from a checkout of the commit that the bash script had installed earlier that day | every file it writes had the same MD5 as before, so the result is the same as the script's. The build is reproducible: the same commit and build date give the same binary |
+| `/system` free space | 13952 KB right after that `install`, 19404 KB after a `sync` on the clock (UBIFS, see above) |
+| `status` without a clock | the usbfs and the libusb build polled for the wait time and stopped with `no burn-mode device within 3s` |
+| `backup` | `mtd0` to `mtd4` (bootloader, tpl, misc, boot_a, boot_b): the on-device and local MD5 matched, and matched the stock backup made with `backup_flash.sh`; `mtd0` stopped at 1044480 bytes and was reported as a size mismatch, as with the script. The run was stopped during `mtd5`, because the pull over that network link ran at well under 1 MB/s; `mtd5` to `mtd8` were not read. A stopped run leaves the staged copy `/dev/shm/mtd.bin` on the clock, in RAM, until `adb shell rm -f /dev/shm/mtd.bin`; the script did the same |
+
+Not verified: everything over USB (`unlock`, `lock`, `status` and `dump` with a clock; `push` and `install` with developer access off, where the new `clockd` restarts `adbd`), `uninstall`, `wifi`, and anything on macOS or Windows, including whether `adb.exe` passes the remote commands with their `"` through unchanged.
 
 ## Updates
 
@@ -110,11 +138,11 @@ The uploads took 22 to 23 s that day, against 2.2 s when the one-step flow was m
 
 ## Wi-Fi configuration
 
-`internal/wifi` writes `/data/wifi/wpa_supplicant.conf` byte for byte like `scripts/setup_wifi.sh`: the same five header lines, a `network` block with `scan_ssid=1`, `key_mgmt=WPA-PSK`, and the password quoted, or a 64-digit hex key unquoted. It refuses a name longer than 32 bytes, a password that is not 8 to 63 characters or 64 hex digits, double quotes and control characters, and a country that is not two capital letters. Control characters are refused because a line break would let a name add lines to the file. It writes the file as `wpa_supplicant.conf.new`, owned like the directory (`wifi:wifi`, mode 600), renames it over the old one after copying that to `.bak`, and runs `wpa_cli -p /data/wifi -i wlan0 reconfigure`. A configuration counts as having a network when it contains `network={`.
+`internal/wifi` writes `/data/wifi/wpa_supplicant.conf` byte for byte like `cfw wifi` (a test in `cmd/cfw` compares the two): the same five header lines, a `network` block with `scan_ssid=1`, `key_mgmt=WPA-PSK`, and the password quoted, or a 64-digit hex key unquoted. It refuses a name longer than 32 bytes, a password that is not 8 to 63 characters or 64 hex digits, double quotes and control characters, and a country that is not two capital letters. Control characters are refused because a line break would let a name add lines to the file. It writes the file as `wpa_supplicant.conf.new`, owned like the directory (`wifi:wifi`, mode 600), renames it over the old one after copying that to `.bak`, and runs `wpa_cli -p /data/wifi -i wlan0 reconfigure`. A configuration counts as having a network when it contains `network={`.
 
 The Wi-Fi page loads without a scan and then fetches `GET /wifi/networks`, which scans with `wpa_cli scan`, waits 4 s, reads `scan_results` and answers the networks as JSON with the signal word of the status page; the page lists them as buttons that fill in the name. `wpa_cli` writes bytes outside printable ASCII as `\xNN` and `"` and `\` with a backslash, so names are decoded with Go string unquoting, and a name that does not decode is left out. It lists each name once, with its strongest signal, strongest first, and leaves out hidden networks and `clock-setup`. The country field starts with the `country=` of the current file.
 
-For tests, the environment variable `CLOCKD_WIFI_CONF` points `clockd` at another file; `clockd` then logs that, and does not run `wpa_cli reconfigure`. Everything else, the setup hotspot included, works as usual. Verified with a scratch file on the clock: the file that the Wi-Fi page wrote for a test network had the same MD5 as the output of `setup_wifi.sh`'s template for the same values. A name with a double quote and a 5-character password were refused with HTTP 400. The real `/data/wifi/wpa_supplicant.conf` was never written by a test.
+For tests, the environment variable `CLOCKD_WIFI_CONF` points `clockd` at another file; `clockd` then logs that, and does not run `wpa_cli reconfigure`. Everything else, the setup hotspot included, works as usual. Verified with a scratch file on the clock: the file that the Wi-Fi page wrote for a test network had the same MD5 as the output of `setup_wifi.sh`'s template (now `cfw wifi`) for the same values. A name with a double quote and a 5-character password were refused with HTTP 400. The real `/data/wifi/wpa_supplicant.conf` was never written by a test.
 
 ## Reset
 
@@ -143,7 +171,7 @@ and the scratch file held the template, its `.bak` was gone, and the settings fi
 
 ### The DNS server for the sign-in page
 
-`dnsmasq` (2.78) is started as `/bin/dnsmasq` without arguments, so everything comes from `/etc/dnsmasq.conf`. `/etc` is a symlink to `/system/etc`, so the file survives a reboot. The stock file has DHCP only and `port=0`, no DNS. `scripts/install_clockd.sh` replaces it with `scripts/dnsmasq.conf` and keeps the stock file as `dnsmasq.conf.orig`. The new file keeps the stock lines (user, group, lease file, `no-daemon`, the DHCP range and the router option) and adds a DNS server for the sign-in page:
+`dnsmasq` (2.78) is started as `/bin/dnsmasq` without arguments, so everything comes from `/etc/dnsmasq.conf`. `/etc` is a symlink to `/system/etc`, so the file survives a reboot. The stock file has DHCP only and `port=0`, no DNS. `cfw install` replaces it with `scripts/dnsmasq.conf` and keeps the stock file as `dnsmasq.conf.orig`. The new file keeps the stock lines (user, group, lease file, `no-daemon`, the DHCP range and the router option) and adds a DNS server for the sign-in page:
 
 | Line | Effect |
 |------|--------|
@@ -198,7 +226,7 @@ The phone's side, the prompt and its sign-in browser, was not tested (?). The un
 
 `cmd/clockd/dns.go` runs in a goroutine from the start. Once a second it reads the file and rewrites it when it has Google's `nameserver` lines or lacks `nameserver 9.9.9.9`. Google's lines and the comment `# use Google DNS as primary` go, and the Quad9 line goes after the `# Dynamic DNS End` line, or at the end when the markers are missing. Whenever Google's lines were there, it also runs `setprop disable_google_dns true`, so that the hook's next rewrite leaves them out. It does not run the hook's own scripts: as root, with `clockd`'s umask of 077, an interrupted run would leave a temporary file that the hook, as `dhcp`, could not replace. It writes the file in place with `os.WriteFile`, so the file keeps its owner, `dhcp`, and mode 0644, and the hook can still write it. The write is done under the hook's lock when the lock file exists. Before the first lease of a boot it does not exist, and the two writes could cross (?, a window of microseconds; the hook's next lease repairs it). Each rewrite is logged in one line. Go's resolver re-reads the file within 5 s of a change, so `clockd`'s own lookups follow it. It uses the first three `nameserver` lines, in order, with the timeout and attempts from the `options` line.
 
-Before `clockd` starts, from boot until about 12 s after it, the stock file with Google's servers is in use, and so after `scripts/uninstall_clockd.sh` and a reboot.
+Before `clockd` starts, from boot until about 12 s after it, the stock file with Google's servers is in use, and so after `cfw uninstall` and a reboot.
 
 Verified on the clock:
 
@@ -300,7 +328,7 @@ Verified on the clock with `-debug`, which logs every display write (the first f
 | the right code with `next=/alarms` | 303 to `/alarms` with `Set-Cookie: session=<32 hex>; Path=/; Max-Age=604800; HttpOnly; SameSite=Strict`; `login: <address> logged in`; the display back to the time |
 | with the cookie | `/alarms`, `/settings`, `/update`, `/status.json` 200; `/login?next=/settings` 303 to `/settings`; the status page `Wrong codes: none since the last login` |
 | set mode (alarm held 2 s) while a code was live | the Login page said the clock is busy; after a short press on alarm (set mode left without saving) it showed the form again, with no new code made |
-| `scripts/clockd_push.sh` and the update's restart | the cookie answered 200 after both; the file kept the session |
+| `scripts/clockd_push.sh` (now `cfw push`) and the update's restart | the cookie answered 200 after both; the file kept the session |
 | `POST /logout` | 200 with the Login page in its Show code form and `Set-Cookie: session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`, and no `login:` line (so no code was made); with a session, `login: <address> logged out`, the file's `sessions` empty, and `/alarms` with the old cookie 303 |
 | the log | `grep` for the codes used found none in `clockd.log` and `clockd.log.old` |
 
@@ -336,7 +364,7 @@ Verified on the clock with the `-debug` build, a script started detached on the 
 | the settings form posted with the switch off, from the clock itself with `busybox wget` and a session cookie | `Saved.`, `settings changed in the web UI`, and the same state as in the first row one second after the post |
 | the form posted with the switch on | the same state as in the second row two seconds after the post |
 | `ssh` from the other computer while off | `Connection reset`, no SSH banner. A plain port scan was not usable for port 22 from that computer: something on that network answered port 22 for every address, existing or not, so only the clock's own `netstat` and the `ssh` attempt count |
-| `scripts/clockd_push.sh` over adb on the network | ran through with the key `true` on the clock. With a fake `adb` on the `PATH` that answered with a network serial, both scripts refused with the key absent, with `false` and with no settings file, and went on with the key `true` or with a USB serial |
+| `scripts/clockd_push.sh` (now `cfw push`) over adb on the network | ran through with the key `true` on the clock. With a fake `adb` on the `PATH` that answered with a network serial, both scripts refused with the key absent, with `false` and with no settings file, and went on with the key `true` or with a USB serial |
 
 The `EADDRINUSE` path was exercised by the change from on to off, where `adbd` holds the port as it does at boot.
 
@@ -346,11 +374,11 @@ Verified with the USB cable connected, from the same computer:
 |------|--------|
 | the switch from on to off with the first build, which did not bind the gadget again | the host lost the clock on USB (`lsusb` without it for 16 s), `UDC` was empty and the state `not attached`, until the controller name was written by hand; so a boot with the setting off would have left USB adb dead |
 | the switch from on to off with the binding | the clock stayed on the host's USB throughout (`lsusb` every 2 s), `UDC` stayed `ff400000.dwc2_a` and the state `configured`; `adbd restarted to take port 5555 from it, USB gadget bound again` 2 s after the change; 5555 on `127.0.0.1` only |
-| `scripts/clockd_push.sh` over USB with the setting off | ran through; the new `clockd` restarted `adbd` and bound the gadget again |
+| `scripts/clockd_push.sh` (now `cfw push`) over USB with the setting off | ran through; the new `clockd` restarted `adbd` and bound the gadget again |
 | `adb reboot` with the setting off | `adb devices` showed the clock over USB after the boot; the restart and binding lines 2 s after `clockd starting`; 5555 on `127.0.0.1` only and closed from the network |
 | the setting back on over USB | 5555 open to the network within 4 s |
 
-The scripts look for `"developer_access"` followed by `true`, with any spacing, in `/data/cfw/settings.json` with `grep -E` on the clock, and only over a network serial (one with a `:` from `adb get-serialno`). They run the restart of `clockd` detached on the clock (`setsid nohup sh -c`) and wait for the device with `adb wait-for-device` before their last check. That is because a `clockd` that starts with the setting off restarts `adbd` and ends the adb session that runs the script. Verified over the network with the setting on, with `-debug` and without, and over USB with the setting off.
+`cfw push` and `cfw install` look for `"developer_access"` followed by `true`, with any spacing, in `/data/cfw/settings.json` with `grep -E` on the clock, and only over a network serial (one with a `:` from `adb get-serialno`). They run the restart of `clockd` detached on the clock (`setsid nohup sh -c`) and wait for the device with `adb wait-for-device` before their last check. That is because a `clockd` that starts with the setting off restarts `adbd` and ends the adb session that runs the command. Verified with the bash scripts over the network with the setting on, with `-debug` and without, and over USB with the setting off; `cfw` over the network with the setting on (see [Host tool](#host-tool)).
 
 ## Display
 
@@ -701,5 +729,5 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | `internal/settings` | settings file and the alarm model |
 | `internal/weather` | Open-Meteo geocoding and current weather, MeteoAlarm feed, area matching |
 | `internal/wifi` | `wpa_supplicant` configuration, `wpa_cli` status and scan, the hotspot through `net_mgr` |
-| `scripts/clockd_push.sh` | build, copy to `/data/cfw` and restart |
-| `scripts/install_clockd.sh`, `scripts/uninstall_clockd.sh`, `scripts/clockd_start.sh` | install to start at boot, undo it; the start script |
+| `cmd/cfw` | the tool on the computer: unlock, flash backup, Wi-Fi, install, uninstall, push |
+| `scripts/clockd_start.sh`, `scripts/dnsmasq.conf` | the start script; the setup hotspot's `dnsmasq` configuration |

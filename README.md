@@ -32,7 +32,7 @@ If you have one of these clocks lying around, you need only a Linux computer and
 
 1. [Get root](#getting-root) over USB. No soldering, no Google account, and it can be undone.
 2. [Back up the flash](#back-up-the-flash) before changing anything.
-3. Install [clockd](#clock-daemon): `scripts/install_clockd.sh`. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
+3. Install [clockd](#clock-daemon): `go run ./cmd/cfw install`. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
 4. Open the web UI at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
 5. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
 
@@ -59,42 +59,40 @@ Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Sou
 
 You need a USB-A to USB-C cable (or USB A-to-A), a Linux computer with [Go](https://go.dev/) and [adb](https://developer.android.com/tools/adb), and nothing else. No Google account or app is involved. This voids any remaining warranty.
 
-1. Build the unlock tool:
-   ```
-   go build -o build/unlock ./cmd/unlock
-   ```
-2. Allow normal users to access the clock while it is in USB burn mode:
+All commands on the computer go through one tool, `cmd/cfw`, run from the repository with `go run ./cmd/cfw <command>`. It calls `adb` for everything except `unlock`, `lock` and `status`, which talk to the clock in USB burn mode.
+
+1. Allow normal users to access the clock while it is in USB burn mode:
    ```
    echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1b8e", ATTR{idProduct}=="c003", MODE="0666"' | sudo tee /etc/udev/rules.d/70-amlogic-burn.rules
    sudo udevadm control --reload
    ```
-3. Connect the USB-A port on the back of the clock to your computer.
-4. Run `build/unlock unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
-5. When the clock has booted, `adb shell` gives a root shell.
+2. Connect the USB-A port on the back of the clock to your computer.
+3. Run `go run ./cmd/cfw unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
+4. When the clock has booted, `adb shell` gives a root shell.
 
-`build/unlock lock` reverts it, and `build/unlock status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. It also builds for macOS and Windows, but those two are not tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there.
+`go run ./cmd/cfw lock` reverts it, and `go run ./cmd/cfw status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. It also builds for macOS and Windows, but neither is tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there.
 
 ### Back up the flash
 
 Run this before changing anything:
 
 ```
-scripts/backup_flash.sh dumps/flash-stock
+go run ./cmd/cfw backup dumps/flash-stock
 ```
 
 Root on a stock clock opens adb and a passwordless root shell over SSH to everyone on your network; `clockd` closes both unless you switch developer access on. Only root a clock on a network you trust.
 
-Without `clockd`, Wi-Fi can be set up over USB with `scripts/setup_wifi.sh "<network name>" "<password>" <country code>`; see [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
+Without `clockd`, Wi-Fi can be set up over USB with `go run ./cmd/cfw wifi "<network name>" "<password>" <country code>`; see [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
 ## Clock daemon
 
 `clockd` is what [Features](#features) describes. Install it with root over adb:
 
 ```
-scripts/install_clockd.sh
+go run ./cmd/cfw install
 ```
 
-It builds the daemon and puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. `scripts/uninstall_clockd.sh` plus a reboot brings the stock software back, with the Wi-Fi network kept.
+It builds the daemon and puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. `go run ./cmd/cfw uninstall` plus a reboot brings the stock software back, with the Wi-Fi network kept.
 
 Holding the alarm and minus buttons for 12 seconds resets `clockd`: it clears the Wi-Fi network and the settings and starts the setup hotspot, see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot). On the stock firmware the same buttons do a factory reset, which wipes `/data` but keeps root access, see [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset).
 
@@ -102,7 +100,7 @@ See [docs/daemon.md](docs/daemon.md) to use it.
 
 ## Building
 
-The daemon is built and installed by `scripts/install_clockd.sh`, see [docs/daemon.md](docs/daemon.md#installing); during development `scripts/clockd_push.sh` builds, replaces and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running). Both cross-compile for the clock's 32-bit ARM userspace.
+The daemon is built and installed by `go run ./cmd/cfw install`, see [docs/daemon.md](docs/daemon.md#installing); during development `go run ./cmd/cfw push` builds, replaces and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running). Both cross-compile for the clock's 32-bit ARM userspace.
 
 The small tools (`cmd/rawwrite`, `cmd/hciscan`) are built the same way and pushed to `/data/cfw/bin`:
 
@@ -141,7 +139,7 @@ The clock would also take the weather and weather warnings from Home Assistant w
 
 ## Credits
 
-- [pullasuti/luna-unlock](https://github.com/pullasuti/luna-unlock): the `factory_mode` unlock over USB burn mode, which `cmd/unlock` is based on
+- [pullasuti/luna-unlock](https://github.com/pullasuti/luna-unlock): the `factory_mode` unlock over USB burn mode, which the unlock in `cmd/cfw` is based on
 - [superna9999/pyamlboot](https://github.com/superna9999/pyamlboot): documentation of the Amlogic USB burn protocol
 - [haxx.in: Dumping the Amlogic A113X bootrom](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) and [boredpentester: Retreading the A113X TrustZone exploit](https://boredpentester.com/retreading-the-amlogic-a113x-trustzone-exploit-process/): earlier research on this clock
 - [EDN teardown](https://www.edn.com/teardown-dissecting-lenovos-smart-clock-essential-a-non-google-google-assistant/): component identification
