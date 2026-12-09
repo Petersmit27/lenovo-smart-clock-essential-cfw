@@ -38,6 +38,7 @@ type mediaPlayer struct {
 	announcement *announcement
 	lastID       int
 	running      int
+	runs         int
 	cancel       context.CancelFunc
 	gain         float64
 }
@@ -48,8 +49,10 @@ type announcement struct {
 	done func(ok bool)
 }
 
+// mediaEnd is the end of the run-th stream; a run is never reused, as an
+// id is when a paused URL resumes.
 type mediaEnd struct {
-	id  int
+	run int
 	err error
 }
 
@@ -143,14 +146,15 @@ func (m *mediaPlayer) hold(on bool) {
 }
 
 func (m *mediaPlayer) end(e mediaEnd) {
-	if e.id != m.running {
+	if e.run != m.runs || m.running == 0 {
 		return
 	}
+	id := m.running
 	m.running = 0
 	if e.err != nil {
 		log.Printf("media: %v", e.err)
 	}
-	if a := m.announcement; a != nil && a.id == e.id {
+	if a := m.announcement; a != nil && a.id == id {
 		m.endAnnouncement(e.err == nil)
 		return
 	}
@@ -188,6 +192,8 @@ func (m *mediaPlayer) update(volume int) {
 	if want == 0 {
 		return
 	}
+	m.runs++
+	run := m.runs
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	samples := make(chan []float32, streamBuffer)
@@ -201,7 +207,7 @@ func (m *mediaPlayer) update(volume int) {
 			}
 		}
 		if ctx.Err() == nil {
-			m.ended <- mediaEnd{want, err}
+			m.ended <- mediaEnd{run, err}
 		}
 	}()
 }

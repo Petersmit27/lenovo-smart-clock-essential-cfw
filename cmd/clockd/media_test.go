@@ -326,3 +326,56 @@ func TestMediaCommandFromHomeAssistant(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleEndAfterPauseAndResume(t *testing.T) {
+	var played recorder
+	m := newMediaPlayer(&played)
+	f := newFetches(t, m)
+	m.command(play("http://ha/radio"))
+	m.update(5)
+	radio := f.next("http://ha/radio")
+	radio.result <- errors.New("the stream stalled")
+	time.Sleep(20 * time.Millisecond)
+	m.command(do(esphome.MediaPause))
+	m.update(5)
+	m.command(do(esphome.MediaPlay))
+	m.update(5)
+	again := f.next("http://ha/radio")
+	m.end(<-m.ended)
+	if m.state() != esphome.MediaPlaying {
+		t.Errorf("state %d after the end of the paused stream, want playing", m.state())
+	}
+	select {
+	case <-again.ctx.Done():
+		t.Error("the resumed stream was cancelled")
+	default:
+	}
+}
+
+func TestAnnouncementWaitsForTheAlarm(t *testing.T) {
+	var played recorder
+	m := newMediaPlayer(&played)
+	f := newFetches(t, m)
+	m.command(play("http://ha/radio"))
+	m.update(5)
+	radio := f.next("http://ha/radio")
+	m.hold(true)
+	m.update(5)
+	cancelled(t, radio)
+
+	var results []bool
+	m.announce("http://ha/tts", func(ok bool) { results = append(results, ok) })
+	m.update(5)
+	f.none()
+	if m.state() != esphome.MediaPaused {
+		t.Errorf("state %d during the alarm, want paused", m.state())
+	}
+	m.hold(false)
+	m.update(5)
+	finish(t, m, f.next("http://ha/tts"), nil)
+	m.update(5)
+	f.next("http://ha/radio")
+	if !slices.Equal(results, []bool{true}) {
+		t.Errorf("results %v, want true once", results)
+	}
+}
