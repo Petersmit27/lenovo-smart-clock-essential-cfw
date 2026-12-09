@@ -71,8 +71,17 @@ func TestWpaConfig(t *testing.T) {
 	if _, err := wpaConfig("n", "wachtwoordé", "NL"); err != nil {
 		t.Errorf("11 characters in 12 bytes: %v", err)
 	}
-	for _, c := range [][2]string{{"n", "short"}, {"n", strings.Repeat("x", 64)}, {`a"b`, "long enough"}, {"n", `long "enough"`}} {
-		if _, err := wpaConfig(c[0], c[1], "NL"); !errors.As(err, new(argError)) {
+	for _, c := range [][3]string{
+		{"n", "short", "NL"},
+		{"n", strings.Repeat("x", 64), "NL"},
+		{"n", strings.Repeat("é", 32), "NL"},
+		{`a"b`, "long enough", "NL"},
+		{"n", `long "enough"`, "NL"},
+		{"a\nb", "long enough", "NL"},
+		{"", "long enough", "NL"},
+		{"n", "long enough", "nl"},
+	} {
+		if _, err := wpaConfig(c[0], c[1], c[2]); !errors.As(err, new(argError)) {
 			t.Errorf("%q: got %v", c, err)
 		}
 	}
@@ -117,6 +126,7 @@ echo "$*" >> ` + log + `
 case "$1" in
 get-serialno) echo '` + serial + `' ;;
 shell) printf '%s' '` + shellReply + `' ;;
+pull) exit 1 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "adb"), []byte(script), 0o755); err != nil {
@@ -174,5 +184,32 @@ esac
 	err = keepOriginal("/system/bin/ota", "grep -q clockd /system/bin/ota", "the start script")
 	if err == nil || err.Error() != "/system/bin/ota is already the start script, but ota.orig is missing" {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestBackupRemovesTheStagedCopyOnError(t *testing.T) {
+	log := fakeADB(t, "", `mtd1: 00001000 00001000 "tpl"`)
+	if err := backup(t.TempDir()); err == nil {
+		t.Fatal("no error from a failed pull")
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.HasSuffix(string(calls), "/mtd1-tpl.bin\nshell rm -f /dev/shm/mtd.bin\n") {
+		t.Errorf("the staged copy was not removed:\n%s", calls)
+	}
+}
+
+func TestInterruptStopsAdbCallsButNotTheCleanup(t *testing.T) {
+	log := fakeADB(t, "", "")
+	interrupted.Store(true)
+	defer interrupted.Store(false)
+	if err := uninstall(); !errors.Is(err, errInterrupted) {
+		t.Errorf("uninstall: got %v", err)
+	}
+	if err := adb("push", "a", "b"); !errors.Is(err, errInterrupted) {
+		t.Errorf("adb: got %v", err)
+	}
+	cleanUp("rm -f /system/bin/ota.new")
+	if calls, _ := os.ReadFile(log); string(calls) != "shell rm -f /system/bin/ota.new\n" {
+		t.Errorf("adb calls:\n%s", calls)
 	}
 }

@@ -116,7 +116,7 @@ func install() error {
 	if err := clockPrint("mkdir -p /data/cfw"); err != nil {
 		return err
 	}
-	defer clockPrint("rm -f /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new")
+	defer cleanUp("rm -f /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new")
 	for _, p := range [][2]string{
 		{"build/clockd", "/data/cfw/clockd.new"},
 		{"scripts/clockd_start.sh", "/system/bin/ota.new"},
@@ -142,10 +142,12 @@ func install() error {
 	if remote != local {
 		return errors.New("the copy /system/bin/clockd.new differs from build/clockd")
 	}
-	if err := clockPrint(`mv /system/bin/clockd.new /system/bin/clockd
+	if err := clockPrint(`sync
+    mv /system/bin/clockd.new /system/bin/clockd
     mv /data/cfw/clockd.new /data/cfw/clockd
     mv /system/bin/ota.new /system/bin/ota
     mv /system/etc/dnsmasq.conf.new /system/etc/dnsmasq.conf
+    sync
     killall clockd 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done`); err != nil {
 		return err
@@ -178,7 +180,7 @@ func uninstall() error {
 			return err
 		}
 	}
-	defer clockPrint("rm -f /system/bin/ota.new /system/etc/dnsmasq.conf.new")
+	defer cleanUp("rm -f /system/bin/ota.new /system/etc/dnsmasq.conf.new")
 	if err := copyOnClock("/system/bin/ota.orig", "/system/bin/ota.new"); err != nil {
 		return err
 	}
@@ -192,10 +194,12 @@ func uninstall() error {
 	if err := clockPrint(`killall clockd 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done
     stop ota_service
+    sync
     mv /system/bin/ota.new /system/bin/ota
     rm /system/bin/ota.orig /system/bin/clockd
     rm -f /data/cfw/clockd /data/cfw/clockd.prev /data/cfw/clockd.failed
     ` + restoreDnsmasq + `
+    sync
     start ota_service
     md5sum /system/bin/ota
     df /system`); err != nil {

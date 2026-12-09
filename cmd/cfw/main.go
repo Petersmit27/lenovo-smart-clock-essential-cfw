@@ -20,6 +20,10 @@ func main() {
 	flag.Parse()
 
 	command := flag.Arg(0)
+	overUSB := command == "status" || command == "unlock" || command == "lock" || command == "dump"
+	if !overUSB {
+		stopAtNextADBCall()
+	}
 	err := run(command, flag.Args()[min(1, flag.NArg()):], *wait)
 	switch {
 	case err == nil:
@@ -30,7 +34,7 @@ func main() {
 	case errors.As(err, new(argError)):
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
-	case command == "status" || command == "unlock" || command == "lock" || command == "dump":
+	case overUSB:
 		logf("FAIL: %v", err)
 	default:
 		fmt.Fprintln(os.Stderr, err)

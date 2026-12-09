@@ -39,7 +39,7 @@ The device has one interface with two bulk endpoints, `0x81` (in) and `0x02` (ou
 | read memory | `0xc0` (in) | `0x02` | address bits 31-16 / bits 15-0 | up to 64 bytes back |
 | U-Boot command | `0x40` (out) | `0x34` | 0 / 2 | the command line, zero-terminated, shorter than 128 bytes |
 
-After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. The replies are reliable when read ~1.5 s after the command. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/unlock` checks values by searching U-Boot's environment in RAM.
+After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. The replies are reliable when read ~1.5 s after the command. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/cfw` checks values by searching U-Boot's environment in RAM.
 
 The bootROM has its own, separate USB mode. According to [haxx.in](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) the eFuses on this clock leave it enabled. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X. Neither is needed for anything here.
 

@@ -57,6 +57,7 @@ func backup(out string) error {
 		return err
 	}
 	var sums strings.Builder
+	defer cleanUp("rm -f " + stage)
 	for _, p := range parseMTD(procMTD) {
 		name := p.dev + "-" + p.name + ".bin"
 		file := filepath.Join(out, name)
