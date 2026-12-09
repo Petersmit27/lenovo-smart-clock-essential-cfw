@@ -247,7 +247,8 @@ The display turns off below 0.5 lux by default. Set `display_off_below_lux` to 0
 |--------|--------|
 | alarm, short press | switches the button alarm (slot 1) on or off; its time is shown for 3 s, with the alarm icon showing the new state |
 | alarm, long press (2 s) | [set mode](#set-mode) for the button alarm |
-| +, - | alarm volume up or down by one; the level is shown for 3 s and a short tone plays at that level. While media plays or is paused: the [media volume](#media-player), shown for 3 s, without the tone |
+| +, - | alarm volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
+| +, - while media plays or is paused | [media volume](#media-player) up or down by one, shown for 3 s, without the tone |
 | minus, long press (2 s) | night light on (at `night_light_level`) or off |
 | play, short press | pauses or resumes the [media player](#media-player); nothing while no media plays |
 | play, long press (2 s) | unlocks the web UI [login](#login) and shows a fresh code |
@@ -255,7 +256,7 @@ The display turns off below 0.5 lux by default. Set `display_off_below_lux` to 0
 
 The volume tone comes from the speaker about 0.1 s after the press (see [Amplifier](daemon-internals.md#amplifier)).
 
-The night light and the reset share the minus button. Pressing alarm and minus within 2 s of each other leaves the night light as it is. Minus held alone for 2 s switches the night light first, and pressing alarm after that still starts the reset countdown (?, read in the code, not tried on the clock).
+The night light and the reset share the minus button. Pressing alarm and minus within 2 s of each other leaves the night light as it is. Minus held alone for 2 s switches the night light first; pressing alarm after that still starts the reset countdown. Both were checked with unit tests, not on the clock.
 
 ### Set mode
 
@@ -401,11 +402,11 @@ The Media player entity plays audio that Home Assistant sends: a file from Home 
 
 - Play, pause, stop, volume and mute work from Home Assistant, and the player shows playing, paused or idle. An announcement shows as playing.
 - The volume is `media_volume`, 1 to 10, separate from the alarm volume. Home Assistant shows it as 10 % to 100 %, and a volume set there is rounded to the nearest step; 0 gives 1. Mute is not saved: a restart of `clockd` unmutes.
-- Pause stops the stream. Play starts it again from the beginning: a radio station resumes live, a file starts over.
-- An announcement pauses the media and the media resumes after it, after a gap of about a second.
+- Play after a pause goes on where the media stopped. The clock keeps the connection to Home Assistant open while paused, because it cannot open the same media again. During a long pause a radio station may stop sending to Home Assistant (?); the clock then plays what it had received and goes idle.
+- An announcement pauses the media, and the media goes on right after it.
 - When the stream ends or breaks off, the player goes idle once the audio it got has played. A stream that stops sending plays silence for 10 seconds first. The clock does not try again.
 - The play button pauses and resumes; + and - change `media_volume` while media plays or is paused. See [Buttons](#buttons).
-- An alarm with sound pauses the media while it rings and while it is snoozed, and the media resumes when the alarm is dismissed or stops by itself. Media sent in that time waits for the alarm. A silent alarm does not pause it. See [Ringing](#ringing).
+- An alarm with sound pauses the media while it rings and while it is snoozed, and the media goes on when the alarm is dismissed or stops by itself. A silent alarm does not pause the media. Media sent during the alarm waits for it too. An announcement waits while the alarm rings and plays during a snooze. See [Ringing](#ringing).
 - A restart of `clockd` stops the media; Home Assistant then shows the player as idle.
 
 Music Assistant should be able to use the clock as a player (?): it reads the format the clock lists from Home Assistant and sends one endless FLAC stream to it. That was read in Music Assistant's source, not tried.
