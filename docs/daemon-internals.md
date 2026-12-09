@@ -446,7 +446,7 @@ The alert rule: a state of `off`, `none`, `false` (any case), a number equal to 
 
 The clock's own `sensor.<device_name>_weather_warning` is refused as alert entity by the settings check, also when `device_name` is changed to match. Home Assistant builds that id with `slugify("<device_name> Weather warning")`, which turns hyphens into underscores: checked with its `slugify` for `luna`, `m-five` and `my-clock-2`, and on the test Home Assistant for a device named `mfive`. An entity renamed in Home Assistant gets past the check. That loop is harmless: with a test server on the host and the test Home Assistant on 2026-12-08, the own sensor as alert entity stayed at `none`, and an echo of a text gives the same text.
 
-Staleness, in `cmd/clockd/weather.go` (`haFeed`): Home Assistant counts as vouching for its values while a session that got the subscriptions is open and the entity's state is known, that is not `unavailable`, `unknown` or `None`. The values of the last such round are kept, with that time as their age. Before the first such round, after a start of `clockd` or with a newly set entity, Home Assistant is not the source yet and the poller goes on, so a clock that starts while Home Assistant is away shows Open-Meteo's weather at once (unit test `TestWeatherFeed`; not tried on the clock (?)).
+Staleness, in `cmd/clockd/weather.go` (`haFeed`): Home Assistant counts as vouching for its values while a session that got the subscriptions is open and the entity's state is known, that is not `unavailable`, `unknown` or `None`. The values of the last such round are kept, with that time as their age. Before the first such round, after a start of `clockd` or with a newly set entity, Home Assistant is not the source yet and the poller goes on, so a clock that starts while Home Assistant is away shows Open-Meteo's weather at once (unit test `TestWeatherFeed`, and measured on the clock, see below).
 
 - Home Assistant is the source for an hour after it last vouched. In that hour the clock shows its last values, if any, and the poller does not ask Open-Meteo or MeteoAlarm. This is the same hour after which Open-Meteo data is blanked, so a value is never shown more than an hour after its source last stood by it.
 - After that hour, the clock uses Open-Meteo or MeteoAlarm data again, which the poller now fetches at once, if `location` is set. As soon as Home Assistant vouches again, it is the source again. Switching to Open-Meteo needs an hour without Home Assistant, so the sources cannot flap.
@@ -454,7 +454,7 @@ Staleness, in `cmd/clockd/weather.go` (`haFeed`): Home Assistant counts as vouch
 - The hour is measured on Go's monotonic clock, so the time sync after a boot does not shorten or stretch it.
 - Home Assistant sends the state and each attribute as separate messages. A round that falls between them would show the new condition with the old temperature, or no temperature after a reconnect, for half a second (?, not seen: the messages of one change arrived within the same round in every test).
 
-The clock logs each switch (`weather: from Home Assistant's weather.home, Open-Meteo is not asked`, `weather: nothing from Home Assistant's weather.home for an hour, Open-Meteo is asked`) and each change of values (`weather from weather.home: -3.4 °C, condition rainy, icons rain+wind, wind 45 km/h`).
+The clock logs each switch (`weather: from Home Assistant's weather.home, Open-Meteo is not asked`, `weather: no values from Home Assistant's weather.home, Open-Meteo is asked`) and each change of values (`weather from weather.home: -3.4 °C, condition rainy, icons rain+wind, wind 45 km/h`).
 
 The bytes were checked against aioesphomeapi 46.30.0's `api_pb2` (`SerializeToString` of `SubscribeHomeAssistantStateResponse` with and without an attribute, and of the `HomeAssistantStateResponse` messages its client sends), in `internal/esphome/subscribe_test.go`.
 
@@ -471,7 +471,7 @@ Verified on the clock on 2026-12-08 against Home Assistant 2026.12.1 with a temp
 
 | Step | Result |
 |------|--------|
-| both entities set on the Home Assistant page | `asking for 6 states`, the session ended, Home Assistant connected again 5 s later, the weather 1 s after that; `weather: from Home Assistant's weather.test, Open-Meteo is not asked` and the same for MeteoAlarm. That no request followed was not checked in the log before the clock was unplugged (?) |
+| both entities set on the Home Assistant page | `asking for 6 states`, the session ended, Home Assistant connected again 5 s later, the weather 1 s after that; `weather: from Home Assistant's weather.test, Open-Meteo is not asked` and the same for MeteoAlarm. On 2026-12-09 the log had no `GET` line for 20.5 minutes after that, past the 15-minute poll, without `-debug` and with it |
 | every condition at 5 °C, wind 10 km/h | byte 4: `sunny`, `clear-night` `01`; `partlycloudy`, `cloudy` `02`; `rainy`, `pouring` `10`; `snowy`, `hail` `08`; `snowy-rainy` `18`; `fog` byte 3 `30` (°C and fog); `lightning` `20`; `lightning-rainy` `30`; `windy` `04`; `windy-variant` `06`; `exceptional` `00` |
 | -3.4, -15, -0.4, 99.5, 150, 199, 200, -199.6 °C, clock in °C | `-3`, `-15`, `0`, `100`, `150`, `199` with minus and hundreds as needed; 200 and -199.6 left the digits and unit blank |
 | 40, -30, 93.4 °C, clock in °F | `104`, `-22`, blank (200 °F) |
@@ -482,7 +482,25 @@ Verified on the clock on 2026-12-08 against Home Assistant 2026.12.1 with a temp
 | `input_boolean` alert on, off | warning bit `40` on and off; `sensor.luna_weather_warning` `input_boolean.test_storm is on`, then `none`, both before the display was read 2.5 s after the change |
 | `input_text` alert `Orange wind warning <b>&`, then `none` | warning on, the sensor showed the text unchanged; then off and `none` |
 
-Not verified on the clock (?): whether the poller really stops (no `GET` lines while Home Assistant is the source), an entity removed or never existing, Home Assistant stopped for more than an hour and the fallback to Open-Meteo and back, clearing both settings, a restart of `clockd` with the settings set, the self-reference refusal through the page, and the CPU and memory use with the subscriptions. The unit tests cover the state machine (connected, disconnected for 59 and 60 minutes, back with `unavailable`, back with values, the entity cleared and changed), the alert rule, the conversions, the mapping, the settings checks, the page, and states refused from plaintext and zero-key sessions and before the subscription.
+Verified on the clock on 2026-12-09 with the committed build, the same entities and Home Assistant, the display bytes from the `-debug` log and the page and `/status.json` read with `curl`:
+
+| Step | Result |
+|------|--------|
+| alert state set to each of `Red: storm`, `green`, `on` | warning bit `40` on; the Weather warning sensor showed `Red: storm`, `green`, `input_text.test_warning is on` |
+| alert state set to each of `0`, `0.0`, ` 0 `, `off`, `OFF`, `none`, `false`, empty | warning bit off, the Weather warning sensor `none` |
+| alert `unavailable` and `unknown` set through the REST API while `Red: storm` was shown | the warning and the sensor stayed; the page said `input_text.test_warning is unavailable; the last values are shown until` an hour after the last known state |
+| refusals on the page: `sensor.outside`, `weather`, `weather.`, `weather.test!` as weather entity; `sensor.luna_weather_warning` (also in capitals and with spaces around it), `input_text`, a space in the id, `_x.y`, `a.b.c`, `sensor.x_`, `sensor.ü`, `sensor..x`, a newline, 257 characters as alert entity | each 400 with the reason, the settings file unchanged (same `md5sum`); a POST without a session went to `/login`, one with a foreign `Origin` got 403 |
+| the clock's other entities as alert entity: `binary_sensor.luna_alarm_ringing`, `binary_sensor.luna_time_synced` | taken; off and `none`, then the warning on and the sensor `binary_sensor.luna_time_synced is on`, steady |
+| entities that do not exist set on the page | Open-Meteo and MeteoAlarm fetched at once and shown; the page said `Waiting for Home Assistant (Home Assistant sent nothing for weather.nope: check that the entity exists); Open-Meteo is used until it sends.` |
+| entities made through the REST API, set on the page, then deleted in Home Assistant | 12 °C, sun and the warning shown; after the deletion the display stayed, the sensor kept `Red: storm`, the page named the entity and said the last values are shown until an hour later (the build of that day worded it `weather.tmp is None`; it now says `weather.tmp no longer exists in Home Assistant`); no log line |
+| `ha-test` stopped while it was the source (`docker stop`), the clock not restarted | the page said `Home Assistant is not connected; the last values are shown until` an hour after the session ended; no `GET` and the same display for 59 minutes; exactly one hour after the session ended the switch to Open-Meteo (and MeteoAlarm) was logged, both fetched in the same second, Open-Meteo's values and no warning on the display, the page said `Home Assistant has given nothing for an hour (Home Assistant is not connected), so Open-Meteo is used until it does.` |
+| `ha-test` started again | 2 s after Home Assistant connected, `weather: from Home Assistant's weather.test, Open-Meteo is not asked` and the same for MeteoAlarm; its values and the warning back on the display |
+| `clockd` restarted while `ha-test` was stopped | the time and Open-Meteo's temperature and icons on the display 1 s after the start, both feeds fetched; the page said `Waiting for Home Assistant (Home Assistant is not connected); Open-Meteo is used until it sends.` After `docker start`, Home Assistant's values 2 s after it connected, and no `GET` in the 16 minutes that followed |
+| `clockd` restarted with `ha-test` running | `asking for 6 states` at the start, Home Assistant connected 3 s later and the values came 1 s after that. The poll at the start had begun before: the Open-Meteo request was 1 s before Home Assistant's values, and the MeteoAlarm request in the same second as them |
+| both fields cleared on the page | `asking for 0 states`, Open-Meteo and MeteoAlarm fetched in the same second and shown; no note on the page |
+| `docker logs ha-test` over the whole run | no line about the clock or the ESPHome integration; only the warning for the test's custom component and, after the first `docker stop`, the recorder's warning that the database was not shut down cleanly |
+
+CPU and memory with Home Assistant as the source are in the table under [Resource use](#resource-use).
 
 ### Pairing
 
@@ -1055,6 +1073,7 @@ Measured with the stock services stopped (see [daemon.md](daemon.md#stock-servic
 | 605 s from 11 s after a start, with the Home Assistant entities, Home Assistant connected, weather as above, no button pressed | 10.5 s (user 5.7 s, system 4.8 s) | 1.7 % | 14.3 MB at the start, 15.5 MB after 10 minutes, peak 15.8 MB |
 | 602 s from 10 s after a start, with the Home Assistant controls (3 alarm slots), Home Assistant connected, weather as above, no button pressed | 11.7 s (user 7.5 s, system 4.2 s) | 1.9 % | 14.9 MB at the start, 15.6 MB after 10 minutes, peak 16.0 MB |
 | 300 s from about 30 s after a start, the same with `setControls` skipping unchanged rounds | 5.2 s (user 3.0 s, system 2.2 s) | 1.7 % | 15.6 MB at the end |
+| 600 s from 13 s after a start, with a weather and an alert entity from Home Assistant as the source (no Open-Meteo or MeteoAlarm request in that time), 3 alarm slots, no button pressed | 11.1 s (user 6.0 s, system 5.1 s) | 1.9 % | 15.5 MB at the start, 16.2 MB after 10 minutes, peak 16.2 MB |
 | 620 s, an earlier build without the web UI | | 1.9 %, and 0.4 % with the accelerometer switched off through its `enable` file | |
 
 - Threads: 9 to 11. Binary size: 10.4 MB, 10.9 MB with the mDNS responder, and 11.1 MB with the Home Assistant controls.

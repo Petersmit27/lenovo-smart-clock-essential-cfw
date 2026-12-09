@@ -296,12 +296,12 @@ func logSources(in, old weatherInput, s settings.Settings) {
 	if in.haWeather != old.haWeather && in.haWeather {
 		log.Printf("weather: from Home Assistant's %s, Open-Meteo is not asked", s.WeatherEntity)
 	} else if in.haWeather != old.haWeather && s.WeatherEntity != "" {
-		log.Printf("weather: nothing from Home Assistant's %s for an hour, Open-Meteo is asked", s.WeatherEntity)
+		log.Printf("weather: no values from Home Assistant's %s, Open-Meteo is asked", s.WeatherEntity)
 	}
 	if in.haAlerts != old.haAlerts && in.haAlerts {
 		log.Printf("weather alerts: from Home Assistant's %s, MeteoAlarm is not asked", s.AlertEntity)
 	} else if in.haAlerts != old.haAlerts && s.AlertEntity != "" {
-		log.Printf("weather alerts: nothing from Home Assistant's %s for an hour, MeteoAlarm is asked", s.AlertEntity)
+		log.Printf("weather alerts: no values from Home Assistant's %s, MeteoAlarm is asked", s.AlertEntity)
 	}
 }
 
@@ -314,6 +314,8 @@ func feedNote(f haFeed, other string, s settings.Settings, now time.Time) string
 		why = "Home Assistant is not connected"
 	case !f.got:
 		why = "Home Assistant sent nothing for " + f.entity + ": check that the entity exists"
+	case f.state == "None":
+		why = f.entity + " no longer exists in Home Assistant"
 	case !weather.Known(f.state):
 		why = f.entity + " is " + f.state
 	}
