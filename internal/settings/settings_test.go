@@ -67,6 +67,11 @@ func TestWakeWordSettings(t *testing.T) {
 	if len(problems) != 3 || !reflect.DeepEqual(s.WakeWords, d.WakeWords) || s.WakeWordSensitivity != d.WakeWordSensitivity || s.WakeSound != d.WakeSound {
 		t.Errorf("%q %q %q %v", s.WakeWords, s.WakeWordSensitivity, s.WakeSound, problems)
 	}
+	for _, bad := range []string{`{"wake_words": ["okay_nabu", "okay_nabu"]}`, `{"wake_words": [""]}`} {
+		if s, problems, _ := parse([]byte(bad)); len(problems) != 1 || !reflect.DeepEqual(s.WakeWords, d.WakeWords) {
+			t.Errorf("%s: %q %v", bad, s.WakeWords, problems)
+		}
+	}
 	if _, problems := Apply(d, map[string]string{"wake_words": "hey_jarvis"}); len(problems) != 1 {
 		t.Errorf("wake_words changed as text: %v", problems)
 	}

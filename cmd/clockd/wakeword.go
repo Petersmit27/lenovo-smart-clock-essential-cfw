@@ -37,10 +37,21 @@ const (
 	echoGuard = time.Second
 )
 
-// sensitivityDrop lowers a model's probability cutoff for each
-// sensitivity. They are the steps the Home Assistant Voice PE firmware
-// uses for hey_jarvis v2, whose manifest cutoff of 0.97 okay_nabu v2 shares.
-var sensitivityDrop = map[string]float64{"slightly sensitive": 0, "moderately sensitive": 0.05, "very sensitive": 0.14}
+// voicePECutoffs are the probability cutoffs for each sensitivity that the
+// Home Assistant Voice PE firmware uses for the models the clock ships,
+// okay_nabu 20241226.3 and hey_jarvis v2; the first is the manifest's.
+var voicePECutoffs = map[string][]float64{"okay_nabu": {0.85, 0.69, 0.56}, "hey_jarvis": {0.97, 0.92, 0.83}}
+
+// cutoff is the model's cutoff for the sensitivity. A model the Voice PE
+// does not ship goes down from its manifest's cutoff by hey_jarvis's steps.
+func cutoff(m wakeModel, sensitivity string) float64 {
+	i := max(slices.Index(settings.Sensitivities, sensitivity), 0)
+	if c, ok := voicePECutoffs[m.ID]; ok && c[0] == m.Cutoff {
+		return c[i]
+	}
+	jarvis := voicePECutoffs["hey_jarvis"]
+	return max(m.Cutoff-jarvis[0]+jarvis[i], 0.01)
+}
 
 // wakeModel is a microWakeWord model with the values of its manifest.
 type wakeModel struct {
@@ -136,8 +147,7 @@ func helperArgs(models []wakeModel, active []string, sensitivity string) []strin
 		}
 		m := models[i]
 		step = m.Step
-		cutoff := max(m.Cutoff-sensitivityDrop[sensitivity], 0.01)
-		args = append(args, m.Path, strconv.FormatFloat(cutoff, 'f', 2, 64), strconv.Itoa(m.Window), strconv.Itoa(m.Arena), strconv.Itoa(m.Step))
+		args = append(args, m.Path, strconv.FormatFloat(cutoff(m, sensitivity), 'f', 2, 64), strconv.Itoa(m.Window), strconv.Itoa(m.Arena), strconv.Itoa(m.Step))
 	}
 	return args
 }
@@ -155,11 +165,16 @@ func reloadWakeModels(h *wakeHelper) []wakeModel {
 	return models
 }
 
-func phrase(models []wakeModel, id string) string {
-	if i := slices.IndexFunc(models, func(m wakeModel) bool { return m.ID == id }); i >= 0 {
-		return models[i].Phrase
+// heard is the active model that the helper names in a detection, by its
+// .tflite file; a detection of a helper that ran with other wake words has
+// none.
+func heard(models []wakeModel, active []string, name string) (wakeModel, bool) {
+	for _, m := range models {
+		if strings.TrimSuffix(filepath.Base(m.Path), ".tflite") == name && slices.Contains(active, m.ID) {
+			return m, true
+		}
 	}
-	return ""
+	return wakeModel{}, false
 }
 
 type wakeDetection struct {
@@ -243,10 +258,10 @@ func (h *wakeHelper) run() {
 		if p == nil {
 			return
 		}
-		h.running.Store(false)
 		p.cmd.Process.Kill()
 		p.stdin.Close()
 		<-p.exited
+		h.running.Store(false)
 		p = nil
 		log.Printf("wake word: helper stopped")
 	}

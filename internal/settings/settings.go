@@ -236,7 +236,8 @@ func parse(data []byte) (Settings, []string, error) {
 	if s.WakeWords == nil {
 		s.WakeWords = []string{}
 	}
-	if check(len(s.WakeWords) > MaxWakeWords, "wake_words has more than %d entries", MaxWakeWords) {
+	if check(len(s.WakeWords) > MaxWakeWords || slices.Contains(s.WakeWords, "") || len(s.WakeWords) == 2 && s.WakeWords[0] == s.WakeWords[1],
+		"wake_words has more than %d entries, an empty one or one twice", MaxWakeWords) {
 		s.WakeWords = d.WakeWords
 	}
 	if check(len(s.Alarms) == 0, "alarms is empty, slot 1 is the button alarm") {

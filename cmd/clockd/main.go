@@ -105,6 +105,7 @@ func main() {
 	os.Remove(uploadPath)
 	os.Remove(partPath)
 	os.RemoveAll(wakeStage)
+	os.RemoveAll(wakeStage + ".part")
 
 	wifiConf := cmp.Or(os.Getenv("CLOCKD_WIFI_CONF"), wifi.ConfPath)
 	if wifiConf != wifi.ConfPath {
@@ -405,12 +406,17 @@ func main() {
 			sat.message(m, time.Now())
 		case d := <-words.detections:
 			now := time.Now()
-			if why := wakeBlocked(sat, c.ring != nil && !c.ring.snoozed(), muted, mic.echoFree(now), mic.ready()); why != "" {
+			m, active := heard(wakeModels, c.s.WakeWords, d.ID)
+			why := wakeBlocked(sat, c.ring != nil && !c.ring.snoozed(), muted, mic.echoFree(now), mic.ready())
+			if !active {
+				why = "not an active wake word"
+			}
+			if why != "" {
 				log.Printf("wake word: %s heard (%.2f), ignored: %s", d.ID, d.Probability, why)
 				break
 			}
 			log.Printf("wake word: %s heard (%.2f)", d.ID, d.Probability)
-			sat.start(phrase(wakeModels, d.ID), now)
+			sat.start(m.Phrase, now)
 			if clip := wakeSounds[c.s.WakeSound]; sat.busy() && clip != nil {
 				c.player.Play(audio.Sound{Clip: clip, Gain: wakeGain(c.s.MediaVolume)})
 			}

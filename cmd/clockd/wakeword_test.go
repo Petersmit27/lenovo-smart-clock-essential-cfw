@@ -144,7 +144,7 @@ func writeManifest(t *testing.T, dir, id, phrase string, cutoff float64, step in
 
 func TestWakeModels(t *testing.T) {
 	dir := t.TempDir()
-	writeManifest(t, dir, "okay_nabu", "Okay Nabu", 0.97, 10)
+	writeManifest(t, dir, "okay_nabu", "Okay Nabu", 0.85, 10)
 	writeManifest(t, dir, "hey_jarvis", "Hey Jarvis", 0.97, 10)
 	writeManifest(t, dir, "slow", "Slow", 0.9, 20)
 	writeManifest(t, dir, "nomodel", "No model", 0.9, 10)
@@ -174,10 +174,12 @@ func TestWakeModels(t *testing.T) {
 		sensitivity string
 		want        string
 	}{
-		{[]string{"okay_nabu"}, "slightly sensitive", "okay_nabu.tflite 0.97 5 26080 10"},
-		{[]string{"hey_jarvis", "okay_nabu"}, "moderately sensitive", "hey_jarvis.tflite 0.92 5 26080 10 okay_nabu.tflite 0.92 5 26080 10"},
-		{[]string{"okay_nabu"}, "very sensitive", "okay_nabu.tflite 0.83 5 26080 10"},
-		{[]string{"okay_nabu", "slow"}, "slightly sensitive", "okay_nabu.tflite 0.97 5 26080 10"},
+		{[]string{"okay_nabu"}, "slightly sensitive", "okay_nabu.tflite 0.85 5 26080 10"},
+		{[]string{"hey_jarvis", "okay_nabu"}, "moderately sensitive", "hey_jarvis.tflite 0.92 5 26080 10 okay_nabu.tflite 0.69 5 26080 10"},
+		{[]string{"okay_nabu"}, "very sensitive", "okay_nabu.tflite 0.56 5 26080 10"},
+		{[]string{"hey_jarvis"}, "very sensitive", "hey_jarvis.tflite 0.83 5 26080 10"},
+		{[]string{"slow"}, "very sensitive", "slow.tflite 0.76 5 26080 20"},
+		{[]string{"okay_nabu", "slow"}, "slightly sensitive", "okay_nabu.tflite 0.85 5 26080 10"},
 		{[]string{"gone"}, "slightly sensitive", ""},
 		{nil, "slightly sensitive", ""},
 	} {
@@ -186,8 +188,11 @@ func TestWakeModels(t *testing.T) {
 			t.Errorf("%q %s: %q, want %q", c.active, c.sensitivity, got, c.want)
 		}
 	}
-	if phrase(models, "hey_jarvis") != "Hey Jarvis" || phrase(models, "gone") != "" {
-		t.Error("phrase")
+	if m, ok := heard(models, []string{"hey_jarvis"}, "hey_jarvis"); !ok || m.Phrase != "Hey Jarvis" {
+		t.Errorf("heard %+v %t", m, ok)
+	}
+	if _, ok := heard(models, []string{"hey_jarvis"}, "okay_nabu"); ok {
+		t.Error("a wake word that is not active was taken")
 	}
 }
 
