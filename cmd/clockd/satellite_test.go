@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +34,11 @@ func (f *fakeVoice) VoiceStart(wakeWord string) bool {
 
 func (f *fakeVoice) VoiceStop() bool {
 	f.calls = append(f.calls, "stop")
+	return f.link
+}
+
+func (f *fakeVoice) VoiceAudioEnd() bool {
+	f.calls = append(f.calls, "audio end")
 	return f.link
 }
 
@@ -262,7 +268,7 @@ func TestSatelliteAlarm(t *testing.T) {
 	s.update(t0, true, false)
 	f.took(t, "finished false", "cancel", "leds off")
 	s.message(esphome.VoiceAnnounce{URL: "http://ha/a.flac", StartConversation: true}, t0)
-	f.took(t, "finished false")
+	f.took(t, "finished false", "start ", "audio end")
 	s.update(t0, false, false)
 	s.start("", t0)
 	if s.state != satStarting {
@@ -289,7 +295,7 @@ func TestSatelliteAnnouncements(t *testing.T) {
 	s.update(t0, false, true)
 	s.message(esphome.VoiceAnnounce{URL: "http://ha/tts.flac", StartConversation: true}, t0)
 	f.played(t, true)
-	f.took(t, "leds pulse", "play http://ha/tts.flac", "finished true", "leds off", "leds error")
+	f.took(t, "leds pulse", "play http://ha/tts.flac", "finished true", "leds off", "start ", "audio end", "leds error")
 	if s.busy() || f.holding {
 		t.Errorf("start conversation while muted: %s", s.state)
 	}
@@ -297,9 +303,31 @@ func TestSatelliteAnnouncements(t *testing.T) {
 	s, f = newTestSatellite()
 	listening(t, s, f)
 	s.message(esphome.VoiceAnnounce{URL: "http://ha/tts.flac"}, t0)
-	f.took(t, "stop", "leds off", "leds pulse", "play http://ha/tts.flac")
+	f.took(t, "leds off", "leds pulse", "play http://ha/tts.flac")
 	f.played(t, true)
 	f.took(t, "finished true", "leds off")
+
+	s, f = newTestSatellite()
+	listening(t, s, f)
+	s.message(event(esphome.VoiceTTSEnd, "url", "http://ha/reply.flac"), t0)
+	s.message(esphome.VoiceAnnounce{URL: "http://ha/tts.flac", StartConversation: true}, t0)
+	f.took(t, "leds pulse", "play http://ha/reply.flac", "cancel", "leds off", "leds pulse", "play http://ha/tts.flac")
+	s.message(esphome.VoiceAnnounce{URL: "http://ha/next.flac"}, t0)
+	f.took(t, "cancel", "leds off", "leds pulse", "play http://ha/next.flac")
+
+	for name, stop := range map[string]func(*satellite){
+		"the play button": func(s *satellite) { s.cancel() },
+		"an alarm":        func(s *satellite) { s.update(t0, true, false) },
+		"a timeout":       func(s *satellite) { s.update(t0.Add(replyTimeout+time.Second), false, false) },
+	} {
+		s, f = newTestSatellite()
+		s.message(esphome.VoiceAnnounce{URL: "http://ha/question.flac", StartConversation: true}, t0)
+		f.calls = nil
+		stop(s)
+		if len(f.calls) < 5 || !slices.Equal(f.calls[:4], []string{"finished false", "cancel", "leds off", "start "}) || f.calls[4] != "audio end" {
+			t.Errorf("%s during an announcement that asks a question: %v", name, f.calls)
+		}
+	}
 }
 
 func TestSatelliteEnds(t *testing.T) {
@@ -394,5 +422,91 @@ func TestConversationHoldsMediaAndYieldsToAlarms(t *testing.T) {
 	c.press(buttons.Press{Key: buttons.Play}, at.Add(2*time.Second))
 	if s.busy() || c.media.paused {
 		t.Errorf("the play button during a conversation: %s, media paused %t", s.state, c.media.paused)
+	}
+}
+
+func TestSatelliteRandomSequences(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	kinds := []int{esphome.VoiceError, esphome.VoiceRunStart, esphome.VoiceRunEnd, esphome.VoiceSTTEnd, esphome.VoiceIntentEnd,
+		esphome.VoiceTTSEnd, esphome.VoiceSTTVADEnd, esphome.VoiceIntentProgress}
+	for run := range 2000 {
+		s, f := newTestSatellite()
+		now := time.Now()
+		ringing, muted := false, false
+		lastLEDs := "leds off"
+		var history []string
+		for step := range 60 {
+			op := rng.IntN(12)
+			switch op {
+			case 0:
+				s.start("", now)
+			case 1:
+				s.message(esphome.VoiceStarted{Error: rng.IntN(5) == 0}, now)
+			case 2, 3:
+				data := []string{"url", "http://ha/stream.flac", "continue_conversation", fmt.Sprint(rng.IntN(2)), "tts_start_streaming", "1"}
+				if rng.IntN(3) == 0 {
+					data = nil
+				}
+				s.message(event(kinds[rng.IntN(len(kinds))], data...), now)
+			case 4:
+				s.message(esphome.VoiceAnnounce{URL: "http://ha/a.flac", Preannounce: []string{"", "http://ha/chime.flac"}[rng.IntN(2)], StartConversation: rng.IntN(2) == 0}, now)
+			case 5, 6:
+				if done := f.dones[f.lastID]; done != nil {
+					delete(f.dones, f.lastID)
+					done(rng.IntN(4) != 0)
+				}
+			case 7:
+				s.cancel()
+			case 8:
+				s.message(esphome.VoiceSubscribed{On: rng.IntN(4) != 0}, now)
+			case 9:
+				muted = rng.IntN(4) == 0
+			case 10:
+				ringing = rng.IntN(3) == 0
+			case 11:
+				now = now.Add(time.Duration(rng.IntN(120)) * time.Second)
+			}
+			wasBusy := s.busy()
+			s.update(now, ringing, muted)
+			history = append(history, fmt.Sprintf("op %d -> %s", op, s.state))
+			for _, c := range f.calls {
+				if strings.HasPrefix(c, "leds ") {
+					lastLEDs = c
+				}
+			}
+			calls := f.calls
+			f.calls = nil
+			fail := func(format string, args ...any) {
+				t.Fatalf("run %d step %d: %s\ncalls %v\n%s", run, step, fmt.Sprintf(format, args...), calls, strings.Join(history, "\n"))
+			}
+			if ringing && wasBusy && s.busy() {
+				fail("still %s while an alarm rings", s.state)
+			}
+			if (f.mode == feedMic) != (s.state == satListening) {
+				fail("microphone mode %d while %s", f.mode, s.state)
+			}
+			if !s.busy() {
+				if f.mode != feedOff || f.holding {
+					fail("idle with microphone mode %d, media held %t", f.mode, f.holding)
+				}
+				if lastLEDs != "leds off" && lastLEDs != "leds error" {
+					fail("idle with %s", lastLEDs)
+				}
+				for id, done := range f.dones {
+					delete(f.dones, id)
+					done(true)
+					if s.busy() || len(f.calls) != 0 {
+						fail("the end of an announcement that was over: %v, %s", f.calls, s.state)
+					}
+				}
+			}
+			if s.busy() && s.deadline.After(time.Now().Add(replyTimeout)) && s.deadline.After(now.Add(replyTimeout)) {
+				fail("deadline %s after %s", s.deadline, now)
+			}
+		}
+		s.update(now.Add(replyTimeout+time.Second), false, false)
+		if s.busy() {
+			t.Fatalf("run %d: still %s after every timeout", run, s.state)
+		}
 	}
 }

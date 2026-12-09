@@ -123,6 +123,13 @@ func (s *Server) VoiceAudio(data []byte) bool {
 	return s.sendVoice(typeVoiceAssistantAudio, e)
 }
 
+// VoiceAudioEnd tells Home Assistant that the run's audio has ended.
+func (s *Server) VoiceAudioEnd() bool {
+	var e encoder
+	e.bool(2, true)
+	return s.sendVoice(typeVoiceAssistantAudio, e)
+}
+
 // VoiceAnnounceFinished tells Home Assistant that an announcement or a
 // reply has ended.
 func (s *Server) VoiceAnnounceFinished(ok bool) bool {

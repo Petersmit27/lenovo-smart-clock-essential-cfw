@@ -1102,12 +1102,13 @@ Read in Home Assistant 2026.12.1 and seen on the clock: Home Assistant ignores a
 - A start is refused, with the red light, while Home Assistant is not subscribed, an alarm with sound rings, the microphones are muted, or they have not settled. A second start during a conversation is ignored.
 - A timeout sends a stop (90 with `start` false) or 120 with `success` false, and shows the red light.
 - An `ERROR` event, the session's end, or a reply that does not play also show the red light.
-- An announcement during a conversation ends it, as on ESPHome.
+- An announcement during a conversation ends it without a message, as on ESPHome. Home Assistant ends its own run before it announces, and it waits for the announcement's 120 from the moment it sends 119, so a 120 for the reply that was cut off would end the new announcement's wait at once.
+- When an announcement asked for a conversation and none follows (the alarm, the play button, a timeout, muted microphones, an announcement that did not play), the clock sends a start and at once a 106 with `end` true. Home Assistant runs a pipeline without audio, which ends with `stt-no-text-recognized`. Without that run, `assist_satellite.ask_question` would wait for ever, and Home Assistant would refuse every later announcement on the clock as busy (read in `assist_satellite/entity.py`: the answer comes only with a run's `RUN_END`, without a timeout).
 - A follow-up starts a new run right after 120, without the media going on in between. When the microphones are muted by then, the conversation ends with the red light.
 - The play button sends a stop or 120 with `success` false; Home Assistant shows idle.
 - The media is held from the start to the end: `converse(true)` and `converse(false)`.
 
-Alarms: the main loop gives the satellite whether an alarm with sound rings (not snoozed, not silent) at every tick. A ring ends the conversation or announcement at once, with a stop or 120 with `success` false, and while it rings, starts get the red light and announcements an immediate 120 with `success` false. The alarm takes the speaker from the announcement through the player anyway, so the reply is not heard over it.
+Alarms: the main loop gives the satellite whether an alarm with sound rings (not snoozed, not silent) at every tick. A ring ends the conversation or announcement at once, with a stop or 120 with `success` false, and while it rings, starts get the red light and announcements an immediate 120 with `success` false (and the empty run above when they asked for a conversation). The alarm takes the speaker from the announcement through the player anyway, so the reply is not heard over it.
 
 Mute: the main loop reads the mute switch's key state every tick. Muted while starting or listening ends the run with a stop and the red light; a muted start is refused. An announcement plays while muted; if it asked for a conversation, the red light shows after it instead.
 

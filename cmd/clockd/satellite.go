@@ -33,6 +33,7 @@ func (s satState) String() string {
 type voiceLink interface {
 	VoiceStart(wakeWord string) bool
 	VoiceStop() bool
+	VoiceAudioEnd() bool
 	VoiceAnnounceFinished(ok bool) bool
 }
 
@@ -225,6 +226,7 @@ func (s *satellite) followUp(now time.Time) {
 		s.end(false)
 		s.fail()
 	default:
+		s.follow = false
 		s.end(true)
 		s.run("", now)
 	}
@@ -232,15 +234,21 @@ func (s *satellite) followUp(now time.Time) {
 
 // announce plays an announcement from Home Assistant, first its
 // preannouncement, and starts a run after it when asked. While an alarm
-// rings it is refused.
+// rings it is refused. What it replaces ends without a message: Home
+// Assistant ends its own run before it announces, and would take an
+// announce finished now as the end of the new announcement.
 func (s *satellite) announce(a esphome.VoiceAnnounce, now time.Time) {
 	if s.busy() {
 		log.Printf("voice: an announcement ends the %s", s.state)
-		s.stop()
+		s.follow = false
+		s.end(false)
 	}
 	if s.blocked {
 		log.Printf("voice: announcement refused, an alarm rings")
 		s.ha.VoiceAnnounceFinished(false)
+		if a.StartConversation {
+			s.decline()
+		}
 		return
 	}
 	s.next, s.follow = a.URL, a.StartConversation
@@ -328,8 +336,22 @@ func (s *satellite) end(keepMedia bool) {
 	if !keepMedia {
 		s.media.converse(false)
 	}
+	if s.follow {
+		s.decline()
+	}
 	s.next, s.follow, s.again = "", false, false
 	s.enter(satIdle, time.Time{}, 0)
+}
+
+// decline ends the conversation an announcement asked for before it starts,
+// with a run whose audio ends at once: Home Assistant's ask_question waits
+// for the end of a run without a timeout, and refuses every announcement
+// until then.
+func (s *satellite) decline() {
+	log.Printf("voice: the conversation after the announcement does not start")
+	if s.ha.VoiceStart("") {
+		s.ha.VoiceAudioEnd()
+	}
 }
 
 func (s *satellite) fail() { s.leds.Show(leds.Error) }

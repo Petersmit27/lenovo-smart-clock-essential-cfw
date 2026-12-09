@@ -35,6 +35,7 @@ func TestVoiceMatchesAioesphomeapi(t *testing.T) {
 	s.VoiceStart("")
 	s.VoiceStop()
 	s.VoiceAudio([]byte{1, 0, 255, 127})
+	s.VoiceAudioEnd()
 	s.VoiceAnnounceFinished(true)
 	s.VoiceAnnounceFinished(false)
 	for _, want := range []struct {
@@ -45,6 +46,7 @@ func TestVoiceMatchesAioesphomeapi(t *testing.T) {
 		{typeVoiceAssistantRequest, "0801180122051d0000803f"},
 		{typeVoiceAssistantRequest, ""},
 		{typeVoiceAssistantAudio, "0a040100ff7f"},
+		{typeVoiceAssistantAudio, "1001"},
 		{typeVoiceAssistantAnnounceDone, "0801"},
 		{typeVoiceAssistantAnnounceDone, ""},
 	} {
