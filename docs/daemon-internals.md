@@ -370,7 +370,7 @@ States and events are sent differently, as in ESPHome:
 - A state (sensor, binary sensor) is kept by the server. A client gets each state when it subscribes and then every change; a value equal to the last one is not sent again.
 - An event is not kept. It goes to the sessions subscribed at that moment, in the order of firing, and is lost for a client that is not connected. Home Assistant's `entry_data.py` passes on every `EventResponse`, also one equal to the previous (it skips equal states, but not events).
 - Each session has a queue of 16 events. When it is full, because the client does not read, further events for that session are dropped, with a line in the `-debug` log. Firing an event never waits for the network, so the buttons and the alarms behave the same whether Home Assistant is connected, slow or gone.
-- One goroutine per session sends both. Events keep their order among themselves. Before an event the goroutine sends every state that was set before the event was fired, so the `ringing_alarm` sensor arrives before its `ringing` event (unit test `TestSensorsAndEvents`; not measured against Home Assistant). A state set after an event may still arrive before it.
+- One goroutine per session sends both. Events keep their order among themselves. Before an event the goroutine sends every state that was set before the event was fired, so the `ringing_alarm` sensor arrives before its `ringing` event (unit test `TestSensorsAndEvents`, and measured against Home Assistant, see [Verification](#verification-2)). A state set after an event may still arrive before it: at a dismissal, the sensor's `0` came before the `dismissed` event 11 times out of 13 and after it twice.
 
 Because events are lost while Home Assistant is not connected, the `alarm` event alone cannot tell whether an alarm rings now: after a restart of `clockd` during a ring, Home Assistant's last `alarm` event stays `ringing` (measured, see [Verification](#verification-2)). The binary sensor `alarm_ringing` is there for that: the main loop sets it every round from the alarm's state, and as a state it is sent again at every connect.
 
@@ -625,7 +625,37 @@ The unit tests cover:
 - with a recording player in place of the speaker: a silent alarm that rings, is snoozed, comes back and is dismissed, with only stops sent to the player; a silent alarm taking over from one with sound, and the other way round, and both at the same minute in either slot order, with the chime played in each case;
 - set mode saving slot 1 with `silent` off, and the alarm button keeping it.
 
-Nothing of the silent alarm was run on the clock yet: not that it stays quiet and leaves the amplifier off, not the display and wake-up light while it rings, not the events in Home Assistant for it. The `ringing_alarm` sensor was added after those checks and has only its unit tests: it was not seen in Home Assistant and not run on the clock.
+The silent alarm and the `ringing_alarm` sensor were then checked on the clock on 2026-12-09, paired with the same Home Assistant:
+
+- Alarms were set from Home Assistant. Taps were injected with `rawwrite`, the alarm and play buttons with `sendevent`.
+- A script on the clock read gpio-453 in `/sys/kernel/debug/gpio` and the night light's `brightness` every 250 ms.
+- The microphones were recorded during the rings (16 kHz, both channels). The first 3 s of each recording are the capture settling and are left out below.
+- A script in the container printed every `state_changed` of the clock's entities with Home Assistant's time. An automation on the `alarm` event entity's change to `ringing` fired an event carrying `states('sensor.<name>_ringing_alarm')`.
+- Settings: volume 1, `snooze_minutes` 1, `ring_timeout_minutes` 2, `wake_light` on with `wake_light_minutes` 1.
+
+| Step | Result |
+|------|--------|
+| pairing with the new build, settings file without `silent` | the file loaded without a line about it in the log. Home Assistant kept the 28 entity ids and unique ids and added `switch.<name>_alarm_1_silent` to `_alarm_3_silent` and `sensor.<name>_ringing_alarm` |
+| alarm 2 silent, 2 minutes ahead | `alarm 2: ringing for Wed 14:32 CET, silent` and no `audio: amplifier on` line. gpio-453 read `lo` in all 753 readings, from 75 s before the alarm to 45 s after the dismissal. The recording stayed at the quiet room's level, -84 to -85 dBFS RMS, for the 33 s after the alarm time |
+| the display and the light during that ring | the alarm icon bit (second chip, byte 2, bit 0) was set in one frame and clear in the next, every second, while the alarm rang and while it was snoozed; the display stayed lit. The night light rose from 1 at 60 s before the alarm to 255 at the alarm time, stayed at 255 during the snooze and went to 0 at the dismissal |
+| the same ring in Home Assistant | `ringing_alarm` `2.0`, then the `alarm` event `ringing`, then `alarm_ringing` `on` 0.5 s later and Alarm 2 `off` (a once alarm) |
+| a tap 25 s after the alarm | `alarm 2: snoozed for 1 minutes`. Home Assistant got `alarm_ringing` `off` and the `snoozed` event; `ringing_alarm` stayed `2.0` |
+| the end of the snooze | `alarm 2: snooze over`, the `ringing` event, `alarm_ringing` `on`. Still no amplifier line, gpio-453 `lo`, the recording at the quiet room's level |
+| the alarm button | `alarm 2: dismissed`; `alarm_ringing` `off`, `ringing_alarm` `0.0`, the `press` and `dismissed` events |
+| alarm 1 with sound at volume 1, for comparison | `audio: amplifier on`, gpio-453 `hi` from 2 s after the alarm time. The chime's peaks every 2 s rose from the room's level to -72 dBFS RMS at 31 s, with -83 dBFS between them |
+| 17 `ringing` events: 7 rings a minute apart alternating alarm 1 (sound) and alarm 2 (silent), and the rings of the other steps | at each of the 15 rings that changed `ringing_alarm`, the sensor's new value came earlier in the stream than the `ringing` event, 0.5 to 4.5 ms earlier by Home Assistant's time. The automation's template read the ringing alarm's number every time, also after a snooze, when the sensor did not change |
+| alarm 1 with sound ringing, silent alarm 2 due a minute later | `alarm 2: ringing for Wed 14:46 CET`, without `, silent`. gpio-453 stayed `hi`, and the amplifier went off 30 s after the dismissal. The chime started its 30 s rise from quiet again at the takeover: -75 dBFS RMS before it, the room's level in the 16 s recorded after it |
+| alarm 1 with sound snoozed by a tap, silent alarm 2 due during the snooze | the amplifier went off 30 s after the snooze. At the alarm time `alarm 2: ringing for Wed 14:49 CET`, without `, silent`, then `audio: amplifier on` and gpio-453 `hi` from 2 s after |
+| alarms 1 and 2 at the same minute: 1 silent and 2 with sound, then 1 with sound and 2 silent | the one with sound rang each time, with `audio: amplifier on` and gpio-453 `hi` from 2 s after; the other one did not ring |
+| Alarm 1 silent on, then set mode: alarm held 2.6 s, play pressed three times | `set mode: alarm 1 set to 14:53 once, on`. Home Assistant showed Alarm 1 `on` and Alarm 1 silent `off` |
+| Alarm 1 silent on, then two short presses on the alarm button | `alarm 1: 14:53 once, off, silent`, then `on, silent`. Alarm 1 silent stayed `on` in Home Assistant |
+| the alarms page posted with slot 1's Silent switch off, then slot 2's off and on again | each post showed `Saved.` and the switches as posted; Home Assistant followed within 2 s |
+| `clockd` restarted with silent off, on, on for slots 1 to 3 | `settings: alarm 3 07:00 once, off, silent` in the log; Home Assistant showed `off`, `on`, `on` again 3 s after the start |
+
+Home Assistant's own log had no warning or error from the pairing to the end.
+
+- Home Assistant shows the sensor's state as `2.0`, not `2`. A template that compares it with a whole number needs `| int`.
+- A silent ring that starts less than 30 s after a sound finds the amplifier still on. It only stops the sound, so the amplifier stays on until those 30 s are over: after a dismissal 20 s before a silent alarm, the log had `audio: amplifier off` 10 s into the silent ring (gpio-453 was not read then).
 
 Not tried (?): discovery by a Home Assistant that sees the clock's mDNS, `luna.local` as the host in the manual step, a change of `device_name` after pairing, the Visit link, and Home Assistant versions other than 2026.12.1.
 

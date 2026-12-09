@@ -353,7 +353,7 @@ In Home Assistant the device is named after the clock, made by Lenovo, model Sma
 | Tap | event | `tap`: the clock was tapped, the same tap that snoozes an alarm |
 | Alarm | event | `ringing`: an alarm starts to ring, and again when a snooze is over. `snoozed`: a tap snoozed it. `dismissed`: the alarm button stopped it. `timeout`: it stopped by itself after `ring_timeout_minutes` |
 | Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
-| Ringing alarm | sensor | the number of the alarm that rings or is snoozed, 0 when none does. It is set before the `ringing` event is sent, so an automation started by that event can read which alarm it is |
+| Ringing alarm | sensor | the number of the alarm that rings or is snoozed, 0 when none does. It is set before the `ringing` event is sent, so an automation started by that event can read which alarm it is. Home Assistant shows the number as `2.0`: compare it with `| int` in a template |
 | Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
 | Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
 | Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. With an alert entity set, the text of that entity (see [Weather from Home Assistant](#weather-from-home-assistant)). See [Weather](#weather) |
@@ -362,7 +362,7 @@ For an event entity, Home Assistant shows the time of the last event as its stat
 
 A button gives its event whatever the clock does with the press. For example, the alarm button that dismisses an alarm gives `press` as well as the alarm's `dismissed`. Two buttons pressed together give no event, so the [reset](#reset-and-setup-hotspot) gives none.
 
-An event that happens while Home Assistant is not connected is lost: Home Assistant does not get it later. So an automation that waits for `dismissed` after `ringing` can wait forever, for example when the clock restarts while an alarm rings. Use the Alarm ringing sensor for that: it always shows what the clock does now.
+An event that happens while Home Assistant is not connected is lost: Home Assistant does not get it later. So an automation that waits for `dismissed` after `ringing` can wait forever, for example when the clock restarts while an alarm rings. Use the Alarm ringing sensor for that: it always shows what the clock does now. When the clock reconnects, Home Assistant sets the Alarm event entity from unavailable back to its last event, so a trigger on any state change of that entity runs then too: give such a trigger `not_from: unavailable`.
 
 The device also has these controls:
 
