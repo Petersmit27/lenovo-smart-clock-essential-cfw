@@ -53,6 +53,7 @@ type LEDs struct {
 
 type request struct {
 	pattern Pattern
+	redraw  bool
 	quit    bool
 }
 
@@ -65,9 +66,7 @@ func Start(write func([12]byte) error) *LEDs {
 	return l
 }
 
-// Show replaces the pattern and stops following an audio level. Show(Off)
-// always writes the LEDs off, also when they are off already, so it also
-// clears what another program left on them.
+// Show replaces the pattern and stops following an audio level.
 func (l *LEDs) Show(p Pattern) {
 	l.level.Store(math.Float64bits(math.NaN()))
 	l.requests <- request{pattern: p}
@@ -79,6 +78,10 @@ func (l *LEDs) Level(v float64) {
 	l.level.Store(math.Float64bits(min(max(v, 0), 1)))
 }
 
+// Redraw writes the current pattern's frame again, also when it has not
+// changed, to replace what another program wrote to the LEDs.
+func (l *LEDs) Redraw() { l.requests <- request{redraw: true} }
+
 // Close switches the LEDs off and stops the goroutine.
 func (l *LEDs) Close() {
 	l.requests <- request{quit: true}
@@ -87,12 +90,12 @@ func (l *LEDs) Close() {
 
 func (l *LEDs) run() {
 	defer close(l.done)
-	failing := false
+	failing, stale := false, false
 	var last [12]byte
 	draw := func(f [12]byte) {
 		err := l.write(f)
 		if err == nil {
-			last = f
+			last, stale = f, false
 		}
 		if err != nil && !failing {
 			log.Printf("status LEDs: %v", err)
@@ -118,7 +121,14 @@ func (l *LEDs) run() {
 				draw([12]byte{})
 				return
 			}
-			pattern, started, smooth = r.pattern, time.Now(), 0
+			if r.redraw {
+				stale = true
+				if pattern != Off {
+					continue
+				}
+			} else {
+				pattern, started, smooth = r.pattern, time.Now(), 0
+			}
 			if pattern == Off {
 				ticker.Stop()
 				draw([12]byte{})
@@ -137,7 +147,7 @@ func (l *LEDs) run() {
 			pattern = Off
 			ticker.Stop()
 		}
-		if f != last || failing {
+		if f != last || failing || stale {
 			draw(f)
 		}
 	}

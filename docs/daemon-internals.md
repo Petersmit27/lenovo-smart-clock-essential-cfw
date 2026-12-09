@@ -907,12 +907,13 @@ The display's own light changes the reading by at most one count (see [hardware.
 
 ### Amplifier
 
-The amplifier is switched with the `Dummy Power` mixer control, through `/dev/snd/controlC0`. One `on` gives sound only 2.5 to 2.7 s later, because the driver only schedules a delayed job; a second `on` sets gpio-453 at once (see [hardware.md](hardware.md#speaker)). So:
+The amplifier is switched with the `Dummy Power` mixer control, through `/dev/snd/controlC0`. One `on` gives sound only 2.3 to 2.7 s later, because the driver only schedules a delayed job; a second `on` sets gpio-453 at once (see [hardware.md](hardware.md#speaker)). So:
 
 - When a sound starts and the amplifier is off, `clockd` writes `on` twice, opens the PCM device and writes one buffer (85 ms) of silence before the sound, because the amplifier needs about 70 ms from the GPIO edge to full sound.
 - When the sound ends, it drains the device, closes it and switches the amplifier off at once. `Stop` (a snooze, a dismissed alarm) does the same without the drain.
-- The delayed job of the first `on` still sets gpio-453 high about 2.7 s later, also after the `off`. So when the amplifier goes off less than 3.5 s after it went on, `clockd` writes `off` again 3.5 s after the `on`, unless a new sound has started by then. At exit it waits for that second `off`.
+- The delayed job of the first `on` still sets gpio-453 high 2.3 to 2.7 s later, also after the `off`. So when the amplifier goes off less than 3.5 s after it went on, `clockd` writes `off` again 3.5 s after the `on`, unless a new sound has started by then. At exit it waits for that second `off`.
 - At start it switches the amplifier off, with the same second `off` 3.5 s later.
+- Each time it stops Cast, it switches the amplifier off the same way, unless a sound plays. Cast switches the amplifier on during its own start: after a reboot on 2026-12-09, once `clockd` had stopped Cast, `Dummy Power` read `on` and gpio-453 was `hi` with no sound and no PCM device open (`/proc/asound/card0/pcm2p/sub0/status` `closed`). Earlier builds left it on like that until the first sound.
 
 Measured on the clock on 2026-12-09 with a test program that recorded the microphones through `audio.OpenMic` (16 kHz, +24 dB), polled gpio-453 in `/sys/kernel/debug/gpio` every 2 ms and injected a button press into `/dev/input/event0` (the sound counts from the first 10 ms window 15 dB above the floor before it, at the tone's frequency):
 
@@ -920,6 +921,9 @@ Measured on the clock on 2026-12-09 with a test program that recorded the microp
 |-------|--------|
 | volume tone from an idle amplifier, four presses of plus or minus (volumes 5 and 6) | gpio-453 high 6 to 29 ms before the test program noted the release of the button (`clockd` read the event first); the tone at the microphones 70 to 90 ms after that note, 96 to 102 ms after gpio-453 went high. Its level in 20 ms windows was within 2 dB of its peak from the first window on, then fell with the note's decay |
 | gpio-453 after the volume tone | low 0.38 to 0.40 s after it went high (the tone is 0.3 s); high again at 2.63 to 2.69 s from the driver's delayed job; low at 3.47 to 3.49 s from the second `off`; then low for the remaining 14.5 s of each run |
+| six presses of plus and minus within 3.6 s (at 0, 0.15, 1.0, 2.6, 3.45 and 3.55 s), back to the volume before | four tones; a press during a tone replaced it without a gap. gpio-453 was high during every tone and went low within 0.5 s after each; high again from 6.29 to 7.04 s (delayed job, then the second `off`), then low. No 10 ms window 15 dB above the floor while gpio-453 was low |
+| the player itself, from the test program: a 1 kHz tone at -35 dBFS looped, stopped, replaced and started again at 0, 0.5, 3.4, 3.6, 3.7, 6.9, 7.0, 7.05, 7.1 and 9.0 s | gpio-453 high during every sound; delayed jobs fired 2.27 to 2.65 s after the first `on`, each followed by the second `off` or by a new sound; no loud window while gpio-453 was low; low at the end |
+| the same tone looped for 70 s, then stopped | gpio-453 high 22 ms after the start and low 17 ms after the stop, with no change in between; the tone at the microphones without a 10 ms gap below -45 dBFS, between -33.5 and -30.5 dBFS throughout |
 | alarm at volume 1, dismissed after 25 s with the alarm button through `sendevent` | `alarm 2: ringing` and `audio: amplifier on` in the same second as the alarm time; the chime rang until the button, `alarm 2: dismissed` and `audio: amplifier off` in the same second; gpio-453 low within 2 ms polling of that and for the remaining 19 s |
 
 The chime's start could not be timed at the microphones: at volume 1 it starts 30 dB below the set level (-75 dBFS peak) and first rose 15 dB above the floor 6.1 s after gpio-453 went high. It is played by the same code as the volume tone. A louder alarm to time it was not run.
@@ -944,7 +948,7 @@ Verified with the microphones at volume 2: the chime rose from below the noise f
 
 ## Microphones
 
-`internal/audio` reads the microphones, for the voice assistant to come; nothing in `clockd` opens them yet. `audio.OpenMic` sets `PDM HCIC shift gain from coeff` to `shift with -0x4` (+24 dB, see [hardware.md](hardware.md#microphones)) and opens `/dev/snd/pcmC0D3c` (`hw:AMLAUGESOUND,3`) for 16 kHz mono `S16_LE`, periods of 256 frames (16 ms) and a buffer of 8 periods. `Read` blocks for the next samples; after an overrun it prepares the stream again and goes on. `Close` closes the device and sets the gain back to `keep with coeff`, the stock setting. Only one program can hold the device, and the level needs about 2.5 s to settle after opening, so the voice assistant is meant to keep it open while it listens. `audio.Level` gives the RMS level of a block of samples in dBFS, without the DC offset.
+`internal/audio` reads the microphones, for the voice assistant to come; nothing in `clockd` opens them yet. `audio.OpenMic` opens `/dev/snd/pcmC0D3c` (`hw:AMLAUGESOUND,3`) for 16 kHz mono `S16_LE`, periods of 256 frames (16 ms) and a buffer of 8 periods. Then it sets `PDM HCIC shift gain from coeff` to `shift with -0x4` (+24 dB, see [hardware.md](hardware.md#microphones)) and prepares the stream again, because the driver applies the setting only when a stream is prepared (`aml_pdm_dai_prepare` in Lenovo's kernel source). In this order, an open that fails because another program holds the microphones leaves that program's gain alone. `Read` blocks for the next samples; after an overrun it prepares the stream again and goes on. `Close` closes the device and sets the gain back to `keep with coeff`, the stock setting. Only one program can hold the device, and the level needs about 2.5 s to settle after opening, so the voice assistant is meant to keep it open while it listens. `audio.Level` gives the RMS level of a block of samples in dBFS, without the DC offset.
 
 For tests, `clockd -record FILE` records the microphones for 5 s (`-record-for` sets another length) into a WAV file, prints the level of each half second and exits. It runs next to the `clockd` that serves the clock, which does not use the microphones.
 
@@ -955,11 +959,13 @@ Measured on the clock on 2026-12-09 with `clockd -record` next to the running `c
 | 5 s, quiet room | -12.4 dBFS in the first 0.5 s, -45 and -54 in the next two, then -59 to -61 dBFS from 1.5 s on |
 | 8 s, a 1 kHz tone at -40 dBFS on both channels played with `aplay -D hw:0,2` from 3 s to 6 s (`Dummy Power` on twice before, off twice after) | -60 dBFS before, -35.4 dBFS during the tone (1 kHz component -32.4 dBFS), -60 dBFS after |
 
+The table was measured with the gain set before the open. With the open first and a second prepare, ten-millisecond windows of a quiet room had a median of -62.5 to -62.9 dBFS, against -62.5 to -63.3 dBFS with the gain set first (two runs each), so the second prepare applies the gain.
+
 The tone's level matches the -56.5 dBFS measured at the stock setting during the research of that day plus the 24 dB. The WAV file had 1 channel, 16 bits, 16000 Hz and 128000 frames for 8 s. `amixer cget` read `keep with coeff` after each recording. The volume tone and alarm measurements above ran with the microphones open in another process, and the tone's level envelope at the microphones showed no gap; `clockd` logged no audio error. The overrun path was not triggered.
 
 ## Status LEDs
 
-`internal/leds` owns the status LED file (see [hardware.md](hardware.md#status-leds-sn3112)). One goroutine computes 25 frames a second while a pattern shows and writes each frame that differs from the last one, all 12 bytes in one `write()`; while the LEDs are off it does nothing. It never reads the file, because reading turns the LEDs on white. At start it writes them off and logs `status LEDs off`; at exit it writes them off again. When `clockd` stops Cast, it asks the goroutine to write them off, so nothing else writes the file.
+`internal/leds` owns the status LED file (see [hardware.md](hardware.md#status-leds-sn3112)). One goroutine computes 25 frames a second while a pattern shows and writes each frame that differs from the last one, all 12 bytes in one `write()`; while the LEDs are off it does nothing. It never reads the file, because reading turns the LEDs on white. At start it writes them off and logs `status LEDs off`; at exit it writes them off again. When `clockd` stops Cast, which may have turned them on, it asks the goroutine to write the current frame again: all off while no pattern shows, so a pattern that shows is not cut short. Nothing else in `clockd` writes the file.
 
 The patterns are for the voice assistant, which does not exist yet; nothing in `clockd` shows them. All are in one soft blue (green 35 %, red 10 %, blue 100 % of a base brightness of 40 %, so blue is at 102 of 255), with brightness squared so that fades look even (?):
 

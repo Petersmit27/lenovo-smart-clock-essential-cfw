@@ -215,12 +215,12 @@ Both channels reach the single speaker at the same level, and together they add 
 The amplifier is switched with the `Dummy Power` mixer control:
 
 - Setting it `off` sets gpio-453 `lo` immediately.
-- Setting it `on` once sets gpio-453 `hi` only 2.5 to 2.7 s later. Sound comes out from that moment.
+- Setting it `on` once sets gpio-453 `hi` only 2.3 to 2.7 s later. Sound comes out from that moment.
 - Setting it `on` a second time sets gpio-453 `hi` at once (within 2 ms), and a tone comes out about 90 ms after the first write. Of that, about 70 ms is the amplifier itself, from the GPIO edge to full sound.
 - Driver bug: the delayed job of the first `on` still sets gpio-453 `hi` when it ends, also after an `off` in between, while the control reads `off`. Setting `off` again after the delay fixes it.
-- `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle.
+- `cast_shell` switches `Dummy Power` on and off during boot; afterwards it stays `off` while idle. Stopped during its start, Cast can leave it `on`.
 
-The delay is in the driver, not in the amplifier. In Lenovo's kernel source (`sound/soc/codecs/amlogic/dummy_codec_with_power.c`), `Dummy Power` is the only control of the codec on the speaker's link (TDM-C), and its power pin is `GPIOA_16` (gpio-453). Writing `on` while the codec's `inited` flag is 0 only schedules a delayed job and sets the flag; writing `on` while the flag is 1 sets the GPIO at once. `off` sets the GPIO low at once but does not cancel the job. The flag goes back to 0 when a stream on that link is closed. The source gives a delay of 280 ms; on the clock the job fired 2.54 to 2.71 s after the first write (polling `/sys/kernel/debug/gpio`, and in the kernel log), so the shipped kernel (firmware 1.56, newer than the 1.46 source) most likely uses a longer delay (?).
+The delay is in the driver, not in the amplifier. In Lenovo's kernel source (`sound/soc/codecs/amlogic/dummy_codec_with_power.c`), `Dummy Power` is the only control of the codec on the speaker's link (TDM-C), and its power pin is `GPIOA_16` (gpio-453). Writing `on` while the codec's `inited` flag is 0 only schedules a delayed job and sets the flag; writing `on` while the flag is 1 sets the GPIO at once. `off` sets the GPIO low at once but does not cancel the job. The flag goes back to 0 when a stream on that link is closed. The source gives a delay of 280 ms; on the clock the job fired 2.27 to 2.71 s after the first write (polling `/sys/kernel/debug/gpio`, and in the kernel log), so the shipped kernel (firmware 1.56, newer than the 1.46 source) most likely uses a longer delay (?).
 
 Measured with a test program that recorded the microphones while it played a 1 kHz tone at -40 dBFS (the "tone" is where it first rose 15 dB above the floor in 10 ms windows):
 

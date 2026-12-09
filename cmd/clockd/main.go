@@ -84,14 +84,15 @@ func main() {
 
 	stopStockServices()
 	lights := leds.Start(leds.WriteFile)
-	go keepCastStopped(lights)
+	speaker := audio.Start()
+	c.player = speaker
+	go keepCastStopped(lights, speaker)
 	go keepFallbackDNS()
 
 	disp, err := display.Open()
 	if err != nil {
 		log.Fatalf("display: %v", err)
 	}
-	c.player = audio.Start()
 	os.Remove(uploadPath)
 	os.Remove(partPath)
 

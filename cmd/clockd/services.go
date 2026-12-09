@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"smart-clock-cfw/internal/audio"
 	"smart-clock-cfw/internal/leds"
 )
 
@@ -19,7 +20,7 @@ var (
 
 // keepCastStopped stops Cast whenever it runs. At boot, init starts it
 // about 20 s after boot, after cast_installer, so later than clockd.
-func keepCastStopped(lights *leds.LEDs) {
+func keepCastStopped(lights *leds.LEDs, player *audio.Player) {
 	for ; ; time.Sleep(10 * time.Second) {
 		if out, err := exec.Command("/bin/pidof", "cast_shell").Output(); err != nil || len(out) == 0 {
 			continue
@@ -29,7 +30,8 @@ func keepCastStopped(lights *leds.LEDs) {
 		} else {
 			log.Printf("services: stopped cast")
 		}
-		lights.Show(leds.Off)
+		lights.Redraw()
+		player.SwitchOff()
 	}
 }
 

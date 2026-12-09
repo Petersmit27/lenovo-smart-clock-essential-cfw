@@ -17,7 +17,7 @@ const (
 	// a sound starts after one buffer of silence (85 ms).
 	leadPeriods = periods
 	// A first "Dummy Power" on starts a delayed job in the driver that sets
-	// gpio-453 high 2.5 to 2.7 s later, also after an off in between.
+	// gpio-453 high 2.3 to 2.7 s later, also after an off in between.
 	lateJob = 3500 * time.Millisecond
 )
 
@@ -49,6 +49,7 @@ type device interface {
 
 type request struct {
 	sound *Sound
+	off   bool
 	quit  bool
 }
 
@@ -74,6 +75,10 @@ func start(amplifier func(bool) error, open func() (device, error), lateJob time
 func (p *Player) Play(s Sound) { p.requests <- request{sound: &s} }
 
 func (p *Player) Stop() { p.requests <- request{} }
+
+// SwitchOff switches the amplifier off unless a sound plays, for when
+// another program left it on.
+func (p *Player) SwitchOff() { p.requests <- request{off: true} }
 
 // Close stops the sound and switches the amplifier off.
 func (p *Player) Close() {
@@ -108,9 +113,16 @@ func (p *Player) run() {
 	buf := make([]byte, periodFrames*frameBytes)
 	mix := make([]float64, periodFrames)
 	apply := func(r request) bool {
-		current = nil
-		if r.sound != nil {
+		switch {
+		case r.off:
+			if dev == nil {
+				poweredAt = time.Now()
+				switchOff()
+			}
+		case r.sound != nil:
 			current = &playing{Sound: *r.sound}
+		default:
+			current = nil
 		}
 		return !r.quit
 	}

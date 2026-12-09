@@ -67,6 +67,25 @@ func (r *recorder) last() ([12]byte, int) {
 	return r.frames[len(r.frames)-1], len(r.frames)
 }
 
+func TestRedrawKeepsPattern(t *testing.T) {
+	r := &recorder{}
+	l := Start(r.write)
+	l.Redraw()
+	time.Sleep(frameTime)
+	if f, n := r.last(); n != 2 || f != ([12]byte{}) {
+		t.Errorf("redraw while off: %d writes, last % x, want 2 writes of zeros", n, f)
+	}
+	l.Show(Steady)
+	time.Sleep(3 * frameTime)
+	steady, before := r.last()
+	l.Redraw()
+	time.Sleep(3 * frameTime)
+	if f, n := r.last(); n != before+1 || f != steady {
+		t.Errorf("redraw while steady: %d writes, last % x, want 1 write of % x", n-before, f, steady)
+	}
+	l.Close()
+}
+
 func TestRun(t *testing.T) {
 	r := &recorder{}
 	l := Start(r.write)

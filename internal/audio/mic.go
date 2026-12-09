@@ -2,6 +2,7 @@ package audio
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 )
@@ -24,15 +25,23 @@ type Mic struct {
 	buf []byte
 }
 
-// OpenMic sets the microphone gain to +24 dB and opens the microphones.
+// OpenMic opens the microphones and sets their gain to +24 dB.
 func OpenMic() (*Mic, error) {
-	if err := setControl(micGain, 1); err != nil {
-		return nil, err
-	}
 	dev, err := openPCM(pcmConfig{path: micPath, capture: true, format: formatS16LE, channels: 1, rate: MicRate, periodFrames: micPeriod, periods: micPeriods})
 	if err != nil {
-		setControl(micGain, 0)
 		return nil, err
+	}
+	if err := setControl(micGain, 1); err != nil {
+		dev.close()
+		return nil, err
+	}
+	// The driver applies the gain when the stream is prepared. Setting it
+	// before the open instead would also change it for another program that
+	// holds the microphones when this open fails.
+	if err := ioctl(dev.fd, ioctlPrepare, nil); err != nil {
+		dev.close()
+		setControl(micGain, 0)
+		return nil, fmt.Errorf("prepare: %w", err)
 	}
 	return &Mic{dev: dev}, nil
 }
