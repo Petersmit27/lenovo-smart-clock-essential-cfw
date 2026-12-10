@@ -1,0 +1,90 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: docker
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      TOKEN: ${{ github.token }}
+      SERVER: ${{ github.server_url }}
+      REPOSITORY: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl git jq g++-arm-linux-gnueabihf >/dev/null
+
+      - name: Install Go
+        run: |
+          case $(dpkg --print-architecture) in
+          amd64) arch=amd64 sum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
+          arm64) arch=arm64 sum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
+          *) echo "no Go download for this runner" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.4.linux-$arch.tar.gz
+          echo "$sum  /tmp/go.tar.gz" | sha256sum -c --quiet
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          ln -s /usr/local/go/bin/go /usr/local/bin/go
+          go version
+
+      - name: Check out the tag
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+              fetch -q --depth=1 "$SERVER/$REPOSITORY.git" "refs/tags/$TAG"
+          git checkout -q FETCH_HEAD
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          for os in darwin windows; do GOOS=$os go vet ./cmd/cfw; done
+          go test ./...
+
+      - name: Build clockd and cfw
+        run: |
+          mkdir -p dist/release
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath \
+              -ldflags="-s -w -X main.buildDate=$(date -u +%F)" -o dist/release/clockd ./cmd/clockd
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+              os=${target%/*} arch=${target#*/}
+              exe=cfw-$os-$arch
+              if test $os = windows; then exe=$exe.exe; fi
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+                  -ldflags="-s -w -X main.version=$TAG -X main.releaseURL=$SERVER/$REPOSITORY/releases/download/$TAG" \
+                  -o dist/release/$exe ./cmd/cfw
+          done
+          cp scripts/clockd_start.sh scripts/dnsmasq.conf dist/release/
+
+      - name: Build the wake word helper
+        run: |
+          scripts/build_wakeword.sh
+          cp build/clockd-wakeword.tar.gz dist/release/
+
+      - name: Write SHA256SUMS
+        run: |
+          cd dist/release
+          sha256sum * >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish the release
+        uses: https://code.forgejo.org/actions/forgejo-release@v2.13.4
+        with:
+          direction: upload
+          url: ${{ github.server_url }}
+          repo: ${{ github.repository }}
+          tag: ${{ github.ref_name }}
+          sha: ${{ github.sha }}
+          token: ${{ github.token }}
+          release-dir: dist/release
+          release-notes: "Downloads for this version. Check a file with: sha256sum -c SHA256SUMS --ignore-missing"

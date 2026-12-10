@@ -6,13 +6,15 @@ Installed, it starts at boot in place of Lenovo's updater. It can also run by ha
 
 ## Installing
 
-With root over adb (see [access.md](access.md)):
+With root over adb (see [access.md](access.md)), and `cfw` downloaded for your computer from the project's release page:
 
 ```
-go run ./cmd/cfw install
+cfw install
 ```
 
-The command builds `clockd` and installs:
+`cfw` from a release downloads `clockd`, its two `/system` files and the [wake word](#wake-word) helper from the same release, and checks each against the release's `SHA256SUMS` before it changes anything on the clock. From the repository, `go run ./cmd/cfw install` builds `clockd` from the source instead, and installs the wake word helper only when `scripts/build_wakeword.sh` has built it. An archive can also be given: `cfw install clockd-wakeword.tar.gz`, a file or a download address. Without one, `cfw` says so and installs `clockd` only.
+
+It installs:
 
 | File | Content |
 |------|---------|
@@ -22,10 +24,13 @@ The command builds `clockd` and installs:
 | `/system/bin/ota.orig` | Lenovo's updater, the original `/system/bin/ota` |
 | `/system/etc/dnsmasq.conf` | the setup hotspot's DHCP and DNS configuration, `scripts/dnsmasq.conf`, see [Reset and setup hotspot](#reset-and-setup-hotspot) |
 | `/system/etc/dnsmasq.conf.orig` | the original, with DHCP only |
+| `/data/cfw/bin/wakeword`, `/data/cfw/bin/wakeword-models/` | the wake word helper and its models, when an archive was found |
 
-`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). The script refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
+`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). `cfw install` refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
 
-Over adb on the network the script refuses to run while [developer access](#developer-access) is off on the clock, which it is before the first install: use USB for that.
+Over adb on the network `cfw install` refuses to run while [developer access](#developer-access) is off on the clock, which it is before the first install: use USB for that.
+
+When a download fails, for example because the release page needs a login, `cfw` stops before it changes anything. Download the files from the release page in a browser into one folder, with `SHA256SUMS`, and give that folder: `cfw -release <folder> install`.
 
 The stock services still start at every boot, and `clockd` stops them: for the first seconds after boot the stock clock face shows, then `clockd`'s.
 
@@ -35,17 +40,34 @@ The log is `/data/cfw/clockd.log`: `clockd`'s own lines, and a line from the sta
 
 `stop ota_service` stops the start script and `clockd`, without the clean exit described under [Exit](#exit), and `start ota_service` starts them again.
 
+### Uninstalling
+
 ```
-go run ./cmd/cfw uninstall
+cfw uninstall
 ```
 
-undoes the installation: it stops `clockd`, puts the original `ota` and `dnsmasq.conf` back, and removes `/system/bin/clockd` and the `clockd` binaries in `/data/cfw`. The settings, the log and the web UI logins (`sessions.json`) stay. The stock services come back with the next reboot.
+stops `clockd` and undoes everything `cfw install` changed on `/system`:
 
-That is also the way back to Google: after uninstalling and rebooting, Cast and the Lenovo services run as before, with the Wi-Fi network kept. `clockd` and Cast cannot run together, because Cast and its services own the speaker, the microphones, the status LEDs and the clock face. Whether Google still lets a clock with this 2022 firmware through its setup was not tested (?).
+- `/system/bin/ota` is Lenovo's updater again, from `ota.orig`, and `ota.orig` is removed.
+- `/system/etc/dnsmasq.conf` is the stock file again, from `dnsmasq.conf.orig`, and `dnsmasq.conf.orig` is removed.
+- `/system/bin/clockd` is removed.
+- In `/data/cfw`, the `clockd` binaries are removed (`clockd`, `clockd.prev`, `clockd.failed` and an unfinished upload).
+
+The rest of `/data/cfw` stays, so that a later install finds it: the settings and alarms, the web UI logins (`sessions.json`), the Home Assistant key (`homeassistant.json`), added wake words, the wake word helper and the log. `cfw uninstall -all` removes `/data/cfw` as a whole as well.
+
+The stock services come back with the next reboot, with the Wi-Fi network kept. `clockd` writes the Wi-Fi network in the stock format, so the stock firmware uses it as it is; a `wpa_supplicant.conf.bak` from an earlier change of network can be left in `/data/wifi`.
+
+After that, the stock firmware's own [factory reset](stock-firmware.md#factory-reset) (alarm and minus for 12 s) leaves nothing of `clockd`: it formats `/data`, which removes `/data/cfw` and `/data/wifi` with everything in them (measured on a stock clock), and `/system` is already stock. Whether that reset also checks or restores files on `/system` is not known (?); after `cfw uninstall` there is nothing of `clockd` left there either way.
+
+That uninstalling puts the stock `ota` and `dnsmasq.conf` back byte for byte was checked with the bash scripts that `cfw` replaced (see [Start script](daemon-internals.md#start-script)). `cfw uninstall` itself, `-all`, and an uninstall followed by a stock reset have not been run on a clock yet (?).
+
+What stays on purpose is root access: `factory_mode=0` in U-Boot's environment, which neither `cfw uninstall` nor a factory reset changes. It keeps adb as the way back. `cfw lock` (see [access.md](access.md#root-via-factory_mode)) sets it back to stock.
+
+That is also the way back to Google: after uninstalling and rebooting, Cast and the Lenovo services run as before. `clockd` and Cast cannot run together, because Cast and its services own the speaker, the microphones, the status LEDs and the clock face. Whether Google still lets a clock with this 2022 firmware through its setup was not tested (?).
 
 ## Updates
 
-The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. First the upload is checked and kept next to the binary as `/data/cfw/clockd.upload`. The page shows its size and SHA-256, to compare with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `cfw install`.
+The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. First the upload is checked and kept next to the binary as `/data/cfw/clockd.upload`. The page shows its size and SHA-256, to compare with the line for `clockd` in the release's `SHA256SUMS`, or with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `cfw install`.
 
 Over adb, `cfw push` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
@@ -70,7 +92,7 @@ How the port is kept from `adbd` is in [Developer access](daemon-internals.md#de
 
 ## Building and running
 
-`go run ./cmd/cfw push` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background. Over adb on the network this works only while [developer access](#developer-access) is on. With `clockd` installed, it stops `ota_service` before that start and starts it again after, so that the start script does not start the binary first, without the arguments:
+From the repository, `go run ./cmd/cfw push` builds the binary, copies it to `/data/cfw/clockd`, stops a running `clockd` and starts the new one in the background. Over adb on the network this works only while [developer access](#developer-access) is on. With `clockd` installed, it stops `ota_service` before that start and starts it again after, so that the start script does not start the binary first, without the arguments:
 
 ```
 go run ./cmd/cfw push            # normal logging
@@ -464,9 +486,9 @@ The wake word needs a helper program with the wake word models, `clockd-wakeword
 2. Press Upload. The page shows the file's SHA-256.
 3. Check that it matches the one published with the file, then press Install.
 
-The clock listens within a few seconds, without a restart. Over adb, `scripts/wakeword_push.sh clockd-wakeword.tar.gz` does the same.
+The clock listens within a few seconds, without a restart. Over adb, `cfw wakeword` does the same: it installs the archive of its own release, or the one given as a file or download address (`cfw wakeword clockd-wakeword.tar.gz`). `cfw install` installs it as well.
 
-To build the file yourself on Linux, run `scripts/build_wakeword.sh`. It needs `curl` and the cross compiler `g++-arm-linux-gnueabihf` of Ubuntu or Debian, takes about 10 minutes on two cores, and writes `build/clockd-wakeword.tar.gz`.
+To build the file yourself on Linux, run `scripts/build_wakeword.sh`. It needs `curl` and the cross compiler `g++-arm-linux-gnueabihf` of Ubuntu or Debian, takes about 10 minutes on two cores, and writes `build/clockd-wakeword.tar.gz`, which `go run ./cmd/cfw install` and `go run ./cmd/cfw wakeword` in the repository install without further arguments.
 
 Without the helper the clock works as before; only the wake word is off. The Home Assistant page of the web UI then says so, and the Wake word selects in Home Assistant stay unavailable.
 

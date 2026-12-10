@@ -10,7 +10,7 @@ I wanted to connect my Smart Clock Essential to Home Assistant without Google As
 
 As you may notice from the repo, this work is heavily clanker-assisted. My aim is still to make this a useful resource for humans, with deep research while keeping it accessible. Everything in the docs was checked against a real device, unless it's marked as inferred or (?).
 
-This repo is not a firmware image to flash. The stock system stays on the clock. `clockd`, a small daemon installed over adb, stops Google's software and replaces the clock face and alarm clock; it starts at boot in place of Lenovo's updater. Uninstalling it and rebooting brings the stock firmware back. It is a work in progress, with Home Assistant integration planned.
+This repo is not a firmware image to flash. The stock system stays on the clock. `clockd`, a small daemon installed over adb, stops Google's software and replaces the clock face and alarm clock; it starts at boot in place of Lenovo's updater. Uninstalling it and rebooting brings the stock firmware back. It is a work in progress.
 
 ## Features
 
@@ -20,21 +20,23 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 - A setup hotspot with a sign-in page, so a phone can give the clock its Wi-Fi network
 - adb and SSH, which root access leaves pen to the whole network, are closed unless you switch developer access on in the web UI. adb over USB stays open.
 - Names are looked up through your router's DNS server, with [Quad9](https://quad9.net/) as the fallback, in place of Google's
+- Home Assistant through its ESPHome integration: sensors, buttons, alarms, the night light, a media player for announcements, and a voice assistant with a wake word, see [docs/daemon.md](docs/daemon.md#home-assistant)
 - Documentation of the hardware and the stock firmware, so you can drive all of it yourself from a root shell
 
-Does not feature Google Assistant and casting by design. Home Assistant, Bluetooth audio, and voice assistant are planned, see [Plans](#plans).
+Does not feature Google Assistant and casting by design. Bluetooth audio is not built, see [Plans](#plans).
 
 <img src="docs/media/web-ui-status.png" width="720" alt="The status page of the web UI">
 
 ## Quick start
 
-If you have one of these clocks lying around, you need only a Linux computer and a USB cable; [Getting root](#getting-root) lists exactly what and how.
+If you have one of these clocks lying around, you need a computer, [adb](https://developer.android.com/tools/adb) and a USB cable; [Getting root](#getting-root) lists exactly what and how.
 
-1. [Get root](#getting-root) over USB. No soldering, no Google account, and it can be undone.
-2. [Back up the flash](#back-up-the-flash) before changing anything.
-3. Install [clockd](#clock-daemon): `go run ./cmd/cfw install`. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
-4. Open the web UI at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
-5. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
+1. Download `cfw` for your computer from the project's release page, see [Getting root](#getting-root).
+2. [Get root](#getting-root) over USB with `cfw unlock`. No soldering, no Google account, and it can be undone.
+3. [Back up the flash](#back-up-the-flash) with `cfw backup` before changing anything.
+4. Install [clockd](#clock-daemon) with `cfw install`. It downloads `clockd` and the wake word helper from the same release. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
+5. Open the web UI at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
+6. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
 
 ## Documentation
 
@@ -57,9 +59,11 @@ Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Sou
 
 ## Getting root
 
-You need a USB-A to USB-C cable (or USB A-to-A), a Linux computer with [Go](https://go.dev/) and [adb](https://developer.android.com/tools/adb), and nothing else. No Google account or app is involved. This voids any remaining warranty.
+You need a USB-A to USB-C cable (or USB A-to-A), a computer with [adb](https://developer.android.com/tools/adb), and nothing else. No Google account or app is involved. This voids any remaining warranty.
 
-All commands on the computer go through one tool, `cmd/cfw`, run from the repository with `go run ./cmd/cfw <command>`. It calls `adb` for everything except `unlock`, `lock` and `status`, which talk to the clock in USB burn mode.
+All commands on the computer go through one tool, `cfw`. Download it from the project's release page: `cfw-linux-amd64`, `cfw-linux-arm64`, `cfw-darwin-arm64` (Apple Silicon), `cfw-darwin-amd64` (Intel Mac), `cfw-windows-amd64.exe` or `cfw-windows-arm64.exe`. Rename it to `cfw` (`cfw.exe` on Windows), and on Linux and macOS make it executable with `chmod +x cfw`. To check the download, put `SHA256SUMS` from the same release next to it and run `sha256sum -c SHA256SUMS --ignore-missing` before renaming. With [Go](https://go.dev/) installed, `go run ./cmd/cfw <command>` in the repository runs the same tool from the source.
+
+`cfw` calls `adb` for everything except `unlock`, `lock` and `status`, which talk to the clock in USB burn mode. The examples below write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder.
 
 1. Allow normal users to access the clock while it is in USB burn mode:
    ```
@@ -67,32 +71,34 @@ All commands on the computer go through one tool, `cmd/cfw`, run from the reposi
    sudo udevadm control --reload
    ```
 2. Connect the USB-A port on the back of the clock to your computer.
-3. Run `go run ./cmd/cfw unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
+3. Run `cfw unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
 4. When the clock has booted, `adb shell` gives a root shell.
 
-`go run ./cmd/cfw lock` reverts it, and `go run ./cmd/cfw status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. It also builds for macOS and Windows, but neither is tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there.
+`cfw lock` reverts it, and `cfw status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. The macOS and Windows builds are not tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there first.
 
 ### Back up the flash
 
 Run this before changing anything:
 
 ```
-go run ./cmd/cfw backup dumps/flash-stock
+cfw backup flash-stock
 ```
 
 Root on a stock clock opens adb and a passwordless root shell over SSH to everyone on your network; `clockd` closes both unless you switch developer access on. Only root a clock on a network you trust.
 
-Without `clockd`, Wi-Fi can be set up over USB with `go run ./cmd/cfw wifi "<network name>" "<password>" <country code>`; see [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
+Without `clockd`, Wi-Fi can be set up over USB with `cfw wifi "<network name>" "<password>" <country code>`; see [docs/stock-firmware.md](docs/stock-firmware.md#wi-fi).
 
 ## Clock daemon
 
 `clockd` is what [Features](#features) describes. Install it with root over adb:
 
 ```
-go run ./cmd/cfw install
+cfw install
 ```
 
-It builds the daemon and puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. `go run ./cmd/cfw uninstall` plus a reboot brings the stock software back, with the Wi-Fi network kept.
+It downloads the daemon from the release that `cfw` came from and puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. It also installs the wake word helper for the voice assistant. Every download is checked against the release's `SHA256SUMS` first. When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. Later versions can be installed on the Update page of the web UI.
+
+`cfw uninstall` plus a reboot brings the stock software back, with the Wi-Fi network kept; `cfw uninstall -all` also removes the settings. Only root access stays. See [Uninstalling](docs/daemon.md#uninstalling).
 
 Holding the alarm and minus buttons for 12 seconds resets `clockd`: it clears the Wi-Fi network and the settings and starts the setup hotspot, see [docs/daemon.md](docs/daemon.md#reset-and-setup-hotspot). On the stock firmware the same buttons do a factory reset, which wipes `/data` but keeps root access, see [docs/stock-firmware.md](docs/stock-firmware.md#factory-reset).
 
@@ -100,7 +106,9 @@ See [docs/daemon.md](docs/daemon.md) to use it.
 
 ## Building
 
-The daemon is built and installed by `go run ./cmd/cfw install`, see [docs/daemon.md](docs/daemon.md#installing); during development `go run ./cmd/cfw push` builds, replaces and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running). Both cross-compile for the clock's 32-bit ARM userspace.
+From the repository, with [Go](https://go.dev/), `go run ./cmd/cfw install` builds the daemon from the source and installs it, see [docs/daemon.md](docs/daemon.md#installing); during development `go run ./cmd/cfw push` builds, replaces and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running). Both cross-compile for the clock's 32-bit ARM userspace.
+
+The wake word helper is C++ and is built on Linux with `scripts/build_wakeword.sh`, see [docs/daemon.md](docs/daemon.md#wake-word). `go run ./cmd/cfw install` and `go run ./cmd/cfw wakeword` then install the `build/clockd-wakeword.tar.gz` it writes.
 
 The small tools (`cmd/rawwrite`, `cmd/hciscan`) are built the same way and pushed to `/data/cfw/bin`:
 
@@ -110,27 +118,32 @@ adb shell mkdir -p /data/cfw/bin
 adb push build/rawwrite /data/cfw/bin/
 ```
 
+### Making a release
+
+A release holds `cfw` for six systems, `clockd`, its start script and `dnsmasq.conf`, the wake word archive and `SHA256SUMS`. The workflow `.forgejo/workflows/release.yml` builds them on a [Forgejo](https://forgejo.org/) forge and publishes them when a tag starting with `v` is pushed:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Each `cfw` gets the address of its own release built in (`-X main.releaseURL`, from the forge's address, the repository and the tag), so it downloads the `clockd` and the wake word archive of that release. A `cfw` built without it, as by `go build`, builds `clockd` from the repository and needs the wake word archive given as a file.
+
+Once, on the forge:
+
+- Enable Actions in the repository's settings, and Releases.
+- Register a [Forgejo runner](https://forgejo.org/docs/latest/admin/actions/) for the repository or the instance, with the label `docker` and Docker or Podman. The job runs in the image `ubuntu:24.04`, for amd64 or arm64, and needs internet access for apt, Go, the Go modules and the wake word sources. It took about 15 minutes on two cores when its steps were run by hand, most of it the wake word helper. The workflow itself has not run on a forge yet.
+- The release is created with the workflow's own token. If the forge refuses that (an error from the last step), create an access token with write access to the repository, store it as a secret, and give it to the last step as `token: ${{ secrets.NAME }}`.
+
+The release page has to be readable without a login, or `cfw` cannot download from it; it then says so, and the files can be downloaded in a browser and given with `-release <folder>`.
+
+`SHA256SUMS` is fetched from the same server as the files. It catches a broken or incomplete download and a file that does not belong to the release. It does not protect against someone who can change the release itself: they can change `SHA256SUMS` as well. HTTPS protects the way from the server.
+
+The wake word archive links the GNU C library statically, which brings obligations under the LGPL; see the licence notes under [Build](docs/daemon-internals.md#build) of the wake word helper (?, not a legal review).
+
 ## Plans
 
 What follows is what the research makes possible beyond `clockd`. Which parts get built is still open.
-
-### Home Assistant
-
-Most likely through MQTT with Home Assistant's discovery, so that the clock appears as a device without a custom integration. What it could offer:
-
-| Hardware | In Home Assistant |
-|----------|-------------------|
-| Buttons and mute switch | events and a switch state, to trigger automations |
-| Light sensor | illuminance sensor |
-| Proximity sensor | "hand over the clock" event |
-| Accelerometer | tap and movement events |
-| Status LEDs | four RGB lights, for notifications |
-| Night light | dimmable light |
-| Display | the clock face, plus short messages, numbers or icons sent from automations |
-| Speaker | media player for notifications, text-to-speech and alarms |
-| Microphones | a voice assistant satellite for Home Assistant's Assist, with the mute switch cutting the microphones |
-
-The clock would also take the weather and weather warnings from Home Assistant when it sends them, in place of Open-Meteo and MeteoAlarm. Alarms could be set from Home Assistant as well.
 
 ### Further research
 

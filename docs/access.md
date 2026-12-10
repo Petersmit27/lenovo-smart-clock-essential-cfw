@@ -64,12 +64,12 @@ Whether `imgread`/`bootm` verify the kernel signature has not been tested. The b
 
 ## Root via `factory_mode`
 
-`cmd/cfw` sets `factory_mode` through burn mode. It is based on [luna-unlock](https://github.com/pullasuti/luna-unlock), which did the same in Python with pyamlboot.
+`cfw` (`cmd/cfw`, see [Getting root](../README.md#getting-root)) sets `factory_mode` through burn mode. It is based on [luna-unlock](https://github.com/pullasuti/luna-unlock), which did the same in Python with pyamlboot.
 
 ```
-go run ./cmd/cfw status    # read only; leaves the clock parked in U-Boot
-go run ./cmd/cfw unlock    # factory_mode 0, then reset
-go run ./cmd/cfw lock      # factory_mode 1, then reset
+cfw status    # read only; leaves the clock parked in U-Boot
+cfw unlock    # factory_mode 0, then reset
+cfw lock      # factory_mode 1, then reset
 ```
 
 Run the command, then unplug and replug the clock's power; the tool catches the window by itself. It runs `setenv factory_mode N` and `saveenv`, and checks that both replied `success`. It then looks for `factory_mode=N` in U-Boot's environment in RAM (around `0x1ec9e000` on this clock) and only then sends `reset`. If any step fails, the clock is left parked and nothing is reset. The RAM check confirms `setenv`, not the copy in flash; the reboot shows whether `saveenv` worked.
@@ -106,7 +106,7 @@ The tool loads `libusb-1.0.dylib` at run time through [purego](https://github.co
 brew install libusb
 ```
 
-Without the library the tool stops at once and names this step. Run the tool as on Linux.
+Without the library the tool stops at once and names this step. Run the tool as on Linux. The release binaries are not signed, so macOS may refuse to start a `cfw` downloaded with a browser; `xattr -d com.apple.quarantine cfw` should allow it (?, not tried on a Mac).
 
 Verified: the macOS binaries cross-compile from Linux for arm64 and amd64 and pass `go vet`. Nothing was run on a Mac yet. Open: whether libusb opens the burn-mode device on macOS without a codeless kext or a permission prompt (?).
 
@@ -117,7 +117,7 @@ Testing on Linux: `go run -tags libusb ./cmd/cfw status` runs the same code agai
 The tool talks to the clock through WinUSB, a driver that ships with Windows, and finds the clock by its hardware ID `USB\VID_1B8E&PID_C003` (`cmd/cfw/usb_windows.go`). Nothing ships next to the binary. It builds for 64-bit Windows only (amd64 and arm64):
 
 ```
-go run .\cmd\cfw unlock
+cfw.exe unlock
 ```
 
 Bind WinUSB to the clock once with [Zadig](https://zadig.akeo.ie/): Device, Create New Device, VID `1B8E`, PID `C003`, driver WinUSB, Install. The device is created by hand because the burn-mode device is on the bus for about 2 s, too short to pick it from Zadig's list. The tool then reads the interface GUID that Zadig's driver writes into the device's registry key; that it does so is taken from libwdi's INF template, not measured (?).
