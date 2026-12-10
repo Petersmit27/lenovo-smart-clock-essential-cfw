@@ -56,7 +56,7 @@ MTD device nodes are in `/dev/mtd/` (`mtdN` and read-only `mtdNro`).
 
 ### Backup
 
-`scripts/backup_flash.sh [output dir]` reads every partition with `dd` from the read-only nodes, stages it in `/dev/shm`, pulls it and compares the on-device MD5 and the size. All partitions verify except `mtd0`: the kernel driver returns `read error: No such device` after 1044480 bytes. Read the bootloader through U-Boot if it is ever needed. The device's `nanddump` fails on every partition (`mtd_get_dev_info failed`).
+`go run ./cmd/cfw backup [output dir]` reads every partition with `dd` from the read-only nodes, stages it in `/dev/shm`, pulls it and compares the on-device MD5 and the size. All partitions verify except `mtd0`: the kernel driver returns `read error: No such device` after 1044480 bytes. Read the bootloader through U-Boot if it is ever needed. The device's `nanddump` fails on every partition (`mtd_get_dev_info failed`).
 
 The MD5 comparison only proves the transfer. Reads are repeatable: read again after a reboot, `tpl`, `misc`, `boot_a`, `boot_b` and `system_b` give the same MD5 as the backup. `factory` differs, because it is mounted read-write. `system_a`, `factory` and `data` are mounted while they are dumped, so their dumps are not consistent snapshots.
 
@@ -116,7 +116,7 @@ Wi-Fi does not depend on Cast. `init.rc` starts `wpa_supplicant` (as user `wifi`
 
 The network settings are a standard `wpa_supplicant` configuration in `/data/wifi/wpa_supplicant.conf`, with `ctrl_interface=/data/wifi` and `update_config=1`. Cast's setup flow writes the network into it. `wpa_cli -p /data/wifi status` works, so networks can probably be changed with `wpa_cli` without Cast (?). If the file is missing or damaged, `/setup/wpa_supplicant_setup.sh` replaces it with `/etc/wpa_supplicant.conf.in` at boot. That template has `ctrl_interface=/data/wifi`, `update_config=1` and `country=US`, and no network.
 
-`scripts/setup_wifi.sh "<network name>" "<password>" <country code>` writes that file over adb, with the two-letter country code for the radio rules, and tells `wpa_supplicant` to reload it; the previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot.
+`go run ./cmd/cfw wifi "<network name>" "<password>" <country code>` writes that file over adb, with the two-letter country code for the radio rules, and tells `wpa_supplicant` to reload it; the previous file is kept as `wpa_supplicant.conf.bak`. It works on a factory-reset clock that was never set up with the Google Home app, and the setting survives a reboot.
 
 `init.rc` writes `nameserver 8.8.8.8` to `/etc/resolv.conf` before `dhcpcd` replaces it. `dhcpcd`'s hook puts Google's servers first and last, with the router's between them, unless the property `disable_google_dns` is `true`. `clockd` sets it and adds Quad9, see [daemon.md](daemon.md#dns).
 
@@ -202,7 +202,7 @@ After a reset:
 - The clock is in setup mode: `hostapd` and `dnsmasq` run a hotspot on `uap0`, presumably for the Google Home app (?), see [Setup hotspot](#setup-hotspot).
 - The display shows only `--:--`, even after Wi-Fi is set up over USB and the time is synced. See [Clock face and weather](#clock-face-and-weather).
 
-`scripts/setup_wifi.sh` sets up Wi-Fi over USB on a reset clock: it connects while the setup hotspot keeps running, `sntpd` syncs the time as soon as the network is up, and after a reboot the clock reconnects and the setup hotspot no longer starts.
+`cfw wifi` sets up Wi-Fi over USB on a reset clock: it connects while the setup hotspot keeps running, `sntpd` syncs the time as soon as the network is up, and after a reboot the clock reconnects and the setup hotspot no longer starts.
 
 The reset count is kept in `/factory/persist_fdr_count`, which survives a reset.
 

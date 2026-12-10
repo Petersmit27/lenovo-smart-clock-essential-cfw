@@ -27,7 +27,7 @@ This is U-Boot's burn server, not the bootROM. Through [pyamlboot](https://githu
 - `bulkCmd` runs a U-Boot command line, e.g. `setenv`, `saveenv`, `reset`.
 - `readSimpleMemory` reads RAM.
 
-Once a tool has connected, the clock stays parked in U-Boot until it is reset or power-cycled. Tools must poll for the device and connect immediately; `cmd/unlock` polls every 20 ms. `unlock dump <addr> <len> <file>` saves a RAM range while the clock is parked.
+Once a tool has connected, the clock stays parked in U-Boot until it is reset or power-cycled. Tools must poll for the device and connect immediately; `cmd/cfw` polls every 20 ms. `cfw dump <addr> <len> <file>` saves a RAM range while the clock is parked.
 
 ### Protocol
 
@@ -39,7 +39,7 @@ The device has one interface with two bulk endpoints, `0x81` (in) and `0x02` (ou
 | read memory | `0xc0` (in) | `0x02` | address bits 31-16 / bits 15-0 | up to 64 bytes back |
 | U-Boot command | `0x40` (out) | `0x34` | 0 / 2 | the command line, zero-terminated, shorter than 128 bytes |
 
-After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. The replies are reliable when read ~1.5 s after the command. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/unlock` checks values by searching U-Boot's environment in RAM.
+After a U-Boot command, a 512-byte bulk read from endpoint `0x81` returns the status. It contains `success` when the command worked. The replies are reliable when read ~1.5 s after the command. U-Boot's console output (for example from `printenv`) goes to the UART, not to USB, which is why `cmd/cfw` checks values by searching U-Boot's environment in RAM.
 
 The bootROM has its own, separate USB mode. According to [haxx.in](https://haxx.in/posts/dumping-the-amlogic-a113x-bootrom/) the eFuses on this clock leave it enabled. The [amlogic-usbdl](https://github.com/frederic/amlogic-usbdl) bootROM exploit for S905D2/D3 does not apply to the A113X. Neither is needed for anything here.
 
@@ -54,7 +54,7 @@ U-Boot 2015.01. The environment can be read from RAM while parked; a copy lies a
 | `preboot` | `run bcb_cmd; run factory_reset_poweroff_protect;run upgrade_check;run storeargs;run adb_setting;run switch_bootmode;` |
 | `adb_setting` | `factory_mode == 1` appends `androidboot.debuggable=0 androidboot.secure=1`; otherwise `androidboot.debuggable=1 androidboot.secure=0` and a serial console on `ttyS0,115200` |
 | `switch_bootmode` | on `cold_boot` runs `try_auto_burn` (the burn window above) |
-| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, runs `setenv factory_mode 0; saveenv`, the same change as `unlock unlock`. Nothing in the environment calls it. `GPIOZ_0` is gpio-411, which the device tree assigns to the alarm button (see [hardware.md](hardware.md#buttons-and-mute-switch)). Holding the alarm button for more than 10 s from power-on did not unlock a locked clock, so either nothing calls it or it expects the opposite pin level (?) |
+| `factory_mode_key` | if `GPIOZ_0` is still active after 8 s, runs `setenv factory_mode 0; saveenv`, the same change as `cfw unlock`. Nothing in the environment calls it. `GPIOZ_0` is gpio-411, which the device tree assigns to the alarm button (see [hardware.md](hardware.md#buttons-and-mute-switch)). Holding the alarm button for more than 10 s from power-on did not unlock a locked clock, so either nothing calls it or it expects the opposite pin level (?) |
 | `recovery_from_udisk` | loads and runs `aml_autoscript` from a USB stick when the update path runs |
 | `initargs` | `rootfstype=ramfs init=/init ...` |
 
@@ -64,17 +64,17 @@ Whether `imgread`/`bootm` verify the kernel signature has not been tested. The b
 
 ## Root via `factory_mode`
 
-`cmd/unlock` sets `factory_mode` through burn mode. It is based on [luna-unlock](https://github.com/pullasuti/luna-unlock), which did the same in Python with pyamlboot.
+`cmd/cfw` sets `factory_mode` through burn mode. It is based on [luna-unlock](https://github.com/pullasuti/luna-unlock), which did the same in Python with pyamlboot.
 
 ```
-build/unlock status    # read only; leaves the clock parked in U-Boot
-build/unlock unlock    # factory_mode 0, then reset
-build/unlock lock      # factory_mode 1, then reset
+go run ./cmd/cfw status    # read only; leaves the clock parked in U-Boot
+go run ./cmd/cfw unlock    # factory_mode 0, then reset
+go run ./cmd/cfw lock      # factory_mode 1, then reset
 ```
 
 Run the command, then unplug and replug the clock's power; the tool catches the window by itself. It runs `setenv factory_mode N` and `saveenv`, and checks that both replied `success`. It then looks for `factory_mode=N` in U-Boot's environment in RAM (around `0x1ec9e000` on this clock) and only then sends `reset`. If any step fails, the clock is left parked and nothing is reset. The RAM check confirms `setenv`, not the copy in flash; the reboot shows whether `saveenv` worked.
 
-The clock used for this research came with `factory_mode=1`. Locked (`factory_mode=1`), adb is gone over USB and TCP and Cast works normally; unlocked, adb runs as root. Both directions were verified with luna-unlock. `cmd/unlock` was verified with `status`, `dump` and `unlock`: after `unlock` the clock reboots with adb as root.
+The clock used for this research came with `factory_mode=1`. Locked (`factory_mode=1`), adb is gone over USB and TCP and Cast works normally; unlocked, adb runs as root. Both directions were verified with luna-unlock. The same code, then still a separate tool `cmd/unlock`, was verified with `status`, `dump` and `unlock`: after `unlock` the clock reboots with adb as root. It moved into `cmd/cfw` unchanged; `cfw` itself has not been run against a clock in burn mode yet.
 
 The tool retries for 1.5 s when opening the device fails with a permission error, because udev applies the rule's permissions a moment after the device appears; without the retry it misses the window.
 
@@ -89,6 +89,42 @@ and adb runs as `uid=0(root)` over USB (`18d1:4e26`) and TCP port 5555.
 From Linux, `fw_printenv` reads U-Boot's environment (for example `fw_printenv factory_mode`), so the setting can be checked without burn mode. A factory reset does not change it: root access survives a reset.
 
 Unlocking also opens a root shell over SSH on port 22 without a password, to anyone on the network, see [stock-firmware.md](stock-firmware.md#ssh). adb on port 5555 is equally open. Only unlock a clock on a network you trust. With [clockd](daemon.md#developer-access) installed, both are closed unless its developer access setting is on. adb over USB stays open.
+
+## USB backends
+
+`cmd/cfw` has one USB backend per system, picked at build time. The commands, the polling and the protocol are the same on all three. Only the Linux backend is verified against a clock. When the device is on the bus but cannot be opened for 1.5 s, every backend stops with a hint for its system.
+
+### Linux: usbfs
+
+The tool talks to the kernel's USB device files under `/dev/bus/usb` directly (`cmd/cfw/usbfs_linux.go`). Install the udev rule from the [Cable](#cable) section. This is the path that was verified with `status`, `dump` and `unlock` on the research clock.
+
+### macOS: libusb
+
+The tool loads `libusb-1.0.dylib` at run time through [purego](https://github.com/ebitengine/purego), without cgo (`cmd/cfw/usb_libusb.go`). It looks in `/opt/homebrew/lib` (Apple Silicon), then `/usr/local/lib` (Intel), then the normal library search path. Install it with:
+
+```
+brew install libusb
+```
+
+Without the library the tool stops at once and names this step. Run the tool as on Linux.
+
+Verified: the macOS binaries cross-compile from Linux for arm64 and amd64 and pass `go vet`. Nothing was run on a Mac yet. Open: whether libusb opens the burn-mode device on macOS without a codeless kext or a permission prompt (?).
+
+Testing on Linux: `go run -tags libusb ./cmd/cfw status` runs the same code against the system's `libusb-1.0.so.0`, so the libusb path can be tried with the cable on Linux. Run without a clock, that build loaded the library, polled the bus for the wait time and ended with the same `no burn-mode device` message as the usbfs build.
+
+### Windows: WinUSB
+
+The tool talks to the clock through WinUSB, a driver that ships with Windows, and finds the clock by its hardware ID `USB\VID_1B8E&PID_C003` (`cmd/cfw/usb_windows.go`). Nothing ships next to the binary. It builds for 64-bit Windows only (amd64 and arm64):
+
+```
+go run .\cmd\cfw unlock
+```
+
+Bind WinUSB to the clock once with [Zadig](https://zadig.akeo.ie/): Device, Create New Device, VID `1B8E`, PID `C003`, driver WinUSB, Install. The device is created by hand because the burn-mode device is on the bus for about 2 s, too short to pick it from Zadig's list. The tool then reads the interface GUID that Zadig's driver writes into the device's registry key; that it does so is taken from libwdi's INF template, not measured (?).
+
+After unlocking, `adb shell` needs a driver for the clock's adb interface (`18d1:4e26`) as well, a different device from the burn-mode one. Whether Windows installs one by itself, or Google's USB driver has to be added, is not tested (?).
+
+Verified: the Windows binaries cross-compile from Linux for amd64 and arm64 and pass `go vet`. Nothing was run on Windows yet, the Zadig steps included. Open: whether Windows binds WinUSB fast enough to catch the 2 s window (?), and whether Windows gets a working adb driver for the booted clock (?).
 
 ## adb quirks
 

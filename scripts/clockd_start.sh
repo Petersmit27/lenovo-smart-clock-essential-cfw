@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Starts clockd and keeps it running; installed as /system/bin/ota by scripts/install_clockd.sh, run by init as ota_service.
+# Starts clockd and keeps it running; installed as /system/bin/ota by `cfw install`, run by init as ota_service.
 dir=/data/cfw
 fallback=/system/bin/clockd
 

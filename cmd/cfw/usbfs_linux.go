@@ -1,6 +1,9 @@
+//go:build linux && !libusb
+
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,8 +69,15 @@ func readHex(path string) uint16 {
 	return uint16(v)
 }
 
-func openDevice(path string) (*usbDevice, error) {
+func openBurnDevice(vendor, product uint16) (*usbDevice, error) {
+	path, ok := findDevice(vendor, product)
+	if !ok {
+		return nil, errNoDevice
+	}
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrPermission) {
+		return nil, fmt.Errorf("no permission to open %s (%w); add the udev rule from the README", path, os.ErrPermission)
+	}
 	if err != nil {
 		return nil, err
 	}
