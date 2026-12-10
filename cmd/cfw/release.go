@@ -71,13 +71,20 @@ func download(url, dir string) (string, error) {
 	if err := checkSum(sums, name, data); err != nil {
 		return "", fmt.Errorf("%s: %w", url, err)
 	}
-	file := filepath.Join(dir, name)
+	file := filepath.Join(dir, filepath.Base(name))
 	return file, os.WriteFile(file, data, 0o644)
 }
 
 func fetch(url string, limit int64) ([]byte, error) {
-	resp, err := httpClient.Get(url)
+	req, err := http.NewRequestWithContext(interruptCtx, http.MethodGet, url, nil)
 	if err != nil {
+		return nil, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if interrupted.Load() {
+			err = errInterrupted
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -89,6 +96,9 @@ func fetch(url string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil && interrupted.Load() {
+		err = errInterrupted
+	}
 	if err == nil && int64(len(data)) > limit {
 		err = fmt.Errorf("%s: larger than %d MB", url, limit>>20)
 	}

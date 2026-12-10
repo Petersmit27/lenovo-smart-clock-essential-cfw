@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"errors"
@@ -14,13 +15,14 @@ import (
 )
 
 var (
-	interrupted    atomic.Bool
-	errInterrupted = errors.New("interrupted")
+	interrupted                   atomic.Bool
+	errInterrupted                = errors.New("interrupted")
+	interruptCtx, cancelDownloads = context.WithCancel(context.Background())
 )
 
-// Ctrl-C also stops the adb call that is running. The command then stops at
-// its next adb call, so that its deferred cleanup on the clock still runs. A
-// second Ctrl-C quits at once.
+// Ctrl-C also stops the adb call or download that is running. The command
+// then stops at its next adb call, so that its deferred cleanup on the clock
+// still runs. A second Ctrl-C quits at once.
 func stopAtNextADBCall() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt)
@@ -29,6 +31,7 @@ func stopAtNextADBCall() {
 			if interrupted.Swap(true) {
 				os.Exit(130)
 			}
+			cancelDownloads()
 		}
 	}()
 }
