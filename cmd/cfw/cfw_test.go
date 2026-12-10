@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunRejectsWrongArguments(t *testing.T) {
@@ -203,27 +204,149 @@ func TestInterruptStopsAdbCallsButNotTheCleanup(t *testing.T) {
 	}
 }
 
-func TestUninstallCommands(t *testing.T) {
-	for _, all := range []bool{false, true} {
-		log := fakeADB(t, "", "yes\n")
+func transcriptADB(t *testing.T, yes string, md5s map[string]string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake adb is a shell script")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	var sums string
+	for path, sum := range md5s {
+		sums += `"md5sum ` + path + ` "*) echo ` + sum + ` ;;` + "\n"
+	}
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> ` + log + `
+test "$1" = shell || exit 0
+case "$2" in
+` + sums + `"md5sum "*) echo same ;;
+"df /system") printf 'Filesystem 1K-blocks Used Available Use%% Mounted on\n/dev/ubi5_0 135252 115852 26380 86%% /system\n' ;;
+*"echo \"clockd running"*) echo "clockd running, pid 1" ;;
+*"echo installed") echo installed ;;
+` + yes + `) echo yes ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "adb"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+func TestInstallTranscript(t *testing.T) {
+	rel := t.TempDir()
+	archive, _ := os.ReadFile(wakeArchive(t, map[string][]byte{"wakeword": armELF(false), "wakeword-models/a.json": []byte("{}")}))
+	files := map[string][]byte{"clockd": []byte("binary"), "clockd_start.sh": []byte("start"), "dnsmasq.conf": []byte("conf"), wakewordName: archive}
+	var sums string
+	for name, data := range files {
+		os.WriteFile(filepath.Join(rel, name), data, 0o644)
+		sums += sumLine(name, data)
+	}
+	os.WriteFile(filepath.Join(rel, "SHA256SUMS"), []byte(sums), 0o644)
+	defer func(old string, wait time.Duration) { releaseURL, restartWait = old, wait }(releaseURL, restartWait)
+	releaseURL, restartWait = rel, 0
+	clockdMD5, _ := localMD5(filepath.Join(rel, "clockd"))
+	wakeMD5, _ := localMD5(filepath.Join(rel, wakewordName))
+	log := transcriptADB(t, "NEVER", map[string]string{"/system/bin/clockd.new": clockdMD5, "/data/cfw/wakeword.tar.gz": wakeMD5})
+	if err := install(nil); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if got := strings.ReplaceAll(string(calls), rel, "REL"); got != installTranscript {
+		t.Errorf("got\n%s", got)
+	}
+}
+
+func TestUninstallTranscript(t *testing.T) {
+	for all, want := range map[bool]string{false: uninstallTranscript, true: strings.Replace(uninstallTranscript,
+		"rm -f /data/cfw/clockd /data/cfw/clockd.new /data/cfw/clockd.prev /data/cfw/clockd.failed /data/cfw/clockd.upload /data/cfw/clockd.upload.part", "rm -rf /data/cfw", 1)} {
+		log := transcriptADB(t, `"test -f "*`, nil)
 		if err := uninstall(all); err != nil {
 			t.Fatalf("all %t: %v", all, err)
 		}
-		calls, _ := os.ReadFile(log)
-		for _, want := range []string{
-			"cp -p /system/bin/ota.orig /system/bin/ota.new",
-			"cp -p /system/etc/dnsmasq.conf.orig /system/etc/dnsmasq.conf.new",
-			"mv /system/bin/ota.new /system/bin/ota\n",
-			"rm /system/bin/ota.orig /system/bin/clockd\n",
-			"mv /system/etc/dnsmasq.conf.new /system/etc/dnsmasq.conf && rm /system/etc/dnsmasq.conf.orig\n",
-			map[bool]string{false: "rm -f /data/cfw/clockd ", true: "rm -rf /data/cfw\n"}[all],
-		} {
-			if !strings.Contains(string(calls), want) {
-				t.Errorf("all %t: no %q in\n%s", all, want, calls)
-			}
-		}
-		if !all && strings.Contains(string(calls), "rm -rf /data/cfw") {
-			t.Errorf("uninstall without -all removes /data/cfw:\n%s", calls)
+		if calls, _ := os.ReadFile(log); string(calls) != want {
+			t.Errorf("all %t: got\n%s", all, calls)
 		}
 	}
 }
+
+const installTranscript = `get-serialno
+shell df /system
+shell test -f /system/bin/ota.orig && echo yes
+shell grep -q clockd /system/bin/ota && echo yes
+shell cp -p /system/bin/ota /system/bin/ota.orig.new
+shell md5sum /system/bin/ota | cut -d" " -f1
+shell md5sum /system/bin/ota.orig.new | cut -d" " -f1
+shell mv /system/bin/ota.orig.new /system/bin/ota.orig
+shell test -f /system/etc/dnsmasq.conf.orig && echo yes
+shell grep -q "^address=" /system/etc/dnsmasq.conf && echo yes
+shell cp -p /system/etc/dnsmasq.conf /system/etc/dnsmasq.conf.orig.new
+shell md5sum /system/etc/dnsmasq.conf | cut -d" " -f1
+shell md5sum /system/etc/dnsmasq.conf.orig.new | cut -d" " -f1
+shell mv /system/etc/dnsmasq.conf.orig.new /system/etc/dnsmasq.conf.orig
+shell mkdir -p /data/cfw
+push REL/clockd /data/cfw/clockd.new
+push REL/clockd_start.sh /system/bin/ota.new
+push REL/dnsmasq.conf /system/etc/dnsmasq.conf.new
+shell chmod 755 /data/cfw/clockd.new /system/bin/ota.new
+    chmod 644 /system/etc/dnsmasq.conf.new
+    cp /data/cfw/clockd.new /system/bin/clockd.new && chmod 755 /system/bin/clockd.new
+shell md5sum /system/bin/clockd.new | cut -d" " -f1
+shell sync
+    mv /system/bin/clockd.new /system/bin/clockd
+    mv /data/cfw/clockd.new /data/cfw/clockd
+    mv /system/bin/ota.new /system/bin/ota
+    mv /system/etc/dnsmasq.conf.new /system/etc/dnsmasq.conf
+    sync
+    killall clockd 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done
+shell setsid nohup sh -c 'stop ota_service; start ota_service' >/dev/null 2>&1 </dev/null & sleep 1
+wait-for-device
+shell df /system
+shell pidof clockd >/dev/null && echo "clockd running, pid $(pidof clockd)" || tail -n 20 /data/cfw/clockd.log
+shell mkdir -p /data/cfw/bin
+push REL/clockd-wakeword.tar.gz /data/cfw/wakeword.tar.gz
+shell md5sum /data/cfw/wakeword.tar.gz | cut -d" " -f1
+shell set -e
+    cd /data/cfw/bin
+    rm -rf wakeword.new
+    mkdir wakeword.new
+    unpacked=yes
+    busybox tar -xzf /data/cfw/wakeword.tar.gz -C wakeword.new || unpacked=no
+    rm /data/cfw/wakeword.tar.gz
+    if test $unpacked = no || ! test -f wakeword.new/wakeword || ! test -d wakeword.new/wakeword-models; then rm -rf wakeword.new; exit 1; fi
+    rm -rf wakeword-models.prev
+    if test -d wakeword-models; then mv wakeword-models wakeword-models.prev; fi
+    mv wakeword.new/wakeword-models wakeword-models
+    mv wakeword.new/wakeword wakeword
+    rm -rf wakeword.new wakeword-models.prev
+    sync
+    echo installed
+shell rm -rf /data/cfw/wakeword.tar.gz /data/cfw/bin/wakeword.new
+shell rm -f /system/bin/ota.orig.new /system/etc/dnsmasq.conf.orig.new /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new
+`
+
+const uninstallTranscript = `shell test -f /system/bin/ota.orig && echo yes
+shell test -f /system/etc/dnsmasq.conf.orig && echo yes
+shell cp -p /system/bin/ota.orig /system/bin/ota.new
+shell md5sum /system/bin/ota.new | cut -d" " -f1
+shell md5sum /system/bin/ota.orig | cut -d" " -f1
+shell cp -p /system/etc/dnsmasq.conf.orig /system/etc/dnsmasq.conf.new
+shell md5sum /system/etc/dnsmasq.conf.new | cut -d" " -f1
+shell md5sum /system/etc/dnsmasq.conf.orig | cut -d" " -f1
+shell killall clockd 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do pidof clockd >/dev/null || break; sleep 1; done
+    stop ota_service
+    sync
+    mv /system/bin/ota.new /system/bin/ota
+    mv /system/etc/dnsmasq.conf.new /system/etc/dnsmasq.conf && rm /system/etc/dnsmasq.conf.orig
+    rm -f /system/bin/clockd /system/bin/clockd.new /system/bin/ota.orig.new /system/etc/dnsmasq.conf.orig.new
+    rm -f /data/cfw/clockd /data/cfw/clockd.new /data/cfw/clockd.prev /data/cfw/clockd.failed /data/cfw/clockd.upload /data/cfw/clockd.upload.part
+    sync
+    rm /system/bin/ota.orig
+    sync
+    start ota_service
+    md5sum /system/bin/ota
+    df /system
+shell rm -f /system/bin/ota.new /system/etc/dnsmasq.conf.new
+`

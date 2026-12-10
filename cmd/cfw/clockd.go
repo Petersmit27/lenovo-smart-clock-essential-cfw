@@ -91,13 +91,16 @@ func keepOriginal(path, isOurs, ours string) error {
 		}
 		return err
 	}
-	if err := clockPrint("cp -p " + path + " " + path + ".orig"); err != nil {
+	if err := clockPrint("cp -p " + path + " " + path + ".orig.new"); err != nil {
 		return err
 	}
-	if same, err := sameRemoteMD5(path, path+".orig"); err != nil || !same {
+	if same, err := sameRemoteMD5(path, path+".orig.new"); err != nil || !same {
 		if err == nil {
 			err = fmt.Errorf("the copy %s.orig differs from %s", path, path)
 		}
+		return err
+	}
+	if err := clockPrint("mv " + path + ".orig.new " + path + ".orig"); err != nil {
 		return err
 	}
 	fmt.Printf("kept the original as %s.orig\n", path)
@@ -138,6 +141,7 @@ func install(args []string) error {
 		return fmt.Errorf("/system has %d KB free, %d KB are needed", freeKB, needKB)
 	}
 
+	defer cleanUp("rm -f /system/bin/ota.orig.new /system/etc/dnsmasq.conf.orig.new /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new")
 	if err := keepOriginal("/system/bin/ota", "grep -q clockd /system/bin/ota", "the start script"); err != nil {
 		return err
 	}
@@ -148,7 +152,6 @@ func install(args []string) error {
 	if err := clockPrint("mkdir -p /data/cfw"); err != nil {
 		return err
 	}
-	defer cleanUp("rm -f /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new")
 	for _, p := range [][2]string{
 		{files.clockd, "/data/cfw/clockd.new"},
 		{files.start, "/system/bin/ota.new"},
@@ -245,7 +248,7 @@ func uninstall(all bool) error {
 	if err := copyOnClock("/system/bin/ota.orig", "/system/bin/ota.new"); err != nil {
 		return err
 	}
-	removeData := "rm -f /data/cfw/clockd /data/cfw/clockd.prev /data/cfw/clockd.failed /data/cfw/clockd.upload /data/cfw/clockd.upload.part"
+	removeData := "rm -f /data/cfw/clockd /data/cfw/clockd.new /data/cfw/clockd.prev /data/cfw/clockd.failed /data/cfw/clockd.upload /data/cfw/clockd.upload.part"
 	if all {
 		removeData = "rm -rf /data/cfw"
 	}
@@ -261,9 +264,11 @@ func uninstall(all bool) error {
     stop ota_service
     sync
     mv /system/bin/ota.new /system/bin/ota
-    rm /system/bin/ota.orig /system/bin/clockd
-    ` + removeData + `
     ` + restoreDnsmasq + `
+    rm -f /system/bin/clockd /system/bin/clockd.new /system/bin/ota.orig.new /system/etc/dnsmasq.conf.orig.new
+    ` + removeData + `
+    sync
+    rm /system/bin/ota.orig
     sync
     start ota_service
     md5sum /system/bin/ota
@@ -334,13 +339,15 @@ func quoteArgs(args []string) string {
 	return b.String()
 }
 
+var restartWait = 6 * time.Second
+
 // The new clockd restarts adbd when developer access is off, which ends this
 // adb session, so the restart runs detached on the clock.
 func restartDetached(script string) error {
 	if err := clockPrint("setsid nohup sh -c " + shellQuote(script) + " >/dev/null 2>&1 </dev/null & sleep 1"); err != nil {
 		return err
 	}
-	time.Sleep(6 * time.Second)
+	time.Sleep(restartWait)
 	return adb("wait-for-device")
 }
 
