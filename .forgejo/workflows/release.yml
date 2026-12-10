@@ -15,7 +15,6 @@ jobs:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
-      TOKEN: ${{ github.token }}
       SERVER: ${{ github.server_url }}
       REPOSITORY: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
@@ -39,6 +38,8 @@ jobs:
           go version
 
       - name: Check out the tag
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           git init -q .
           git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \

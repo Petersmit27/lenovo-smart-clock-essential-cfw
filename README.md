@@ -137,6 +137,8 @@ Once, on the forge:
 
 The release page has to be readable without a login, or `cfw` cannot download from it; it then says so, and the files can be downloaded in a browser and given with `-release <folder>`.
 
+The release action creates the release as a draft, uploads the files and then publishes it. It does not replace an existing release, so a run for a tag that already has a release fails, also when that release is a draft left by a failed run (?: the action's script creates the release without looking for one first; not tried). Delete that release on the forge before running the workflow again.
+
 `SHA256SUMS` is fetched from the same server as the files. It catches a broken or incomplete download and a file that does not belong to the release. It does not protect against someone who can change the release itself: they can change `SHA256SUMS` as well. HTTPS protects the way from the server.
 
 The wake word archive links the GNU C library statically, which brings obligations under the LGPL; see the licence notes under [Build](docs/daemon-internals.md#build) of the wake word helper (?, not a legal review).
