@@ -454,32 +454,37 @@ The status LEDs show what the voice assistant does:
 
 ### Wake word
 
-Say the wake word, then the question. The clock plays a short sound, the LEDs light up blue, and Home Assistant listens. The clock listens for Okay Nabu or Hey Jarvis, at most two at once, each with its own assistant (pipeline). Both are trained on English speech.
+Say the wake word, wait about half a second, then ask the question. The clock plays a short sound, the LEDs light up blue, and Home Assistant listens. The clock does not listen while its sound plays, so a question that follows at once loses its first word. With the wake sound off, the question can follow at once.
 
-The wake word needs a helper program with the wake word models, `clockd-wakeword.tar.gz`. It is not part of `clockd`. To install it:
+The clock knows two wake words: Okay Nabu and Hey Jarvis. Okay Nabu is trained on English, Dutch, French, German, Italian, Spanish and Swedish speech, Hey Jarvis on English. Up to two can be active at once, each with its own assistant (pipeline).
 
-- In the web UI: open Update, choose `clockd-wakeword.tar.gz`, Upload, check that the SHA-256 shown matches the one published with the file, then Install. The clock listens within a few seconds; no restart.
-- Over adb: `scripts/wakeword_push.sh clockd-wakeword.tar.gz`.
+The wake word needs a helper program with the wake word models, `clockd-wakeword.tar.gz`. It is a separate download, not part of `clockd`. To install it in the web UI:
 
-To build it yourself on Linux: `scripts/build_wakeword.sh` (needs `curl` and Ubuntu's or Debian's `g++-arm-linux-gnueabihf`; about 10 minutes on two cores). It writes `build/clockd-wakeword.tar.gz`.
+1. Open Update and choose `clockd-wakeword.tar.gz`.
+2. Press Upload. The page shows the file's SHA-256.
+3. Check that it matches the one published with the file, then press Install.
 
-Without the helper the clock works as before and only the wake word is off; the Home Assistant page of the web UI says so, and Home Assistant's Wake word selects stay unavailable.
+The clock listens within a few seconds, without a restart. Over adb, `scripts/wakeword_push.sh clockd-wakeword.tar.gz` does the same.
 
-Choosing the wake words, on the clock's device page in Home Assistant:
+To build the file yourself on Linux, run `scripts/build_wakeword.sh`. It needs `curl` and the cross compiler `g++-arm-linux-gnueabihf` of Ubuntu or Debian, takes about 10 minutes on two cores, and writes `build/clockd-wakeword.tar.gz`.
 
-1. Wake word: the first wake word, Okay Nabu after the install. Assistant: the pipeline it starts.
-2. Wake word 2 and Assistant 2: a second wake word with another pipeline, for example one in another language. "No wake word" switches one off.
+Without the helper the clock works as before; only the wake word is off. The Home Assistant page of the web UI then says so, and the Wake word selects in Home Assistant stay unavailable.
 
-The clock keeps the choice (`wake_words` in the settings), also when Home Assistant is away.
+To choose the wake words, open the clock's device page in Home Assistant:
 
-Settings for the wake word, in Home Assistant and on the Settings page (Sound):
+1. Wake word: the first wake word. Assistant: the pipeline it starts.
+2. Wake word 2 and Assistant 2: a second wake word with another pipeline, for example one in another language.
 
-- Wake word sensitivity: slightly sensitive (the default), moderately sensitive, very sensitive. More sensitive hears the wake word from further away and through more noise, and wakes up by mistake more often.
-- Wake sound: the sound when the clock hears the wake word: soft (the default), rising, low, or off. It plays at the media volume, 6 dB softer. To hear all three in a row: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
+"No wake word" switches one off. The clock keeps the choice (`wake_words` in the settings), also while Home Assistant is away. After the install the clock listens for Okay Nabu. Right after pairing, the first Wake word select can show "No wake word" even so; choose Okay Nabu there, or reload the clock in Home Assistant.
+
+Two settings, in Home Assistant and on the Settings page under Sound:
+
+- Wake word sensitivity: slightly sensitive (the default), moderately sensitive or very sensitive. A more sensitive setting hears the wake word from further away and through more noise, but wakes up by mistake more often.
+- Wake sound: soft (the default), rising, low or off. It plays at the media volume, 6 dB softer. To hear the three sounds: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
 
 The clock does not react to the wake word:
 
-- while it plays sound (media, a reply, an announcement, an alarm) and for 1 second after, so that its own speaker does not wake it;
+- while it plays sound (media, a reply, an announcement, an alarm), and for 1 second after, so that its own speaker does not wake it;
 - while an alarm rings, also a silent one, and during a conversation;
 - while the microphones are muted, and while Home Assistant is not connected (the microphones are closed then).
 
