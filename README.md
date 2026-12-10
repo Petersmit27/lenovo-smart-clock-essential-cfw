@@ -20,7 +20,7 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 - A setup hotspot with a sign-in page, so a phone can give the clock its Wi-Fi network
 - adb and SSH, which root access leaves open to the whole network, are closed unless you switch developer access on in the web UI. adb over USB stays open.
 - Names are looked up through your router's DNS server, with [Quad9](https://quad9.net/) as the fallback, in place of Google's
-- Home Assistant through its ESPHome integration: sensors, buttons, alarms, the night light, a media player for announcements, and a voice assistant with a wake word, see [docs/daemon.md](docs/daemon.md#home-assistant)
+- Home Assistant through its ESPHome integration: sensors, buttons, alarms, the night light, a media player, and a voice assistant with a wake word, see [docs/home-assistant.md](docs/home-assistant.md)
 - Documentation of the hardware and the stock firmware, so you can drive all of it yourself from a root shell
 
 Does not feature Google Assistant and casting by design. Bluetooth audio is not built, see [Plans](#plans).
@@ -35,15 +35,18 @@ If you have one of these clocks lying around, you need a computer, [adb](https:/
 2. [Get root](#getting-root) over USB with `cfw unlock`. No soldering, no Google account, and it can be undone.
 3. [Back up the flash](#back-up-the-flash) with `cfw backup` before changing anything.
 4. Install [clockd](#clock-daemon) with `cfw install`. It downloads `clockd` and the wake word helper from the same release. A clock without a Wi-Fi network (for example after a factory reset) then starts its setup hotspot, on which a phone enters the code from the display and then the network.
-5. Open the web UI at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
-6. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
+5. Open the web UI at `http://luna.local/` or at the clock's address (your router's client list shows it, or `adb shell ip addr show wlan0`; see [docs/daemon.md](docs/daemon.md#web-ui)), enter the code from the display, and set your location for the weather and your alarms.
+6. To use the clock with Home Assistant, pair it on the web UI's Home Assistant page, see [docs/home-assistant.md](docs/home-assistant.md).
+7. To tinker further, read [docs/hardware.md](docs/hardware.md): the display, LEDs, buttons, sensors, speaker and microphones from a root shell. Stop `clockd` first with `adb shell stop ota_service`, because it drives the display, the speaker and the buttons itself.
 
 ## Documentation
 
-If you only want the clock without Google, [docs/daemon.md](docs/daemon.md) is the manual. If you want to tinker, start with [docs/hardware.md](docs/hardware.md) and [docs/access.md](docs/access.md).
+If you only want the clock without Google, [docs/daemon.md](docs/daemon.md) is the manual, and [docs/home-assistant.md](docs/home-assistant.md) adds Home Assistant. If you want to tinker, start with [docs/hardware.md](docs/hardware.md) and [docs/access.md](docs/access.md).
 
 - [docs/daemon.md](docs/daemon.md): the manual for `clockd`
+- [docs/home-assistant.md](docs/home-assistant.md): the manual for Home Assistant, the media player and the voice assistant
 - [docs/daemon-internals.md](docs/daemon-internals.md): how `clockd` works and how it was verified
+- [docs/home-assistant-internals.md](docs/home-assistant-internals.md): how the Home Assistant parts work and how they were verified
 - [docs/access.md](docs/access.md): getting root
 - [docs/hardware.md](docs/hardware.md): the hardware and how to drive it from a root shell
 - [docs/stock-firmware.md](docs/stock-firmware.md): the stock firmware and its components
@@ -61,20 +64,27 @@ Lenovo publishes the GPL source code for an older build, `1.46.0.0.2`: [Open Sou
 
 You need a USB-A to USB-C cable (or USB A-to-A), a computer with [adb](https://developer.android.com/tools/adb), and nothing else. No Google account or app is involved. This voids any remaining warranty.
 
-All commands on the computer go through one tool, `cfw`. Download it from the project's release page: `cfw-linux-amd64`, `cfw-linux-arm64`, `cfw-darwin-arm64` (Apple Silicon), `cfw-darwin-amd64` (Intel Mac), `cfw-windows-amd64.exe` or `cfw-windows-arm64.exe`. Rename it to `cfw` (`cfw.exe` on Windows), and on Linux and macOS make it executable with `chmod +x cfw`. To check the download, put `SHA256SUMS` from the same release next to it and run `sha256sum -c SHA256SUMS --ignore-missing` before renaming. With [Go](https://go.dev/) installed, `go run ./cmd/cfw <command>` in the repository runs the same tool from the source.
+Everything on the computer is done with one tool, `cfw`. Download it from the project's release page:
 
-`cfw` calls `adb` for everything except `unlock`, `lock`, `status` and `dump`, which talk to the clock in USB burn mode. The examples below write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder.
+| System | File |
+|--------|------|
+| Linux | `cfw-linux-amd64`, `cfw-linux-arm64` |
+| macOS | `cfw-darwin-arm64` (Apple Silicon), `cfw-darwin-amd64` (Intel) |
+| Windows | `cfw-windows-amd64.exe`, `cfw-windows-arm64.exe` |
 
-1. Allow normal users to access the clock while it is in USB burn mode:
+To check the download, put `SHA256SUMS` from the same release next to it and run `sha256sum -c SHA256SUMS --ignore-missing`. Then rename it to `cfw` (`cfw.exe` on Windows), and on Linux and macOS make it executable with `chmod +x cfw`. The examples here write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder. With [Go](https://go.dev/) installed, `go run ./cmd/cfw <command>` in the repository runs the same tool from the source.
+
+1. Allow `cfw` to reach the clock while it is in USB burn mode. On Linux, as a normal user:
    ```
    echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1b8e", ATTR{idProduct}=="c003", MODE="0666"' | sudo tee /etc/udev/rules.d/70-amlogic-burn.rules
    sudo udevadm control --reload
    ```
+   On macOS, install libusb (`brew install libusb`). On Windows, bind the WinUSB driver once with Zadig. Both are described under [USB backends](docs/access.md#usb-backends).
 2. Connect the USB-A port on the back of the clock to your computer.
 3. Run `cfw unlock`, then unplug and replug the clock's power. The tool catches the clock while it boots, changes one U-Boot setting and reboots it.
 4. When the clock has booted, `adb shell` gives a root shell.
 
-`cfw lock` reverts it, and `cfw status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. The tool is tested on Linux. The macOS and Windows builds are not tested yet; see [USB backends](docs/access.md#usb-backends) for what to install there first.
+`cfw lock` reverts it, and `cfw status` only reads the setting. See [docs/access.md](docs/access.md) for what this changes. Unlocking is tested on Linux only; the macOS and Windows builds have not been tried yet.
 
 ### Back up the flash
 
@@ -96,7 +106,9 @@ Without `clockd`, Wi-Fi can be set up over USB with `cfw wifi "<network name>" "
 cfw install
 ```
 
-It downloads the daemon from the release that `cfw` came from and puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. It also installs the wake word helper for the voice assistant. Every download is checked against the release's `SHA256SUMS` first. When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. Later versions can be installed on the Update page of the web UI.
+It downloads the daemon from the release that `cfw` came from and checks it against the release's `SHA256SUMS`. It puts it on the clock as `/data/cfw/clockd`, with a fallback copy on `/system`, a start script in place of `/bin/ota` (Lenovo's updater, which then no longer runs) and the hotspot's `dnsmasq.conf`, and starts it. It also installs the wake word helper for the voice assistant.
+
+When a new binary keeps exiting with an error, the start script falls back to the previous binary or to the copy on `/system`. Later versions can be installed with the `cfw` of a newer release or on the Update page of the web UI, see [Updates](docs/daemon.md#updates).
 
 `cfw uninstall` plus a reboot brings the stock software back, with the Wi-Fi network kept; `cfw uninstall -all` also removes the settings. Only root access stays. See [Uninstalling](docs/daemon.md#uninstalling).
 
@@ -108,7 +120,7 @@ See [docs/daemon.md](docs/daemon.md) to use it.
 
 From the repository, with [Go](https://go.dev/), `go run ./cmd/cfw install` builds the daemon from the source and installs it, see [docs/daemon.md](docs/daemon.md#installing); during development `go run ./cmd/cfw push` builds, replaces and restarts it, see [docs/daemon.md](docs/daemon.md#building-and-running). Both cross-compile for the clock's 32-bit ARM userspace.
 
-The wake word helper is C++ and is built on Linux with `scripts/build_wakeword.sh`, see [docs/daemon.md](docs/daemon.md#wake-word). `go run ./cmd/cfw install` and `go run ./cmd/cfw wakeword` then install the `build/clockd-wakeword.tar.gz` it writes.
+The wake word helper is C++ and is built on Linux with `scripts/build_wakeword.sh`, see [docs/home-assistant.md](docs/home-assistant.md#the-wake-word-helper). `go run ./cmd/cfw install` and `go run ./cmd/cfw wakeword` then install the `build/clockd-wakeword.tar.gz` it writes.
 
 The small tools (`cmd/rawwrite`, `cmd/hciscan`) are built the same way and pushed to `/data/cfw/bin`:
 
@@ -137,17 +149,15 @@ Once, on the forge:
 
 The release page has to be readable without a login, or `cfw` cannot download from it; it then says so, and the files can be downloaded in a browser and given with `-release <folder>`.
 
-The release action creates the release as a draft, uploads the files and then publishes it. It does not replace an existing release, so a run for a tag that already has a release fails, also when that release is a draft left by a failed run (?: the action's script creates the release without looking for one first; not tried). Delete that release on the forge before running the workflow again.
+The release action creates the release as a draft, uploads the files and then publishes it. It does not replace an existing release, so a run for a tag that already has a release fails, also when that release is a draft left by a failed run (?, read in the action's script, which creates the release without looking for one first; not tried). Delete that release on the forge before running the workflow again.
 
 `SHA256SUMS` is fetched from the same server as the files. It catches a broken or incomplete download and a file that does not belong to the release. It does not protect against someone who can change the release itself: they can change `SHA256SUMS` as well. HTTPS protects the way from the server.
 
-The wake word archive links the GNU C library statically, which brings obligations under the LGPL; see the licence notes under [Build](docs/daemon-internals.md#build) of the wake word helper (?, not a legal review).
+The wake word archive links the GNU C library statically, which brings obligations under the LGPL; see the licence notes under [Build](docs/home-assistant-internals.md#build) of the wake word helper (?, not a legal review).
 
 ## Plans
 
-What follows is what the research makes possible beyond `clockd`. Which parts get built is still open.
-
-### Further research
+What the research makes possible beyond `clockd`. Which parts get built is still open.
 
 - Bluetooth: LE connections, GATT and A2DP, for a Bluetooth proxy for Home Assistant on top of the LE scanning that already works. See [docs/bluetooth.md](docs/bluetooth.md).
 - Kernel modules for the stock kernel, built from Lenovo's GPL source, in case a driver is ever needed. See [docs/kernel.md](docs/kernel.md).
