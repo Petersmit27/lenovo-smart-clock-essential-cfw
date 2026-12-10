@@ -1,6 +1,6 @@
 # clockd
 
-`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It can pair with Home Assistant, which then shows its sensors, buttons and alarms, and can play media and announcements on it. It works without Cast or Google's setup. It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
+`clockd` (`cmd/clockd`) replaces the stock clock face and alarm clock. It stops Cast and the Lenovo services that drive the display, then shows the time and weekday, keeps the time synced and dims the display with the light sensor. It rings alarms through the speaker, shows the outside temperature, a weather icon and official weather warnings, and handles the buttons, the night light and tapping the clock to snooze. A web UI shows its status, edits the settings and alarms, sets up Wi-Fi and installs updates. A setup hotspot lets a phone set up Wi-Fi on a clock without a network. It works without Cast or Google's setup. It can pair with Home Assistant, which adds a media player and a voice assistant; that part has its own manual, [home-assistant.md](home-assistant.md). It needs the internet only for a time server and, when a location is set, for the weather from Open-Meteo and the warnings from MeteoAlarm.
 
 Installed, it starts at boot in place of Lenovo's updater. It can also run by hand over adb without being installed; a reboot then brings back every stock service. How each part works, and how it was verified, is in [daemon-internals.md](daemon-internals.md).
 
@@ -12,7 +12,9 @@ With root over adb (see [access.md](access.md)), and `cfw` downloaded for your c
 cfw install
 ```
 
-`cfw` from a release downloads `clockd`, its two `/system` files and the [wake word](#wake-word) helper from the same release, and checks each against the release's `SHA256SUMS` before it changes anything on the clock. From the repository, `go run ./cmd/cfw install` builds `clockd` from the source instead, and installs the wake word helper only when `scripts/build_wakeword.sh` has built it. An archive can also be given: `cfw install clockd-wakeword.tar.gz`, a file or a download address. Without one, `cfw` says so and installs `clockd` only.
+`cfw` downloads `clockd`, its start script, the hotspot's `dnsmasq.conf` and the [wake word](home-assistant.md#wake-word) helper from the release it came from. It checks each file against the release's `SHA256SUMS` before it changes anything on the clock.
+
+From the repository, `go run ./cmd/cfw install` builds `clockd` from the source instead, and installs the wake word helper only when `scripts/build_wakeword.sh` has built it. Without the helper it says so and installs `clockd` only. Either way an archive can be given: `cfw install clockd-wakeword.tar.gz`, a file or a download address.
 
 It installs:
 
@@ -26,7 +28,7 @@ It installs:
 | `/system/etc/dnsmasq.conf.orig` | the original, with DHCP only |
 | `/data/cfw/bin/wakeword`, `/data/cfw/bin/wakeword-models/` | the wake word helper and its models, when an archive was found |
 
-`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). `cfw install` refuses to install when `/system` does not have room for the copy with 4 MB to spare; `clockd` takes about 10.5 MB of the 26 MB free on a stock clock. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
+`/system/bin/ota` is what init runs as the `ota_service` service at every boot, as root, and starts again when it exits. Putting the start script there starts `clockd` at boot and keeps Lenovo's updater from running (see [stock-firmware.md](stock-firmware.md#updates)). `cfw install` refuses to install when `/system` does not have room for the copy with 4 MB to spare; the binary is about 11 MB, and a stock clock has 26 MB free there. It then restarts `ota_service`, so `clockd` runs at once; no reboot is needed.
 
 Over adb on the network `cfw install` refuses to run while [developer access](#developer-access) is off on the clock, which it is before the first install: use USB for that.
 
@@ -57,9 +59,9 @@ The rest of `/data/cfw` stays, so that a later install finds it: the settings an
 
 The stock services come back with the next reboot, with the Wi-Fi network kept. `clockd` writes the Wi-Fi network in the stock format, so the stock firmware uses it as it is; a `wpa_supplicant.conf.bak` from an earlier change of network can be left in `/data/wifi`.
 
-After that, the stock firmware's own [factory reset](stock-firmware.md#factory-reset) (alarm and minus for 12 s) leaves nothing of `clockd`: it formats `/data`, which removes `/data/cfw` and `/data/wifi` with everything in them (measured on a stock clock), and `/system` is already stock. Whether that reset also checks or restores files on `/system` is not known (?); after `cfw uninstall` there is nothing of `clockd` left there either way.
+After that, the stock firmware's own [factory reset](stock-firmware.md#factory-reset) (alarm and minus for 12 s) leaves nothing of `clockd`. It formats `/data`, which removes `/data/cfw` and `/data/wifi` with everything in them, and `/system` is already stock. Whether that reset also checks or restores files on `/system` is not known (?); after `cfw uninstall` there is nothing of `clockd` left there either way.
 
-That uninstalling puts the stock `ota` and `dnsmasq.conf` back byte for byte was checked with the bash scripts that `cfw` replaced (see [Start script](daemon-internals.md#start-script)). `cfw uninstall` itself, `-all`, and an uninstall followed by a stock reset have not been run on a clock yet (?).
+`cfw uninstall` itself, `-all`, and an uninstall followed by a stock reset have not been run on a clock yet (?). The same steps, run by the scripts that came before `cfw`, put the stock files back byte for byte, see [Start script](daemon-internals.md#start-script).
 
 What stays on purpose is root access: `factory_mode=0` in U-Boot's environment, which neither `cfw uninstall` nor a factory reset changes. It keeps adb as the way back. `cfw lock` (see [access.md](access.md#root-via-factory_mode)) sets it back to stock.
 
@@ -67,11 +69,13 @@ That is also the way back to Google: after uninstalling and rebooting, Cast and 
 
 ## Updates
 
+A newer release can be installed in two ways: run `cfw install` with the `cfw` of that release, which also refreshes the copy on `/system`, or download `clockd` from its release page and upload it on the Update page.
+
 The Update page of the [web UI](#web-ui) takes a new `clockd` binary in two steps. First the upload is checked and kept next to the binary as `/data/cfw/clockd.upload`. The page shows its size and SHA-256, to compare with the line for `clockd` in the release's `SHA256SUMS`, or with `sha256sum build/clockd` on the computer that built it. Install then moves it in place: `clockd` saves it as `/data/cfw/clockd`, keeps the running binary as `/data/cfw/clockd.prev`, and exits; the start script starts the new one 5 s later. Cancel removes the upload, and so does a start of `clockd`. A file that is not a static executable for 32-bit ARM is refused with HTTP 400 and changes nothing. The copy on `/system` is only changed by `cfw install`.
 
-Over adb, `cfw push` (below) replaces `/data/cfw/clockd` as well, installed or not.
+The same page takes the [wake word](home-assistant.md#the-wake-word-helper) helper, `clockd-wakeword.tar.gz`, in the same two steps. Install puts it in `/data/cfw/bin/` without a restart.
 
-The same page takes the [wake word](#wake-word) helper, `clockd-wakeword.tar.gz`, in the same two steps. Install puts it in `/data/cfw/bin/` without a restart.
+Over adb, `cfw push` (below) replaces `/data/cfw/clockd` as well, installed or not.
 
 ## Developer access
 
@@ -112,7 +116,7 @@ The build date is used to recognise a clock that lost its time (see [Time validi
 
 When `clockd` is installed, the start script waits while the one started by hand runs, and starts `/data/cfw/clockd` again when it exits.
 
-`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown, web UI login, announcement of the name and Home Assistant connection. With `-debug` it gets about three lines per second. `killall clockd` stops it.
+`clockd` runs in the foreground and logs to standard error, with timestamps in UTC. Started as above, the log is `/data/cfw/clockd.log`. Without `-debug` it gets a few lines per hour, about four lines per weather update every 15 minutes, and a line per button press, tap, alarm, amplifier switch, login code shown, web UI login, announcement of the clock's name, Home Assistant connection and voice assistant step. With `-debug` it gets about three lines per second. `killall clockd` stops it.
 
 ## Settings
 
@@ -126,9 +130,12 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `brightness_offset` | integer | `0` | shifts the brightness curve by this many steps, -9 to 9 |
 | `display_off_below_lux` | number | `0.5` | turns the display off below this light level in lux, 0 to 50; 0 never does |
 | `volume` | integer | `5` | alarm volume, also of the tone for + and -, 1 to 10, see [Volume](daemon-internals.md#volume) |
-| `media_volume` | integer | `5` | volume of the [media player](#media-player), 1 to 10, on the same scale as `volume` |
+| `media_volume` | integer | `5` | volume of the [media player](home-assistant.md#media-player) and the voice assistant, 1 to 10, on the same scale as `volume` |
 | `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
 | `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
+| `wake_word_sensitivity` | string | `"slightly sensitive"` | how easily the wake word is heard: `"slightly sensitive"`, `"moderately sensitive"` or `"very sensitive"` |
+| `wake_sound` | string | `"soft"` | the sound at the wake word: `"soft"`, `"rising"`, `"low"` or `"off"` |
+| `wake_words` | list | `["okay_nabu"]` | the active [wake words](home-assistant.md#wake-word), at most two, in the order of Home Assistant's Wake word selects; `[]` for none. Set from Home Assistant |
 | `night_light_level` | integer | `64` | night light brightness when switched on by holding minus, 1 to 255 |
 | `wake_light` | boolean | `false` | fade the night light in before each alarm |
 | `wake_light_minutes` | integer | `15` | how long the wake-up light fades in, 1 to 120 |
@@ -138,15 +145,12 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `location_query`, `location_place`, `location_latitude`, `location_longitude`, `location_country`, `location_time_zone` | string, number | `""`, `0` | written by `clockd`: the `location` text that was resolved, the place it was resolved to, its coordinates, ISO country code and time zone |
 | `temperature_unit` | string | `"C"` | `"C"` or `"F"` |
 | `weather_alerts` | string | `"auto"` | the warning icon for MeteoAlarm warnings: `"on"`, `"off"`, or `"auto"`, which is on for a location in the Netherlands and off elsewhere |
-| `developer_access` | boolean | `false` | adb as root on port 5555 and a root shell over SSH on port 22, open to the network; see [Developer access](#developer-access) |
-| `device_name` | string | `"luna"` | the clock's name on the network, `<name>.local`; see [The clock's name](#the-clocks-name) for the rules |
-| `weather_entity` | string | `""` | a Home Assistant weather entity, such as `"weather.home"`, shown in place of Open-Meteo's weather. Empty uses Open-Meteo. See [Weather from Home Assistant](#weather-from-home-assistant) |
+| `weather_entity` | string | `""` | a Home Assistant weather entity, such as `"weather.home"`, shown in place of Open-Meteo's weather. Empty uses Open-Meteo. See [Weather from Home Assistant](home-assistant.md#weather-from-home-assistant) |
 | `alert_entity` | string | `""` | a Home Assistant entity, such as `"binary_sensor.storm_warning"`, that lights the warning icon in place of MeteoAlarm. Empty uses MeteoAlarm |
-| `wake_words` | list | `["okay_nabu"]` | the active [wake words](#wake-word), at most two, in the order of Home Assistant's Wake word selects; `[]` for none. Set from Home Assistant |
-| `wake_word_sensitivity` | string | `"slightly sensitive"` | `"slightly sensitive"`, `"moderately sensitive"` or `"very sensitive"` |
-| `wake_sound` | string | `"soft"` | the sound at the wake word: `"soft"`, `"rising"`, `"low"` or `"off"` |
+| `device_name` | string | `"luna"` | the clock's name on the network, `<name>.local`; see [The clock's name](#the-clocks-name) for the rules |
+| `developer_access` | boolean | `false` | adb as root on port 5555 and a root shell over SSH on port 22, open to the network; see [Developer access](#developer-access) |
 
-Settings and alarms are changed in the [web UI](#web-ui), or by editing the file:
+Settings and alarms are changed in the [web UI](#web-ui), from Home Assistant, or by editing the file:
 
 ```
 adb pull /data/cfw/settings.json
@@ -154,7 +158,7 @@ adb pull /data/cfw/settings.json
 adb push settings.json /data/cfw/settings.json
 ```
 
-`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, a volume changes, an alarm rings (`last_alarm`), `location` is resolved (the `location_` keys), or [Home Assistant](#home-assistant) changes a setting or an alarm. A change from Home Assistant is saved at once, like one from the web UI. Only when Home Assistant changes something again within 5 seconds of its last save does the clock wait: it saves 5 seconds after that save, together with whatever came in between. A power cut in those seconds loses those changes.
+`clockd` reloads the file within a second of a change; no restart is needed. It writes the file itself (see [Settings file](daemon-internals.md#settings-file)) when an alarm is changed with the buttons, a "once" alarm disables itself, a volume changes, an alarm rings (`last_alarm`), `location` is resolved (the `location_` keys), or [Home Assistant](home-assistant.md#controls) changes a setting or an alarm.
 
 The time zone is `time_zone` when set, otherwise the location's (`location_time_zone`), otherwise the system zone: what Cast's setup chose, and `America/Los_Angeles` after a factory reset (see [stock-firmware.md](stock-firmware.md#time)). Any IANA zone name works.
 
@@ -170,11 +174,11 @@ The pages are plain HTML with one stylesheet, all embedded in `clockd`; nothing 
 |------|------|----------------|
 | Login | `/login` | the 4-digit code shown on the clock, see [Login](#login) |
 | Status | `/` | the values below, refreshed every 2 s |
-| Settings | `/settings` | every key of the settings file except the alarms, `last_alarm` and the `location_` keys; the place that `location` was resolved to is shown under it |
+| Settings | `/settings` | the settings in the cards below; the place that `location` was resolved to is shown under it |
 | Alarms | `/alarms` | each alarm slot: time, on or off, the weekdays it repeats on, and silent; the number of slots, 1 to 10 |
 | Wi-Fi | `/wifi` | the network the clock is connected to, the signal and the address; a form to join another network, see [Wi-Fi](#wi-fi) |
-| Home Assistant | `/homeassistant` | pairing with Home Assistant, see [Home Assistant](#home-assistant); the installed wake words and a form to add one, see [Your own wake word](#your-own-wake-word) |
-| Update | `/update` | the running binary and its build date; a form to upload a new binary, see [Updates](#updates) |
+| Home Assistant | `/homeassistant` | pairing, the weather and alert entities, the installed wake words and a form to add one; see [home-assistant.md](home-assistant.md) |
+| Update | `/update` | the running binary and its build date; a form to upload a new binary or the wake word helper, see [Updates](#updates) |
 
 Each page groups its values into cards, in one column on a phone and two on a wide screen. The settings page has one form with one Save button below the cards:
 
@@ -182,7 +186,7 @@ Each page groups its values into cards, in one column on a phone and two on a wi
 |------|----------|
 | Clock | `time_format`, `time_zone`, `time_server` |
 | Display | `brightness_offset`, `display_off_below_lux` |
-| Sound | `volume`, `media_volume`, `snooze_minutes`, `ring_timeout_minutes` |
+| Sound | `volume`, `media_volume`, `snooze_minutes`, `ring_timeout_minutes`, `wake_word_sensitivity`, `wake_sound` |
 | Night light | `night_light_level`, `wake_light`, `wake_light_minutes` |
 | Weather | `location`, `temperature_unit`, `weather_alerts` |
 | Network | `device_name`, see [The clock's name](#the-clocks-name) |
@@ -231,7 +235,7 @@ Opening `luna.local` from a phone or a computer on the same network was not trie
 The pages need a login, which proves that the person at the browser can see the clock. Opening a page in a browser without one leads to the Login page. The clock then shows a 4-digit code on its time digits alone, at full brightness, with every icon off, and the night light breathes to draw attention to it. The code stays on the display while the page is open and goes away about 3 seconds after the page is closed, or at once when the clock is tapped; a page without JavaScript keeps it for a minute. A code that was typed still works for 5 minutes after it was shown. Entering the code logs the browser in for 7 days from its last visit. There is no password to remember or to store. A Logout button at the right end of the navigation ends the login. The page after it has a Show code button, so logging out does not put a code on the display.
 
 - The code is good for 5 minutes and 3 tries, and the page says how many tries are left. After 3 wrong tries, or after 5 minutes, the page shows a new one. At most 10 codes are shown per hour; beyond that the page says to wait, or to hold play.
-- After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code. That works whether the login is locked or not, so the person at the clock is never shut out. A short press on play still pauses and resumes media. A correct code clears the count as well, and the status page shows it under Wrong codes.
+- After 5 wrong codes in total the login locks: no codes are shown and none are taken, and the page says so. Holding play on the clock for 2 seconds unlocks it, clears the count and shows a fresh code. That works whether the login is locked or not, so the person at the clock is never shut out. A short press on play does not unlock; it pauses and resumes media. A correct code clears the count as well, and the status page shows it under Wrong codes.
 - No code is shown while the digits are in use at the clock, in [set mode](#set-mode) or during the reset countdown; the page then says the clock is busy. The code shows at full brightness, also when the display is off because of `display_off_below_lux`.
 - Only a page load by a browser shows a code at once. Any other request, such as `curl` or a network scanner, gets a Show code button instead, so the clock does not light up for every probe. Anyone on the network can press that button or load the page, and so put a code on the digits in place of the time for up to 5 minutes. The limit of 10 codes per hour bounds that.
 - Logins survive a restart and an update: they are kept in `/data/cfw/sessions.json`, with the count of wrong codes. A [reset](#reset-and-setup-hotspot) logs every browser out.
@@ -258,7 +262,7 @@ What the login does and does not cover:
 | weather icons | sun, cloudy, fog, rain, snow, thunderstorm and wind, see [Weather](#weather) |
 | warning | while a weather warning is in force, see [Weather](#weather) |
 
-Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)). For 3 s after a button press they show a message: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM. Set mode and the reset countdown take precedence over it. While the clock waits for [Home Assistant](#home-assistant) to pair, the digits show `PAIr` in the same way, unless a login code shows.
+Until the time is valid, the digits show `--:--` with a steady colon, and no weekday, AM/PM, temperature or weather icons. The digits also show the button alarm while it is being set (see [Set mode](#set-mode)). For 3 s after a button press they show a message: the button alarm's time after the alarm button, and the volume (for example `   5`, right-aligned, no colon) after + or -. The [login](#login) code takes the place of the time and of these messages while it is shown, without colon or AM/PM. Set mode and the reset countdown take precedence over it. While the clock waits for [Home Assistant](home-assistant.md#pairing) to pair, the digits show `PAIr` in the same way, unless a login code shows.
 
 The brightness follows the light sensor along a fixed curve (see [Brightness](daemon-internals.md#brightness)), shifted by `brightness_offset`.
 
@@ -274,16 +278,16 @@ The display turns off below 0.5 lux by default. Set `display_off_below_lux` to 0
 |--------|--------|
 | alarm, short press | switches the button alarm (slot 1) on or off; its time is shown for 3 s, with the alarm icon showing the new state |
 | alarm, long press (2 s) | [set mode](#set-mode) for the button alarm |
-| +, - | alarm volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
-| +, - while media plays or is paused | [media volume](#media-player) up or down by one, shown for 3 s, without the tone |
+| +, - while no media plays | alarm volume up or down by one; the level is shown for 3 s and a short tone plays at that level |
+| +, - while media plays or is paused | [media volume](home-assistant.md#media-player) up or down by one, shown for 3 s, without the tone |
 | minus, long press (2 s) | night light on (at `night_light_level`) or off |
-| play, short press | pauses or resumes the [media player](#media-player); nothing while no media plays |
+| play, short press | pauses or resumes the [media player](home-assistant.md#media-player); ends a [voice assistant](home-assistant.md#voice-assistant) conversation or announcement; nothing otherwise |
 | play, long press (2 s) | unlocks the web UI [login](#login) and shows a fresh code |
 | alarm and minus, held 12 s | [reset](#reset-and-setup-hotspot); the digits count down from 12 while both are held, and releasing either one before 0 cancels it |
 
 The volume tone comes from the speaker about 0.1 s after the press (see [Amplifier](daemon-internals.md#amplifier)).
 
-The night light and the reset share the minus button. Pressing alarm and minus within 2 s of each other leaves the night light as it is. Minus held alone for 2 s switches the night light first; pressing alarm after that still starts the reset countdown. Both were checked with unit tests, not on the clock.
+The night light and the reset share the minus button. Pressing alarm and minus within 2 s of each other leaves the night light as it is. Minus held alone for 2 s switches the night light first; pressing alarm after that still starts the reset countdown. Both were checked with unit tests, not on the clock (?).
 
 ### Set mode
 
@@ -315,7 +319,7 @@ An alarm has a time (`"HH:MM"`, 24-hour), a repeat rule, an enabled flag and a s
 ]
 ```
 
-A silent alarm rings without a sound, so that a [Home Assistant](#home-assistant) automation on the alarm event can play something else. Everything else works as for any alarm: the display, the wake-up light, snooze, dismiss, the time-out and the events in Home Assistant. `silent` is `false` when it is missing from the file.
+A silent alarm rings without a sound, so that a [Home Assistant](home-assistant.md#sensors-and-events) automation on the alarm event can play something else. Everything else works as for any alarm: the display, the wake-up light, snooze, dismiss, the time-out and the events in Home Assistant. `silent` is `false` when it is missing from the file.
 
 | `repeat` | Rings |
 |----------|-------|
@@ -342,7 +346,7 @@ The alarm sound is a chime generated by `clockd` itself: a rising three-note arp
 - Ringing stops by itself after `ring_timeout_minutes`, counted from the start of each ringing (so also after a snooze).
 - A snooze is not kept across a restart of `clockd`.
 - A silent alarm plays no sound at all, also after a snooze. Whether an alarm is silent is fixed when it starts to ring: changing `silent` while it rings or is snoozed takes effect at its next ring.
-- An alarm with sound pauses the [media player](#media-player) when it starts to ring. The media stays paused through snoozes and resumes when the alarm is dismissed or stops by itself. A silent alarm leaves the media playing.
+- An alarm with sound pauses the [media player](home-assistant.md#media-player) when it starts to ring. The media stays paused through snoozes and resumes when the alarm is dismissed or stops by itself. A silent alarm leaves the media playing.
 - When an alarm comes due while another one rings or is snoozed, the new one takes over. It plays the chime if either of the two has sound. Of two alarms set to the same minute, only one rings, and one with sound goes first.
 
 ## Weather
@@ -355,238 +359,18 @@ With `location` set, `clockd` shows the current temperature and weather at that 
 - The weather icons follow the weather code, and the wind icon a strong wind (see [Current weather](daemon-internals.md#current-weather)).
 - The warning icon is lit while a yellow, orange or red MeteoAlarm warning for the location has started and not expired. `weather_alerts` is `"auto"` by default, which is on only in the Netherlands. Where the feed gives areas as polygons, the location is tested against them; elsewhere a warning is only found where the feed's area name matches the place name, which works for some places and not for others, see [MeteoAlarm](daemon-internals.md#meteoalarm).
 
-With a weather entity or an alert entity set, [Home Assistant](#weather-from-home-assistant) supplies the weather or the warnings instead.
+With a weather entity or an alert entity set, [Home Assistant](home-assistant.md#weather-from-home-assistant) supplies the weather or the warnings instead.
 
 ## Night light
 
-- Holding minus for 2 seconds switches it between off and `night_light_level`. Earlier versions of `clockd` used a short press on play.
+- Holding minus for 2 seconds switches it between off and `night_light_level`.
 - Wake-up light: with `wake_light` on, the light fades in over `wake_light_minutes` before each enabled alarm, up to full brightness. It stays at full brightness while the alarm rings or is snoozed, and goes back to the state set with minus when the alarm is dismissed or stops by itself.
 - When both apply, the brighter one wins.
 - While a [login](#login) code shows, the light breathes, from off to full brightness and back every 3 seconds, and goes back to the state above when the code goes.
 
 ## Home Assistant
 
-The clock can join [Home Assistant](https://www.home-assistant.io/) through Home Assistant's own ESPHome integration. It then shows up there as one device with the clock's sensors, buttons and alarms. Nothing needs to be installed in Home Assistant, and no key needs to be copied.
-
-To pair:
-
-1. Open the Home Assistant page of the [web UI](#web-ui) and press Pair. For 5 minutes the clock shows `PAIr` on its digits and waits for Home Assistant.
-2. In Home Assistant, open Settings, then Devices & services. The clock should show up as discovered, under its [name](#the-clocks-name) (?). Press Add.
-3. Home Assistant adds the device and gives the clock a key. `PAIr` goes away, and the web UI page says Paired.
-
-If the clock does not show up as discovered, add it by hand within the 5 minutes: Add integration, ESPHome, and enter the clock's address as the host, with port 6053. Its name, `luna.local`, should work there as well (?).
-
-In Home Assistant the device is named after the clock, made by Lenovo, model Smart Clock Essential. Its firmware is the build date of `clockd`, and its Visit link opens the web UI. It has a [media player](#media-player) and these sensors and events:
-
-| Entity | Type | What it shows |
-|--------|------|---------------|
-| Illuminance | sensor, lux | the light level. A new value comes when the light changes by at least 0.2 lux and a tenth, at most every 10 seconds |
-| Mute switch | binary sensor | on while the mute switch is set to mute |
-| Alarm button, Play button, Plus button, Minus button | event | `press`: the button was pressed and let go within 2 seconds. `hold`: the button was held for 2 seconds. `hold` comes after the 2 seconds, while the button is still down |
-| Tap | event | `tap`: the clock was tapped, the same tap that snoozes an alarm |
-| Alarm | event | `ringing`: an alarm starts to ring, and again when a snooze is over. `snoozed`: a tap snoozed it. `dismissed`: the alarm button stopped it. `timeout`: it stopped by itself after `ring_timeout_minutes` |
-| Alarm ringing | binary sensor | on while an alarm rings, off while it is snoozed and when it stopped |
-| Ringing alarm | sensor | the number of the alarm that rings or is snoozed, 0 when none does. It is set before the `ringing` event is sent, so an automation started by that event can read which alarm it is. Home Assistant shows the number as `2.0`: compare it with `| int` in a template |
-| Time synced | binary sensor, diagnostic | on when the clock synced its time with the time server (`time_server`, see [Settings](#settings)) in the last 3 hours. It syncs every hour |
-| Wi-Fi signal | sensor, dBm, diagnostic | the strength of the Wi-Fi signal, read once a minute. A new value comes when it changes by 3 dB or more |
-| Weather warning | sensor (text) | the headlines of the weather warnings in force, the ones that light the warning icon, separated by `; ` and cut to 255 characters; `none` when there is none. With an alert entity set, the text of that entity (see [Weather from Home Assistant](#weather-from-home-assistant)). See [Weather](#weather) |
-
-For an event entity, Home Assistant shows the time of the last event as its state, and the event's type in the attribute `event_type`.
-
-A button gives its event whatever the clock does with the press. For example, the alarm button that dismisses an alarm gives `press` as well as the alarm's `dismissed`. Two buttons pressed together give no event, so the [reset](#reset-and-setup-hotspot) gives none.
-
-An event that happens while Home Assistant is not connected is lost: Home Assistant does not get it later. So an automation that waits for `dismissed` after `ringing` can wait forever, for example when the clock restarts while an alarm rings. Use the Alarm ringing sensor for that: it always shows what the clock does now. When the clock reconnects, Home Assistant sets the Alarm event entity from unavailable back to its last event, so a trigger on any state change of that entity runs then too: give such a trigger `not_from: unavailable`.
-
-The device also has these controls:
-
-| Entity | Type | What it does |
-|--------|------|--------------|
-| Night light | light with brightness | switches the night light on and off, as holding minus does. The brightness is `night_light_level` and is saved |
-| Brightness offset | number, -9 to 9, configuration | `brightness_offset` |
-| Display off below | number, 0 to 50 lux in steps of 0.1, configuration | `display_off_below_lux` |
-| Volume | number, 1 to 10, configuration | `volume` |
-| Time format | select, `24h` or `12h`, configuration | `time_format` |
-| Temperature unit | select, `C` or `F`, configuration | `temperature_unit` |
-| Weather alerts | select, `auto`, `on` or `off`, configuration | `weather_alerts` |
-| Alarm 1 time, Alarm 2 time, ... | time | the alarm's time. Seconds are ignored |
-| Alarm 1, Alarm 2, ... | switch | the alarm on or off |
-| Alarm 1 repeat, Alarm 2 repeat, ... | select: `once`, `weekdays`, `weekend`, `daily`, `custom` | the alarm's repeat rule, see [Alarms](#alarms) |
-| Alarm 1 silent, Alarm 2 silent, ... | switch | the alarm rings without a sound, see [Alarms](#alarms) |
-
-Home Assistant lists the configuration entities in their own section of the device page.
-
-- Each control changes the same setting as the web UI, with the same rules. A value the clock does not take, such as a volume of 2.5, changes nothing, and Home Assistant keeps showing the clock's value. The clock's log says why.
-- A setting changed anywhere else, in the web UI, with the buttons or in the settings file, shows in Home Assistant within a second.
-- The night light entity shows the state set with minus, not the light itself. The [wake-up light](#night-light) and the breathing during a login code work as before, and the light shows the brighter of them, so the entity can be off while the light is on.
-- Alarm 1 is the button alarm: the alarm button switches it on and off, and [set mode](#set-mode) sets it. Set mode also switches its silent switch off, because an alarm set at the clock should be heard; the alarm button leaves it as it is.
-- An alarm set to `once` switches itself off when it rings, and its switch goes off in Home Assistant.
-- `custom` means a set of weekdays that is none of the other rules, such as `mon,wed,fri`. Such sets are made on the alarms page of the web UI. Choosing `custom` in Home Assistant changes nothing.
-- There is one set of alarm entities per alarm slot. When the number of slots changes in the web UI, Home Assistant reconnects to the clock and lists the entities again. For about 5 seconds every entity of the clock shows as unavailable. The entities of a removed slot are removed from Home Assistant, and automations that use them stop working. Adding the slot again brings them back under the same names.
-
-### Media player
-
-The Media player entity plays audio that Home Assistant sends: a file from Home Assistant's media browser, a URL given to the `media_player.play_media` action, such as an internet radio station, and announcements (`announce: true`). Home Assistant converts all of it to FLAC at 48 kHz with its own ffmpeg before the clock gets it, so whatever that ffmpeg reads works. The clock itself plays only FLAC at 48 kHz.
-
-- Play, pause, stop, volume and mute work from Home Assistant, and the player shows playing, paused or idle. An announcement shows as playing.
-- The volume is `media_volume`, 1 to 10, separate from the alarm volume. Home Assistant shows it as 10 % to 100 %, and a volume set there is rounded to the nearest step; 0 gives 1. Mute is not saved: a restart of `clockd` unmutes.
-- Play after a pause goes on where the media stopped. The clock keeps the connection to Home Assistant open while paused, because it cannot open the same media again. During a long pause a radio station may stop sending to Home Assistant (?); the clock then plays what it had received and goes idle.
-- An announcement pauses the media, and the media goes on right after it.
-- When the stream ends or breaks off, the player goes idle once the audio it got has played. A stream that stops sending plays silence for 10 seconds first. The clock does not try again.
-- The play button pauses and resumes; + and - change `media_volume` while media plays or is paused. See [Buttons](#buttons).
-- An alarm with sound pauses the media while it rings and while it is snoozed, and the media goes on when the alarm is dismissed or stops by itself. A silent alarm does not pause the media. Media sent during the alarm waits for it too. An announcement waits while the alarm rings and plays during a snooze. See [Ringing](#ringing).
-- A restart of `clockd` stops the media; Home Assistant then shows the player as idle.
-
-Music Assistant should be able to use the clock as a player (?): it reads the format the clock lists from Home Assistant and sends one endless FLAC stream to it. That was read in Music Assistant's source, not tried.
-
-### Voice assistant
-
-The clock is a voice satellite for Home Assistant's [Assist](https://www.home-assistant.io/voice_control/): it listens for a wake word, and Home Assistant can speak through it, ask it questions and hear the answers through the clock's microphones. When the clock connects, Home Assistant adds an Assist satellite entity for it, two Assistant selects, two Wake word selects and a Finished speaking detection select. The wake word needs a separate helper program; see [Wake word](#wake-word).
-
-To set it up:
-
-1. Make an Assist pipeline in Home Assistant with speech-to-text and text-to-speech (Settings, Voice assistants). Home Assistant Cloud works, or a local Whisper and Piper; see Home Assistant's guide [Create a local voice assistant](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/).
-2. On the clock's device page, choose that pipeline in the Assistant select. `preferred` uses the pipeline marked as preferred in Home Assistant.
-
-What it does:
-
-- `assist_satellite.announce` plays a message or a media file on the clock. Home Assistant plays a short chime first, unless the action has `preannounce: false`.
-- `assist_satellite.start_conversation` plays a message and then listens, and Home Assistant answers what it heard. Home Assistant refuses this action when the pipeline uses its own built-in conversation agent; it needs an AI conversation agent.
-- `assist_satellite.ask_question` plays a question, listens, and gives the answer it heard to the automation. When the clock cannot listen (an alarm rings, the microphones are muted, the play button was pressed), the action ends at once with the error "No answer received from the satellite".
-- When the answer is itself a question, the clock listens again for the reply.
-
-There is no button to start talking: the wake word starts a conversation.
-
-The status LEDs show what the voice assistant does:
-
-| LEDs | Meaning |
-|------|---------|
-| all four on, blue | listening; the brightness follows the sound at the microphones |
-| one light moving from left to right | Home Assistant works on the answer |
-| all four, rising and falling | the clock speaks; the brightness follows the speech |
-| all four red for 1 second | something went wrong: Home Assistant is not connected or reported an error, or the microphones are muted |
-| off | idle |
-
-- Media that plays pauses while the clock listens and speaks, and goes on afterwards.
-- Replies and announcements play at the media volume (`media_volume`).
-- The play button ends a conversation or an announcement.
-- An alarm with sound ends a conversation or an announcement as soon as it rings. While it rings, the clock refuses announcements and conversations; during a snooze they work. A silent alarm does not get in the way.
-- With the mute switch set to mute, the microphones hear nothing. A conversation that listens ends with the red light, and `start_conversation` plays its message and then shows the red light instead of listening. Announcements still play.
-- The clock keeps the microphones open while Home Assistant is connected, so that they are ready when a conversation starts. Their sound leaves the clock only while the LEDs show listening.
-- When Home Assistant goes away during a conversation, the conversation ends with the red light.
-
-### Wake word
-
-Say the wake word, wait about half a second, then ask the question. The clock plays a short sound, the LEDs light up blue, and Home Assistant listens. The clock does not listen while its sound plays, so a question that follows at once loses its first word. With the wake sound off, the question can follow at once.
-
-The clock knows two wake words: Okay Nabu and Hey Jarvis. Okay Nabu is trained on English, Dutch, French, German, Italian, Spanish and Swedish speech, Hey Jarvis on English. Up to two can be active at once, each with its own assistant (pipeline).
-
-The wake word needs a helper program with the wake word models, `clockd-wakeword.tar.gz`. It is a separate download, not part of `clockd`. To install it in the web UI:
-
-1. Open Update and choose `clockd-wakeword.tar.gz`.
-2. Press Upload. The page shows the file's SHA-256.
-3. Check that it matches the one published with the file, then press Install.
-
-The clock listens within a few seconds, without a restart. Over adb, `cfw wakeword` does the same: it installs the archive of its own release, or the one given as a file or download address (`cfw wakeword clockd-wakeword.tar.gz`). `cfw install` installs it as well.
-
-To build the file yourself on Linux, run `scripts/build_wakeword.sh`. It needs `curl` and the cross compiler `g++-arm-linux-gnueabihf` of Ubuntu or Debian, takes about 10 minutes on two cores, and writes `build/clockd-wakeword.tar.gz`, which `go run ./cmd/cfw install` and `go run ./cmd/cfw wakeword` in the repository install without further arguments.
-
-Without the helper the clock works as before; only the wake word is off. The Home Assistant page of the web UI then says so, and the Wake word selects in Home Assistant stay unavailable.
-
-To choose the wake words, open the clock's device page in Home Assistant:
-
-1. Wake word: the first wake word. Assistant: the pipeline it starts.
-2. Wake word 2 and Assistant 2: a second wake word with another pipeline, for example one in another language.
-
-"No wake word" switches one off. The clock keeps the choice (`wake_words` in the settings), also while Home Assistant is away. After the install the clock listens for Okay Nabu. Right after pairing, the first Wake word select can show "No wake word" even so; choose Okay Nabu there, or reload the clock in Home Assistant.
-
-Two settings, in Home Assistant and on the Settings page under Sound:
-
-- Wake word sensitivity: slightly sensitive (the default), moderately sensitive or very sensitive. A more sensitive setting hears the wake word from further away and through more noise, but wakes up by mistake more often.
-- Wake sound: soft (the default), rising, low or off. It plays at the media volume, 6 dB softer. To hear the three sounds: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
-
-The clock does not react to the wake word:
-
-- while it plays sound (media, a reply, an announcement, an alarm), and for 1 second after, so that its own speaker does not wake it;
-- while an alarm rings, also a silent one, and during a conversation;
-- while the microphones are muted, and while Home Assistant is not connected (the microphones are closed then).
-
-### Your own wake word
-
-Besides Okay Nabu and Hey Jarvis, the clock can listen for other microWakeWord models: one you trained yourself, or another public one from [esphome/micro-wake-word-models](https://github.com/esphome/micro-wake-word-models) (`models/v2`). A model is two files: a manifest, `name.json`, and the model itself, `name.tflite`. microWakeWord's [training notebook](https://github.com/kahrendt/microWakeWord/blob/main/notebooks/basic_training_notebook.ipynb) makes both; its author warns that a model that works well takes a lot of experimenting.
-
-The clock takes only version 2 models (`"version": 2` in the manifest) with a feature step of 10 ms (`feature_step_size`), as all version 2 models have. The model can be up to 1 MB. As before, at most two wake words are active at once.
-
-Each wake word needs its own file name and its own phrase (`wake_word` in the manifest). A model with the file name or the phrase of an installed one, for example a second "Okay Nabu", does not show in Home Assistant's selects, and the web page refuses it.
-
-There are two ways to add one. Both need the wake word helper.
-
-From Home Assistant:
-
-1. Copy both files into the folder `custom_wake_words` in Home Assistant's configuration folder, next to `configuration.yaml`. Both files need the same name, for example `hey_clock.json` and `hey_clock.tflite`.
-2. Restart Home Assistant. It reads the folder only once after a start.
-3. On the clock's device page in Home Assistant, the wake word now shows in the Wake word selects. Choose it.
-
-The clock then downloads the two files from Home Assistant, checks them and starts listening for the wake word. This takes less than a second. When the download or the check fails, the select goes back to "No wake word". The clock's log says why (`adb shell grep "wake word" /data/cfw/clockd.log`).
-
-The clock keeps the files. The wake word keeps working while Home Assistant is away, after a restart of the clock, and after the files are removed from Home Assistant.
-
-On the clock's web UI:
-
-1. Open the Home Assistant page and find the card Add a wake word.
-2. Choose the `.json` file as Manifest and the `.tflite` file as Model, then press Add.
-3. In Home Assistant, the new wake word shows in the Wake word selects after the next change of one of the clock's Wake word selects. Reloading the clock's ESPHome entry also shows it.
-
-The name of the `.json` file without `.json` becomes the wake word's id. It may hold letters, digits, `_`, `-` and `.`.
-
-The Wake word card of the Home Assistant page lists the added wake words, each with a Remove button. Okay Nabu and Hey Jarvis cannot be removed. While Home Assistant is connected, a wake word that is chosen in a Wake word select cannot be removed: choose another wake word there first.
-
-Installing `clockd-wakeword.tar.gz` again keeps the added wake words: they are in `/data/cfw/wake-words/`, apart from the helper's own models.
-
-### Weather from Home Assistant
-
-The clock can show a weather entity of Home Assistant instead of the weather from Open-Meteo, and light its warning icon from any entity instead of MeteoAlarm. Set them on the Home Assistant page of the web UI, or as `weather_entity` and `alert_entity` in the settings file. Nothing is needed in Home Assistant besides the entities themselves. Leave a field empty to keep Open-Meteo or MeteoAlarm.
-
-- Weather entity: a `weather.` entity, for example from the Met.no integration. The clock shows its condition as an icon, its temperature and, from 39 km/h, the wind icon. Home Assistant may report °F or mph; the clock converts to its own `temperature_unit`.
-- Alert entity: any entity. The warning icon is lit while its state is anything but `off`, `none`, `false`, zero or empty. So a binary sensor that is `on` lights it, and so does a level such as `green`; for such a sensor, make a template binary sensor in Home Assistant and choose that. The alert entity lights the icon also when `weather_alerts` is off. The Weather warning sensor shows the state, or `<entity> is on` for an entity that is `on`. The clock's own Weather warning sensor cannot be chosen.
-
-| Condition in Home Assistant | Icons on the clock |
-|-----------------------------|--------------------|
-| `sunny`, `clear-night` | sun |
-| `partlycloudy`, `cloudy` | cloudy |
-| `fog` | fog |
-| `rainy`, `pouring` | rain |
-| `snowy` | snow |
-| `snowy-rainy` | snow and rain |
-| `hail` | snow |
-| `lightning` | thunderstorm |
-| `lightning-rainy` | thunderstorm and rain |
-| `windy` | wind |
-| `windy-variant` | cloudy and wind |
-| `exceptional`, anything else | none |
-
-A change in Home Assistant shows on the clock within a second. When a field is changed, Home Assistant reconnects to the clock, and its entities show as unavailable for about 5 seconds.
-
-While Home Assistant supplies the entity, the clock does not ask Open-Meteo (or MeteoAlarm). When it stops:
-
-- If Home Assistant is not connected, or the entity is `unavailable`, `unknown` or removed, the clock keeps the last values for an hour. It does the same with the last answer from Open-Meteo.
-- After that hour, the clock uses Open-Meteo (or MeteoAlarm) again, if a `location` is set. Without a location, the temperature and icons go blank.
-- When Home Assistant supplies the entity again, the clock switches back to it.
-
-Right after the entity is set, and after a restart of the clock, the clock goes on with Open-Meteo (or MeteoAlarm) until Home Assistant sends the entity for the first time.
-
-Home Assistant only sends a value when it changes. If the weather integration in Home Assistant stops updating but keeps its entity available, the clock cannot tell. It then keeps showing the old values.
-
-The page shows under each field where the data comes from now, and when it last changed. The status page says the same in its weather rows.
-
-The Home Assistant page shows whether Home Assistant is connected now. Unpair, on the same page, removes the key; Home Assistant then shows the device as unavailable. A [reset](#reset-and-setup-hotspot) removes the key too.
-
-To pair with the same Home Assistant again, press Pair. Home Assistant reports that the device needs to be re-authenticated, because encryption was removed. Confirm, and it pairs again. Or delete the device in Home Assistant and pair as above.
-
-Once paired, the clock talks to Home Assistant only encrypted, with that key. When it is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time anyone on the network could pair with the clock before Home Assistant does.
-
-Only Home Assistant, with the key it set when pairing, can change settings and alarms, and supply the weather and warnings. During the 5 minutes of pairing, any device on the network can connect and read the clock's states, such as the alarm times, but it cannot change them.
-
-Not tried (?): Music Assistant, text to speech as an announcement, discovery by a Home Assistant on the clock's network (only a discovery started by hand was tried), a change of the clock's name after pairing, and flipping the real mute switch (only an injected switch event was tried).
+The clock can pair with [Home Assistant](https://www.home-assistant.io/) through Home Assistant's ESPHome integration. Home Assistant then gets its sensors, buttons, alarms and settings, a media player, and a voice assistant with a wake word, and it can supply the weather and the warnings. How to pair it and what each part does is in [home-assistant.md](home-assistant.md).
 
 ## Stock services
 
@@ -616,7 +400,7 @@ Holding alarm and minus together for 12 s resets the clock. The digits count dow
 - writes the empty Wi-Fi configuration (no network) and removes `wpa_supplicant.conf.bak`, so the clock leaves its network;
 - resets the settings and alarms to the defaults, which switches [developer access](#developer-access) off;
 - logs every browser out of the web UI and clears the count of wrong login codes;
-- removes the [Home Assistant](#home-assistant) key;
+- removes the [Home Assistant](home-assistant.md#pairing) key;
 - starts the setup hotspot.
 
 It does not format `/data`: `clockd`, its log and the rest of `/data` stay. Unlike the stock reset, it does not reboot and does not touch Cast's data.
@@ -633,10 +417,10 @@ A phone that joins the hotspot should treat it like a hotel network with a sign-
 
 If no prompt appears, type the address. If the page does not load because the phone keeps using mobile data on a network without internet access, switch mobile data off, or choose to stay on the network.
 
-The sign-in page needs the `dnsmasq.conf` that `cfw install` installs. Without it there is no DNS server on the hotspot, and the address has to be typed. That is the case for a `clockd` run by hand on a stock clock, and for a clock installed before the sign-in page and updated through the Update page or `cfw push`. Run `go run ./cmd/cfw install` once, or type the address.
+The sign-in page needs the `dnsmasq.conf` that `cfw install` installs. Without it there is no DNS server on the hotspot, and the address has to be typed. That is the case for a `clockd` run by hand on a stock clock, and for a clock installed before the sign-in page and updated through the Update page or `cfw push`. Run `cfw install` once, or type the address.
 
 One phone was tried with an earlier build, before the sign-in page. The reset counted down on the digits, the phone reached the typed address once mobile data was off, and the clock connected to the entered network and stopped the hotspot.
 
 ## Exit
 
-On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. It stops the setup hotspot if it runs. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. After any exit, adb over the network is open within seconds until `clockd` runs again, see [Developer access](#developer-access). `clockd` switches the status LEDs off when it starts, because the stock boot animation leaves them on when `panel_service` is stopped, and again when it exits; it does not light them otherwise yet.
+On `SIGTERM` or `SIGINT`, `clockd` turns the display off, so a stopped `clockd` does not leave a time on the display that no longer advances. It also stops any sound and switches the amplifier and the night light off. It stops the setup hotspot if it runs. After `kill -9` the last frame stays, and a ringing alarm keeps the amplifier on until the next start of `clockd`. After any exit, adb over the network is open within seconds until `clockd` runs again, see [Developer access](#developer-access). `clockd` switches the status LEDs off when it starts, because the stock boot animation leaves them on when `panel_service` is stopped, and again when it exits. Otherwise only the [voice assistant](home-assistant.md#voice-assistant) lights them.
