@@ -22,10 +22,32 @@ func chdirRepo() error {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return errors.New("run this inside the repository: cmd/clockd not found")
+			return errors.New("run this inside the repository (cmd/clockd not found), or give a release with -release")
 		}
 		dir = parent
 	}
+}
+
+type clockdFiles struct{ clockd, start, dnsmasq string }
+
+// getClockd builds clockd in the repository, or, for a cfw with a release
+// address, downloads it and the two /system files of the start script and
+// the setup hotspot from that release into dir.
+func getClockd(dir string) (clockdFiles, error) {
+	if releaseURL == "" {
+		return clockdFiles{"build/clockd", "scripts/clockd_start.sh", "scripts/dnsmasq.conf"}, buildClockd()
+	}
+	var f clockdFiles
+	for _, p := range []struct {
+		name string
+		path *string
+	}{{"clockd", &f.clockd}, {"clockd_start.sh", &f.start}, {"dnsmasq.conf", &f.dnsmasq}} {
+		var err error
+		if *p.path, err = releaseFile(p.name, dir); err != nil {
+			return f, err
+		}
+	}
+	return f, nil
 }
 
 func buildClockd() error {
@@ -82,14 +104,24 @@ func keepOriginal(path, isOurs, ours string) error {
 	return nil
 }
 
-func install() error {
+func install(args []string) error {
 	if err := refuseOverNetwork(); err != nil {
 		return err
 	}
-	if err := buildClockd(); err != nil {
+	dir, err := os.MkdirTemp("", "cfw-")
+	if err != nil {
 		return err
 	}
-	info, err := os.Stat("build/clockd")
+	defer os.RemoveAll(dir)
+	wake, err := wakewordArchive(append(args, "")[0], dir)
+	if err != nil {
+		return err
+	}
+	files, err := getClockd(dir)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(files.clockd)
 	if err != nil {
 		return err
 	}
@@ -118,9 +150,9 @@ func install() error {
 	}
 	defer cleanUp("rm -f /system/bin/ota.new /system/bin/clockd.new /system/etc/dnsmasq.conf.new /data/cfw/clockd.new")
 	for _, p := range [][2]string{
-		{"build/clockd", "/data/cfw/clockd.new"},
-		{"scripts/clockd_start.sh", "/system/bin/ota.new"},
-		{"scripts/dnsmasq.conf", "/system/etc/dnsmasq.conf.new"},
+		{files.clockd, "/data/cfw/clockd.new"},
+		{files.start, "/system/bin/ota.new"},
+		{files.dnsmasq, "/system/etc/dnsmasq.conf.new"},
 	} {
 		if err := adb("push", p[0], p[1]); err != nil {
 			return err
@@ -135,12 +167,12 @@ func install() error {
 	if err != nil {
 		return err
 	}
-	local, err := localMD5("build/clockd")
+	local, err := localMD5(files.clockd)
 	if err != nil {
 		return err
 	}
 	if remote != local {
-		return errors.New("the copy /system/bin/clockd.new differs from build/clockd")
+		return fmt.Errorf("the copy /system/bin/clockd.new differs from %s", files.clockd)
 	}
 	if err := clockPrint(`sync
     mv /system/bin/clockd.new /system/bin/clockd
@@ -158,10 +190,39 @@ func install() error {
 	if err := clockPrint("df /system"); err != nil {
 		return err
 	}
-	return checkRunning()
+	if err := checkRunning(); err != nil {
+		return err
+	}
+	if wake == "" {
+		fmt.Println("the wake word helper was not installed: give its archive, cfw install " + wakewordName + ", or install it later with cfw wakeword or on the Update page")
+		return nil
+	}
+	if err := installWakeword(wake); err != nil {
+		return fmt.Errorf("clockd is installed, but the wake word helper is not: %w", err)
+	}
+	return nil
 }
 
-func uninstall() error {
+func wakeword(args []string) error {
+	dir, err := os.MkdirTemp("", "cfw-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	wake, err := wakewordArchive(append(args, "")[0], dir)
+	if err != nil {
+		return err
+	}
+	if wake == "" {
+		return argError("give the wake word archive: cfw wakeword " + wakewordName + " (a file, or its address on the project's release page)")
+	}
+	return installWakeword(wake)
+}
+
+// uninstall puts the stock ota and dnsmasq.conf back and removes clockd from
+// /system and /data. With all, it removes /data/cfw as a whole: settings,
+// logins, the Home Assistant key, the log, the wake word helper and models.
+func uninstall(all bool) error {
 	if orig, err := clockYes("test -f /system/bin/ota.orig"); err != nil || !orig {
 		if err == nil {
 			err = errors.New("/system/bin/ota.orig is missing, nothing to undo")
@@ -184,6 +245,10 @@ func uninstall() error {
 	if err := copyOnClock("/system/bin/ota.orig", "/system/bin/ota.new"); err != nil {
 		return err
 	}
+	removeData := "rm -f /data/cfw/clockd /data/cfw/clockd.prev /data/cfw/clockd.failed /data/cfw/clockd.upload /data/cfw/clockd.upload.part"
+	if all {
+		removeData = "rm -rf /data/cfw"
+	}
 	restoreDnsmasq := "true"
 	if dnsmasq {
 		if err := copyOnClock("/system/etc/dnsmasq.conf.orig", "/system/etc/dnsmasq.conf.new"); err != nil {
@@ -197,7 +262,7 @@ func uninstall() error {
     sync
     mv /system/bin/ota.new /system/bin/ota
     rm /system/bin/ota.orig /system/bin/clockd
-    rm -f /data/cfw/clockd /data/cfw/clockd.prev /data/cfw/clockd.failed
+    ` + removeData + `
     ` + restoreDnsmasq + `
     sync
     start ota_service
@@ -205,7 +270,11 @@ func uninstall() error {
     df /system`); err != nil {
 		return err
 	}
-	fmt.Println("the stock ota is back; reboot the clock to start the other stock services again")
+	if all {
+		fmt.Println("the stock ota is back and /data/cfw is gone; reboot the clock to start the other stock services again")
+	} else {
+		fmt.Println("the stock ota is back; the settings and the wake word helper stay in /data/cfw (cfw uninstall -all removes them); reboot the clock to start the other stock services again")
+	}
 	return nil
 }
 
@@ -224,13 +293,19 @@ func push(args []string) error {
 	if err := refuseOverNetwork(); err != nil {
 		return err
 	}
-	if err := buildClockd(); err != nil {
+	dir, err := os.MkdirTemp("", "cfw-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	files, err := getClockd(dir)
+	if err != nil {
 		return err
 	}
 	if err := clockPrint("mkdir -p /data/cfw"); err != nil {
 		return err
 	}
-	if err := adb("push", "build/clockd", "/data/cfw/clockd.new"); err != nil {
+	if err := adb("push", files.clockd, "/data/cfw/clockd.new"); err != nil {
 		return err
 	}
 	if err := clockPrint(`chmod 755 /data/cfw/clockd.new && mv /data/cfw/clockd.new /data/cfw/clockd

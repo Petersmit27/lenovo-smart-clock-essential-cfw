@@ -18,7 +18,9 @@ func TestRunRejectsWrongArguments(t *testing.T) {
 		{"backup", "a", "b"},
 		{"wifi", "net", "password"},
 		{"wifi", "net", "password", "NL", "extra"},
-		{"install", "now"},
+		{"install", "a", "b"},
+		{"wakeword", "a", "b"},
+		{"uninstall", "-all", "-f"},
 		{"uninstall", "-f"},
 	} {
 		if err := run(append(args, "")[0], args[min(1, len(args)):], 0); !errors.Is(err, errUsage) {
@@ -58,32 +60,19 @@ func TestLocalMD5(t *testing.T) {
 	}
 }
 
-func TestWpaConfig(t *testing.T) {
-	conf, err := wpaConfig("Home net", "secret password", "NL")
-	want := "ctrl_interface=/data/wifi\nupdate_config=1\ncountry=NL\n\nnetwork={\n\tssid=\"Home net\"\n\tscan_ssid=1\n\tpsk=\"secret password\"\n\tkey_mgmt=WPA-PSK\n}\n"
-	if err != nil || string(conf) != want {
-		t.Errorf("got %q, %v", conf, err)
-	}
-	hex := strings.Repeat("0123456789abcdef", 4)
-	if conf, err := wpaConfig("n", hex, "NL"); err != nil || !strings.Contains(string(conf), "\tpsk="+hex+"\n") {
-		t.Errorf("hex key: got %q, %v", conf, err)
-	}
-	if _, err := wpaConfig("n", "wachtwoordé", "NL"); err != nil {
-		t.Errorf("11 characters in 12 bytes: %v", err)
-	}
+func TestWifiRefusesBadArgumentsBeforeAdb(t *testing.T) {
+	log := fakeADB(t, "", "")
 	for _, c := range [][3]string{
 		{"n", "short", "NL"},
-		{"n", strings.Repeat("x", 64), "NL"},
-		{"n", strings.Repeat("é", 32), "NL"},
 		{`a"b`, "long enough", "NL"},
-		{"n", `long "enough"`, "NL"},
-		{"a\nb", "long enough", "NL"},
-		{"", "long enough", "NL"},
 		{"n", "long enough", "nl"},
 	} {
-		if _, err := wpaConfig(c[0], c[1], c[2]); !errors.As(err, new(argError)) {
+		if err := wifi(c[0], c[1], c[2]); !errors.As(err, new(argError)) {
 			t.Errorf("%q: got %v", c, err)
 		}
+	}
+	if calls, _ := os.ReadFile(log); len(calls) != 0 {
+		t.Errorf("adb calls:\n%s", calls)
 	}
 }
 
@@ -202,7 +191,7 @@ func TestInterruptStopsAdbCallsButNotTheCleanup(t *testing.T) {
 	log := fakeADB(t, "", "")
 	interrupted.Store(true)
 	defer interrupted.Store(false)
-	if err := uninstall(); !errors.Is(err, errInterrupted) {
+	if err := uninstall(false); !errors.Is(err, errInterrupted) {
 		t.Errorf("uninstall: got %v", err)
 	}
 	if err := adb("push", "a", "b"); !errors.Is(err, errInterrupted) {
@@ -211,5 +200,30 @@ func TestInterruptStopsAdbCallsButNotTheCleanup(t *testing.T) {
 	cleanUp("rm -f /system/bin/ota.new")
 	if calls, _ := os.ReadFile(log); string(calls) != "shell rm -f /system/bin/ota.new\n" {
 		t.Errorf("adb calls:\n%s", calls)
+	}
+}
+
+func TestUninstallCommands(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		log := fakeADB(t, "", "yes\n")
+		if err := uninstall(all); err != nil {
+			t.Fatalf("all %t: %v", all, err)
+		}
+		calls, _ := os.ReadFile(log)
+		for _, want := range []string{
+			"cp -p /system/bin/ota.orig /system/bin/ota.new",
+			"cp -p /system/etc/dnsmasq.conf.orig /system/etc/dnsmasq.conf.new",
+			"mv /system/bin/ota.new /system/bin/ota\n",
+			"rm /system/bin/ota.orig /system/bin/clockd\n",
+			"mv /system/etc/dnsmasq.conf.new /system/etc/dnsmasq.conf && rm /system/etc/dnsmasq.conf.orig\n",
+			map[bool]string{false: "rm -f /data/cfw/clockd ", true: "rm -rf /data/cfw\n"}[all],
+		} {
+			if !strings.Contains(string(calls), want) {
+				t.Errorf("all %t: no %q in\n%s", all, want, calls)
+			}
+		}
+		if !all && strings.Contains(string(calls), "rm -rf /data/cfw") {
+			t.Errorf("uninstall without -all removes /data/cfw:\n%s", calls)
+		}
 	}
 }

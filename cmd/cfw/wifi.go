@@ -7,40 +7,20 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	clockwifi "smart-clock-cfw/internal/wifi"
 )
 
-var (
-	hexPSK   = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	inetAddr = regexp.MustCompile(`inet addr:([0-9.]+)`)
-)
+var inetAddr = regexp.MustCompile(`inet addr:([0-9.]+)`)
 
 type argError string
 
 func (e argError) Error() string { return string(e) }
 
-func wpaConfig(ssid, password, country string) ([]byte, error) {
-	psk := `"` + password + `"`
-	switch {
-	case ssid == "" || len(ssid) > 32:
-		return nil, argError("the network name must be 1 to 32 bytes")
-	case strings.ContainsFunc(ssid+password, func(r rune) bool { return r < ' ' || r == '"' || r == 0x7f }):
-		return nil, argError("double quotes and control characters in the network name or password are not supported")
-	case hexPSK.MatchString(password):
-		psk = password
-	case len(password) < 8 || len(password) > 63:
-		return nil, argError("the password must be 8 to 63 bytes, or a 64-digit hex key")
-	}
-	if len(country) != 2 || strings.Trim(country, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
-		return nil, argError("the country must be a two-letter code in capitals, such as NL")
-	}
-	return fmt.Appendf(nil, "ctrl_interface=/data/wifi\nupdate_config=1\ncountry=%s\n\nnetwork={\n\tssid=\"%s\"\n\tscan_ssid=1\n\tpsk=%s\n\tkey_mgmt=WPA-PSK\n}\n",
-		country, ssid, psk), nil
-}
-
 func wifi(ssid, password, country string) error {
-	conf, err := wpaConfig(ssid, password, country)
+	conf, err := clockwifi.Config(ssid, password, country)
 	if err != nil {
-		return err
+		return argError(err.Error())
 	}
 	f, err := os.CreateTemp("", "wpa_supplicant-*.conf")
 	if err != nil {
