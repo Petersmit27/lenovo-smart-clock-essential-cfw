@@ -52,13 +52,17 @@ func backup(out string) error {
 		return err
 	}
 
+	parts := parseMTD(procMTD)
+	if len(parts) == 0 {
+		return fmt.Errorf("no partitions in /proc/mtd: %q", procMTD)
+	}
 	sumsFile := filepath.Join(out, "md5sums.txt")
 	if err := os.WriteFile(sumsFile, nil, 0o644); err != nil {
 		return err
 	}
 	var sums strings.Builder
 	defer cleanUp("rm -f " + stage)
-	for _, p := range parseMTD(procMTD) {
+	for _, p := range parts {
 		name := p.dev + "-" + p.name + ".bin"
 		file := filepath.Join(out, name)
 		fmt.Printf("== %s (%s, %d KiB)\n", p.dev, p.name, p.size/1024)
