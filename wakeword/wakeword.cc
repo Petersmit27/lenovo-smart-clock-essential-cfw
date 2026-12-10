@@ -14,6 +14,11 @@
 // probability over the window and the position in the audio in seconds,
 // for example "okay_nabu 0.988 4.64". Errors go to stderr. It exits at the
 // end of the input.
+#include <grp.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +43,7 @@ const int kFeatures = 40;
 const int kMinSlicesBeforeDetection = 100;
 // ESPHome uses 1024 bytes on the ESP32; 64-bit pointers need more.
 const size_t kVariableArena = 4096;
+const uid_t kNobody = 65534;
 
 using Resolver = tflite::MicroMutableOpResolver<20>;
 
@@ -75,9 +81,25 @@ std::string model_id(const char *path) {
   return id;
 }
 
+// drop_root makes the helper nobody before it parses the models, which
+// come from Home Assistant or a browser. The kernel clears the parent death
+// signal on the change, so it is set again.
+bool drop_root() {
+  if (geteuid() != 0) return true;
+  pid_t parent = getppid();
+  if (setgroups(0, nullptr) != 0 || setgid(kNobody) != 0 || setuid(kNobody) != 0) {
+    perror("cannot drop root");
+    return false;
+  }
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+  return getppid() == parent;
+}
+
 bool load(Model *m, const Resolver &resolver, const char *path, double cutoff, int window, int arena) {
-  if (!read_file(path, &m->data)) {
-    fprintf(stderr, "%s: cannot read\n", path);
+  flatbuffers::Verifier verifier(m->data.data(), m->data.size());
+  if (!tflite::VerifyModelBuffer(verifier)) {
+    fprintf(stderr, "%s: not a TensorFlow Lite model\n", path);
     return false;
   }
   if (cutoff <= 0 || cutoff > 1 || window < 1 || arena < 1) {
@@ -175,9 +197,15 @@ int main(int argc, char **argv) {
     }
     step = model_step;
     models.emplace_back(new Model);
-    if (!load(models.back().get(), resolver, argv[i], atof(argv[i + 1]), atoi(argv[i + 2]), atoi(argv[i + 3]))) {
+    if (!read_file(argv[i], &models.back()->data)) {
+      fprintf(stderr, "%s: cannot read\n", argv[i]);
       return 1;
     }
+  }
+  if (!drop_root()) return 1;
+  for (size_t j = 0; j < models.size(); j++) {
+    const char *const *a = argv + 1 + 5 * j;
+    if (!load(models[j].get(), resolver, a[0], atof(a[1]), atoi(a[2]), atoi(a[3]))) return 1;
   }
 
   struct FrontendConfig config;
