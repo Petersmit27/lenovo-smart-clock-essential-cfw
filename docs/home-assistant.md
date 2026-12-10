@@ -18,7 +18,7 @@ The Home Assistant page of the web UI shows whether Home Assistant is connected 
 
 To pair with the same Home Assistant again, press Pair. Home Assistant reports that the device needs to be re-authenticated, because encryption was removed. Confirm, and it pairs again. Or delete the device in Home Assistant and pair as above.
 
-Once paired, the clock talks to Home Assistant only encrypted, with that key. Only Home Assistant, with that key, can change settings and alarms, play media and supply the weather and warnings. When the clock is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In that time any device on the network could pair with the clock before Home Assistant does, and could connect and read the clock's states, such as the alarm times, but not change them.
+Once paired, the clock talks to Home Assistant only encrypted, with the key Home Assistant set when pairing. Only a connection with that key can change settings and alarms, play media and supply the weather and warnings. When the clock is not paired, it takes connections and announces itself only during the 5 minutes after Pair. In those minutes any device on the network could pair with the clock before Home Assistant does. It could also connect and read the clock's states, such as the alarm times, but not change them.
 
 ## Sensors and events
 

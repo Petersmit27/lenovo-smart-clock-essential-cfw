@@ -74,7 +74,7 @@ Everything on the computer is done with one tool, `cfw`. Download it from the pr
 
 To check the download, put `SHA256SUMS` from the same release next to it and run `sha256sum -c SHA256SUMS --ignore-missing`. Then rename it to `cfw` (`cfw.exe` on Windows), and on Linux and macOS make it executable with `chmod +x cfw`. The examples here write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder. With [Go](https://go.dev/) installed, `go run ./cmd/cfw <command>` in the repository runs the same tool from the source.
 
-1. Allow `cfw` to reach the clock while it is in USB burn mode. On Linux, as a normal user:
+1. Allow `cfw` to reach the clock in USB burn mode without root. On Linux:
    ```
    echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1b8e", ATTR{idProduct}=="c003", MODE="0666"' | sudo tee /etc/udev/rules.d/70-amlogic-burn.rules
    sudo udevadm control --reload
