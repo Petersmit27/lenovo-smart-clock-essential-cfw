@@ -110,7 +110,7 @@ func loadWakeModel(path string) (wakeModel, error) {
 	}
 	mm := m.Micro
 	if m.Type != "micro" || m.Version != 2 || m.WakeWord == "" || m.Model == "" || strings.Contains(m.Model, "/") ||
-		mm.Cutoff <= 0 || mm.Cutoff > 1 || mm.Window < 1 || mm.Arena < 1 || mm.Arena > 4<<20 || mm.Step < 1 {
+		mm.Cutoff <= 0 || mm.Cutoff > 1 || mm.Window < 1 || mm.Window > 1000 || mm.Arena < 1 || mm.Arena > 4<<20 || mm.Step < 1 {
 		return wakeModel{}, errors.New("not a version 2 microWakeWord manifest")
 	}
 	model := filepath.Join(filepath.Dir(path), m.Model)

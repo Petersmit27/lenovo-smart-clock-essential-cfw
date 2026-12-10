@@ -340,9 +340,9 @@ func externalWakeWords(fields []field) []ExternalWakeWord {
 			case 1:
 				w.ID = string(g.bytes)
 			case 2:
-				w.Phrase = clean(g.bytes, maxStateLen)
+				w.Phrase = string(g.bytes)
 			case 3:
-				w.Languages = append(w.Languages, clean(g.bytes, maxStateLen))
+				w.Languages = append(w.Languages, string(g.bytes))
 			case 4:
 				w.Type = string(g.bytes)
 			case 5:

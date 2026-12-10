@@ -72,12 +72,20 @@ func addWakeWord(ctx context.Context, id string, manifest, model []byte) error {
 	if err := json.Unmarshal(manifest, &fields); err != nil {
 		return fmt.Errorf("the manifest: %v", err)
 	}
+	if fields == nil {
+		return errors.New("the manifest is not a JSON object")
+	}
 	fields["model"] = id + ".tflite"
 	manifest, _ = json.MarshalIndent(fields, "", "  ")
 	if err := os.MkdirAll(addedWakeDir, 0o755); err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(addedWakeDir, ".add")
+	stages := filepath.Join(filepath.Dir(addedWakeDir), ".wake-add")
+	left, _ := filepath.Glob(stages + "*")
+	for _, dir := range left {
+		os.RemoveAll(dir)
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(addedWakeDir), filepath.Base(stages))
 	if err != nil {
 		return err
 	}
@@ -97,7 +105,7 @@ func addWakeWord(ctx context.Context, id string, manifest, model []byte) error {
 	}
 	installed, _ := allWakeModels()
 	if i := slices.IndexFunc(installed, func(o wakeModel) bool { return o.ID == id || strings.EqualFold(o.Phrase, m.Phrase) }); i >= 0 {
-		return fmt.Errorf("%s (%s) is installed already; remove it first", installed[i].ID, installed[i].Phrase)
+		return fmt.Errorf("%s (%s) is installed already: give the wake word another file name and phrase, or remove the installed one first", installed[i].ID, installed[i].Phrase)
 	}
 	if err := testWakeModel(ctx, m); err != nil {
 		return err
@@ -128,8 +136,7 @@ func writeSynced(name string, data []byte) error {
 }
 
 // testWakeModel loads the model in the helper, which says ready and exits
-// at the end of its empty input. The helper does not check the model file,
-// so a broken one can make it crash; that ends only the test.
+// at the end of its empty input.
 func testWakeModel(ctx context.Context, m wakeModel) error {
 	if _, err := os.Stat(wakeHelperPath); err != nil {
 		return nil
@@ -137,13 +144,21 @@ func testWakeModel(ctx context.Context, m wakeModel) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, wakeHelperPath, helperArgs([]wakeModel{m}, []string{m.ID}, settings.Sensitivities[0])...)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	cmd.WaitDelay = time.Second
+	var out, stderr firstBytes
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := cmd.Run()
 	if !strings.HasPrefix(string(out), "ready\n") {
-		return fmt.Errorf("the wake word helper cannot load the model (%v) %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("the wake word helper cannot load the model (%v) %s", err, strings.TrimSpace(string(stderr)))
 	}
 	return nil
+}
+
+type firstBytes []byte
+
+func (b *firstBytes) Write(p []byte) (int, error) {
+	*b = append(*b, p[:min(len(p), max(0, 1024-len(*b)))]...)
+	return len(p), nil
 }
 
 // removeWakeWord removes an added wake word.
@@ -162,9 +177,10 @@ func removeWakeWord(id string) error {
 }
 
 // fetchWakeWord downloads a wake word that Home Assistant offers and the
-// clock does not have, only from the host from: its manifest at w.URL, and
-// the model next to it, named as Home Assistant names it, id.tflite.
-// Redirects are refused.
+// clock does not have: its manifest at w.URL, and the model next to it,
+// named as Home Assistant names it, id.tflite. Whatever host the URL names,
+// the connections go to from, Home Assistant's address. Redirects are
+// refused.
 func fetchWakeWord(ctx context.Context, w esphome.ExternalWakeWord, from netip.Addr) error {
 	if models, _ := allWakeModels(); slices.ContainsFunc(models, func(m wakeModel) bool { return m.ID == w.ID }) {
 		return nil
@@ -175,9 +191,6 @@ func fetchWakeWord(ctx context.Context, w esphome.ExternalWakeWord, from netip.A
 	u, err := url.Parse(w.URL)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || !strings.HasSuffix(u.Path, ".json") {
 		return fmt.Errorf("cannot use the URL %q", w.URL)
-	}
-	if err := onHost(ctx, u.Hostname(), from); err != nil {
-		return err
 	}
 	client := &http.Client{
 		Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -207,21 +220,8 @@ func fetchWakeWord(ctx context.Context, w esphome.ExternalWakeWord, from netip.A
 	if err := addWakeWord(ctx, w.ID, manifest, model); err != nil {
 		return err
 	}
-	log.Printf("wake word: %s (%s) downloaded from %s, %d bytes, SHA-256 %x", w.ID, w.Phrase, u.Host, len(model), sum)
+	log.Printf("wake word: %s (%s) downloaded from %s, %d bytes, SHA-256 %x", w.ID, w.Phrase, from, len(model), sum)
 	return nil
-}
-
-func onHost(ctx context.Context, host string, from netip.Addr) error {
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return err
-	}
-	for _, a := range addrs {
-		if a.Unmap() == from {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s is not the Home Assistant host %s", host, from)
 }
 
 func fetchFile(ctx context.Context, client *http.Client, u string, limit int64) ([]byte, error) {
@@ -279,16 +279,27 @@ func (w *webUI) addWakeWordForm(r *http.Request) []string {
 	return nil
 }
 
-// removeWakeWordForm removes an added wake word, but not one that Home
-// Assistant shows as active while it is connected: its select would not
-// learn of it.
+// removeWakeWordForm removes an added wake word, also from the active
+// ones, but not one that Home Assistant shows as active while it is
+// connected: its select would not learn of it.
 func (w *webUI) removeWakeWordForm(id string) []string {
-	if slices.Contains(w.status.Load().Settings.WakeWords, id) && len(w.ha.view().Clients) > 0 {
+	added, _ := loadWakeModels(addedWakeDir)
+	if !slices.ContainsFunc(added, func(m wakeModel) bool { return m.ID == id }) {
+		return []string{fmt.Sprintf("no added wake word %q", id)}
+	}
+	active := slices.Contains(w.status.Load().Settings.WakeWords, id)
+	if active && len(w.ha.view().Clients) > 0 {
 		return []string{"Home Assistant listens for this wake word: choose another one on the clock's device page in Home Assistant first."}
 	}
 	if err := removeWakeWord(id); err != nil {
 		return []string{err.Error()}
 	}
 	log.Printf("wake word: %s removed in the web UI", id)
-	return nil
+	if !active {
+		return nil
+	}
+	return w.apply(request{change: func(s settings.Settings) (settings.Settings, []string) {
+		s.WakeWords = slices.DeleteFunc(slices.Clone(s.WakeWords), func(a string) bool { return a == id })
+		return s, nil
+	}})
 }

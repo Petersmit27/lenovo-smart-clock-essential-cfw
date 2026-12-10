@@ -14,11 +14,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"smart-clock-cfw/internal/esphome"
+	"smart-clock-cfw/internal/settings"
 )
 
 func wakeDirs(t *testing.T) {
@@ -54,6 +56,8 @@ func added(t *testing.T) []string {
 func TestAddWakeWord(t *testing.T) {
 	wakeDirs(t)
 	ctx := context.Background()
+	stages := filepath.Join(filepath.Dir(addedWakeDir), ".wake-add*")
+	os.Mkdir(filepath.Join(filepath.Dir(addedWakeDir), ".wake-add123"), 0o755)
 	for _, c := range []struct {
 		id       string
 		manifest []byte
@@ -67,6 +71,8 @@ func TestAddWakeWord(t *testing.T) {
 		{"slow", manifestFor("Slow", 20), "model", "feature step 20"},
 		{"v1", []byte(`{"type": "micro", "wake_word": "Old", "model": "v1.tflite", "version": 1}`), "model", "not a version 2"},
 		{"text", []byte("not json"), "model", "the manifest"},
+		{"null", []byte("null"), "model", "not a JSON object"},
+		{"list", []byte("[1]"), "model", "the manifest"},
 		{"broken", manifestFor("Broken", 10), "crash", "cannot load the model"},
 	} {
 		err := addWakeWord(ctx, c.id, c.manifest, []byte(c.model))
@@ -74,8 +80,8 @@ func TestAddWakeWord(t *testing.T) {
 			t.Errorf("%s: %v, want %q", c.id, err, c.problem)
 		}
 	}
-	if names := added(t); len(names) != 0 {
-		t.Errorf("refused models left %q", names)
+	if names, _ := filepath.Glob(stages); len(added(t)) != 0 || len(names) != 0 {
+		t.Errorf("refused models left %q %q", added(t), names)
 	}
 
 	if err := addWakeWord(ctx, "hey_clock", manifestFor("Hey Clock", 10), []byte("model")); err != nil {
@@ -153,8 +159,7 @@ func TestFetchWakeWord(t *testing.T) {
 		from    netip.Addr
 		problem string
 	}{
-		{offer("hey_clock", u.Host), netip.MustParseAddr("192.0.2.1"), "not the Home Assistant host"},
-		{offer("hey_clock", "192.0.2.1:"+u.Port()), local, "not the Home Assistant host"},
+		{offer("hey_clock", u.Host), netip.MustParseAddr("192.0.2.1"), "deadline exceeded"},
 		{func() esphome.ExternalWakeWord {
 			w := offer("hey_clock", u.Host)
 			w.Hash = strings.Repeat("0", 64)
@@ -183,7 +188,7 @@ func TestFetchWakeWord(t *testing.T) {
 		t.Errorf("refused downloads left %q", names)
 	}
 
-	if err := fetchWakeWord(context.Background(), offer("hey_clock", "localhost:"+u.Port()), local); err != nil {
+	if err := fetchWakeWord(context.Background(), offer("hey_clock", "192.0.2.1:"+u.Port()), local); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(addedWakeDir, "hey_clock.tflite")); !bytes.Equal(got, model) {
@@ -232,10 +237,17 @@ func TestWakeWordPage(t *testing.T) {
 	if !strings.Contains(body, "Okay Nabu, Hey Clock") || !strings.Contains(body, `<dt>Hey Clock</dt><dd>added as hey_clock <button class="plain" name="id" value="hey_clock">`) {
 		t.Errorf("page:\n%s", body)
 	}
-	if rw := serve(h, "POST", "/homeassistant/wakeword/remove", url.Values{"id": {"okay_nabu"}}, cookie); rw.Code != http.StatusBadRequest {
+	if rw := serve(h, "POST", "/homeassistant/wakeword/remove", url.Values{"id": {"okay_nabu"}}, cookie); rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), "no added wake word") {
 		t.Errorf("removing a built-in wake word: %d", rw.Code)
 	}
+	ui.apply(request{change: func(s settings.Settings) (settings.Settings, []string) {
+		s.WakeWords = []string{"okay_nabu", "hey_clock"}
+		return s, nil
+	}})
 	if rw := serve(h, "POST", "/homeassistant/wakeword/remove", url.Values{"id": {"hey_clock"}}, cookie); rw.Code != http.StatusSeeOther || len(added(t)) != 0 {
 		t.Errorf("remove: %d, left %q", rw.Code, added(t))
+	}
+	if active := ui.status.Load().Settings.WakeWords; !slices.Equal(active, []string{"okay_nabu"}) {
+		t.Errorf("active after the removal: %q", active)
 	}
 }

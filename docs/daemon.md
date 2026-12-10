@@ -492,7 +492,9 @@ The clock does not react to the wake word:
 
 Besides Okay Nabu and Hey Jarvis, the clock can listen for other microWakeWord models: one you trained yourself, or another public one from [esphome/micro-wake-word-models](https://github.com/esphome/micro-wake-word-models) (`models/v2`). A model is two files: a manifest, `name.json`, and the model itself, `name.tflite`. microWakeWord's [training notebook](https://github.com/kahrendt/microWakeWord/blob/main/notebooks/basic_training_notebook.ipynb) makes both; its author warns that a model that works well takes a lot of experimenting.
 
-The clock takes only version 2 models (`"version": 2` in the manifest) with a feature step of 10 ms (`feature_step_size`), as all version 2 models have. The model can be up to 1 MB. Each wake word needs its own phrase (`wake_word` in the manifest): one with the phrase of an installed wake word is refused. As before, at most two wake words are active at once.
+The clock takes only version 2 models (`"version": 2` in the manifest) with a feature step of 10 ms (`feature_step_size`), as all version 2 models have. The model can be up to 1 MB. As before, at most two wake words are active at once.
+
+Each wake word needs its own file name and its own phrase (`wake_word` in the manifest). A model with the file name or the phrase of an installed one, for example a second "Okay Nabu", does not show in Home Assistant's selects, and the web page refuses it.
 
 There are two ways to add one. Both need the wake word helper.
 
@@ -502,17 +504,19 @@ From Home Assistant:
 2. Restart Home Assistant. It reads the folder only once after a start.
 3. On the clock's device page in Home Assistant, the wake word now shows in the Wake word selects. Choose it.
 
-The clock then downloads the two files from Home Assistant, checks them and starts listening for the wake word. This takes less than a second. It uses Home Assistant's URL for the local network (Settings, System, Network (?)), and downloads only from the computer that Home Assistant connects to it from: that URL must hold this computer's address, or a name for it. When the download or the check fails, the select goes back to "No wake word", and the clock's log says why (`adb shell grep "wake word" /data/cfw/clockd.log`). The clock keeps the files: the wake word keeps working while Home Assistant is away, also after a restart of the clock, and also when the files are later removed from Home Assistant.
+The clock then downloads the two files from Home Assistant, checks them and starts listening for the wake word. This takes less than a second. When the download or the check fails, the select goes back to "No wake word". The clock's log says why (`adb shell grep "wake word" /data/cfw/clockd.log`).
+
+The clock keeps the files. The wake word keeps working while Home Assistant is away, after a restart of the clock, and after the files are removed from Home Assistant.
 
 On the clock's web UI:
 
 1. Open the Home Assistant page and find the card Add a wake word.
 2. Choose the `.json` file as Manifest and the `.tflite` file as Model, then press Add.
-3. In Home Assistant, the new wake word shows in the Wake word selects after the next change of one of the clock's wake word selects, or after Home Assistant connects to the clock again (for example after reloading the clock's ESPHome entry).
+3. In Home Assistant, the new wake word shows in the Wake word selects after the next change of one of the clock's Wake word selects. Reloading the clock's ESPHome entry also shows it.
 
-The name of the `.json` file becomes the wake word's id; it may hold letters, digits, `_`, `-` and `.`.
+The name of the `.json` file without `.json` becomes the wake word's id. It may hold letters, digits, `_`, `-` and `.`.
 
-The Wake word card of the Home Assistant page lists the added wake words, each with a Remove button. Okay Nabu and Hey Jarvis cannot be removed there. While Home Assistant is connected, a wake word that is chosen in a Wake word select cannot be removed: choose another wake word there first.
+The Wake word card of the Home Assistant page lists the added wake words, each with a Remove button. Okay Nabu and Hey Jarvis cannot be removed. While Home Assistant is connected, a wake word that is chosen in a Wake word select cannot be removed: choose another wake word there first.
 
 Installing `clockd-wakeword.tar.gz` again keeps the added wake words: they are in `/data/cfw/wake-words/`, apart from the helper's own models.
 
