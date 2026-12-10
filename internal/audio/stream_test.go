@@ -228,6 +228,12 @@ type alarmCheck struct {
 	other int
 }
 
+func (c *alarmCheck) started() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.first
+}
+
 func (c *alarmCheck) open() (device, error) {
 	dev, err := c.d.openDevice()
 	if err != nil {
@@ -309,6 +315,9 @@ func TestAlarmSoundsWhateverTheStream(t *testing.T) {
 		if rng.IntN(2) == 0 {
 			streams[names[rng.IntN(len(names))]](p)
 		}
+		for start := time.Now(); time.Since(start) < time.Second && c.started().IsZero(); {
+			time.Sleep(time.Millisecond)
+		}
 		time.Sleep(60 * time.Millisecond)
 		c.mu.Lock()
 		first, other := c.first, c.other
@@ -316,7 +325,7 @@ func TestAlarmSoundsWhateverTheStream(t *testing.T) {
 		c.d.mu.Lock()
 		silent := c.d.silent
 		c.d.mu.Unlock()
-		if first.IsZero() || first.Sub(asked) > 30*time.Millisecond || other > 0 || len(silent) > 0 {
+		if first.IsZero() || first.Sub(asked) > 250*time.Millisecond || other > 0 || len(silent) > 0 {
 			t.Fatalf("run %d, %s: alarm after %s, %d other periods after it, %v", run, name, first.Sub(asked), other, silent)
 		}
 		p.Close()

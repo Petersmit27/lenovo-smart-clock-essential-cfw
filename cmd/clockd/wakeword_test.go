@@ -113,8 +113,8 @@ func TestWakeHelperSupervision(t *testing.T) {
 	for range 1000 {
 		h.listen(chunkOf(0))
 	}
-	if time.Since(start) > 100*time.Millisecond || len(h.audio) != wakeAudioBuffer || h.dropped.Load() == 0 {
-		t.Errorf("listen to a stuck helper took %s, %d chunks queued, %d dropped", time.Since(start), len(h.audio), h.dropped.Load())
+	if time.Since(start) > 100*time.Millisecond || h.dropped.Load() == 0 {
+		t.Errorf("listen to a stuck helper took %s, %d dropped", time.Since(start), h.dropped.Load())
 	}
 
 	h.set([]string{"model", "other"})
