@@ -1,8 +1,13 @@
 package esphome
 
 import (
+	"context"
+	"errors"
 	"log"
+	"net/netip"
 	"slices"
+	"strings"
+	"time"
 )
 
 const (
@@ -23,6 +28,11 @@ const (
 // media player and no speaker sends them. Without the speaker flag Home
 // Assistant sends replies as URLs for the media player.
 const voiceFeatures = 1 | 4 | 16 | 32
+
+// fetchTime is how long the downloads of one set configuration may take:
+// Home Assistant asks for the configuration right after it and waits 5 s
+// for the answer.
+const fetchTime = 3 * time.Second
 
 // The event types of VoiceEvent.
 const (
@@ -69,8 +79,12 @@ type VoiceAnnounce struct {
 }
 
 // VoiceWakeWords: Home Assistant set the active wake words, already
-// limited to the available ones and to Max.
-type VoiceWakeWords struct{ Active []string }
+// limited to the available ones and to Max. The session answers the next
+// configuration request once Done is closed, or after a second.
+type VoiceWakeWords struct {
+	Active []string
+	Done   chan struct{}
+}
 
 func (VoiceSubscribed) voiceMessage() {}
 func (VoiceWakeWords) voiceMessage()  {}
@@ -83,6 +97,16 @@ type WakeWord struct {
 	ID        string
 	Phrase    string
 	Languages []string
+}
+
+// ExternalWakeWord is a model that Home Assistant offers for download: a
+// manifest at URL, and its model of Size bytes with the SHA-256 Hash.
+type ExternalWakeWord struct {
+	WakeWord
+	Type string
+	Size int64
+	Hash string
+	URL  string
 }
 
 // VoiceConfig is the wake words Home Assistant offers in its wake word
@@ -187,7 +211,8 @@ func (c *conn) handleVoice(kind uint16, body []byte) bool {
 	case kind == typeSubscribeVoiceAssistant:
 		c.subscribeVoice(f[1].value != 0)
 	case kind == typeVoiceAssistantConfigReq:
-		return c.write(typeVoiceAssistantConfigResp, configResponse(config))
+		c.offers = externalWakeWords(fields)
+		return c.write(typeVoiceAssistantConfigResp, configResponse(config, c.offers))
 	case kind == typeVoiceAssistantSetConfig:
 		c.setVoiceConfig(fields)
 	case !subscribed:
@@ -246,29 +271,117 @@ func (c *conn) subscribeVoice(on bool) {
 	}
 }
 
-// setVoiceConfig keeps the active wake words the clock has, at most Max.
-// Home Assistant asks for the configuration right after it, and the answer
-// already holds the change.
+// setVoiceConfig keeps the active wake words the clock has, at most Max,
+// and waits until the clock has taken them: Home Assistant asks for the
+// configuration right after it. A wake word that the session offered goes
+// through FetchWakeWord also when the clock lists it, because the files
+// can have gone since the list was made.
 func (c *conn) setVoiceConfig(fields []field) {
 	c.s.mu.Lock()
-	config := &c.s.voiceConfig
+	config := c.s.voiceConfig
+	c.s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTime)
+	defer cancel()
 	var active []string
 	for _, f := range fields {
 		id := string(f.bytes)
-		known := slices.ContainsFunc(config.Available, func(w WakeWord) bool { return w.ID == id })
-		if f.num == 1 && f.wire == wireBytes && known && len(active) < config.Max && !slices.Contains(active, id) {
-			active = append(active, id)
+		if f.num != 1 || f.wire != wireBytes || len(active) == config.Max || slices.Contains(active, id) {
+			continue
 		}
+		if i := slices.IndexFunc(c.offers, func(w ExternalWakeWord) bool { return w.ID == id && w.Type == "micro" }); i >= 0 {
+			if err := c.fetch(ctx, c.offers[i]); err != nil {
+				log.Printf("esphome: wake word %s from Home Assistant: %v", id, err)
+				continue
+			}
+		} else if !slices.ContainsFunc(config.Available, func(w WakeWord) bool { return w.ID == id }) {
+			continue
+		}
+		active = append(active, id)
 	}
-	config.Active = active
+	c.s.mu.Lock()
+	c.s.voiceConfig.Active = active
 	c.s.mu.Unlock()
 	c.s.debugf("esphome: active wake words %q", active)
-	c.s.voice(VoiceWakeWords{active})
+	if c.s.Voice == nil {
+		return
+	}
+	done := make(chan struct{})
+	c.s.voice(VoiceWakeWords{active, done})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
 }
 
-func configResponse(c VoiceConfig) []byte {
+func (c *conn) fetch(ctx context.Context, w ExternalWakeWord) error {
+	if c.s.FetchWakeWord == nil {
+		return errors.New("the clock does not download wake words")
+	}
+	peer, err := netip.ParseAddrPort(c.nc.RemoteAddr().String())
+	if err != nil {
+		return err
+	}
+	return c.s.FetchWakeWord(ctx, w, peer.Addr().Unmap())
+}
+
+func externalWakeWords(fields []field) []ExternalWakeWord {
+	var offers []ExternalWakeWord
+	for _, f := range fields {
+		if f.num != 1 || f.wire != wireBytes {
+			continue
+		}
+		sub, err := decode(f.bytes)
+		if err != nil {
+			continue
+		}
+		var w ExternalWakeWord
+		for _, g := range sub {
+			switch g.num {
+			case 1:
+				w.ID = string(g.bytes)
+			case 2:
+				w.Phrase = clean(g.bytes, maxStateLen)
+			case 3:
+				w.Languages = append(w.Languages, clean(g.bytes, maxStateLen))
+			case 4:
+				w.Type = string(g.bytes)
+			case 5:
+				w.Size = int64(g.value)
+			case 6:
+				w.Hash = string(g.bytes)
+			case 7:
+				w.URL = string(g.bytes)
+			}
+		}
+		offers = append(offers, w)
+	}
+	return offers
+}
+
+// offered are the offers that the configuration lists next to the
+// installed wake words: microWakeWord models whose id and phrase no other
+// wake word has. Home Assistant's selects show the phrases.
+func offered(installed []WakeWord, offers []ExternalWakeWord) []ExternalWakeWord {
+	var listed []ExternalWakeWord
+	taken := func(w WakeWord) bool {
+		same := func(o WakeWord) bool { return o.ID == w.ID || strings.EqualFold(o.Phrase, w.Phrase) }
+		return slices.ContainsFunc(installed, same) || slices.ContainsFunc(listed, func(o ExternalWakeWord) bool { return same(o.WakeWord) })
+	}
+	for _, w := range offers {
+		if w.Type == "micro" && w.ID != "" && w.Phrase != "" && !taken(w.WakeWord) {
+			listed = append(listed, w)
+		}
+	}
+	return listed
+}
+
+func configResponse(c VoiceConfig, offers []ExternalWakeWord) []byte {
+	available := slices.Clone(c.Available)
+	for _, w := range offered(c.Available, offers) {
+		available = append(available, w.WakeWord)
+	}
 	var e encoder
-	for _, w := range c.Available {
+	for _, w := range available {
 		var sub encoder
 		sub.string(1, w.ID)
 		sub.string(2, w.Phrase)

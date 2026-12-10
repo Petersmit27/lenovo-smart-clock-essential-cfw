@@ -140,6 +140,12 @@ func main() {
 	wakeStamp := "none"
 	words := newWakeHelper(wakeHelperPath)
 	go words.run()
+	reloadWake := func() {
+		if stamp := wakeFilesStamp(); stamp != wakeStamp {
+			wakeStamp = stamp
+			wakeModels = reloadWakeModels(words)
+		}
+	}
 	mic.listener, mic.ungated = words.listen, *wakeUngated
 	if *wakeFile != "" {
 		if mic.live, err = readWAV(*wakeFile); err != nil {
@@ -298,9 +304,8 @@ func main() {
 				}
 			}
 		}
-		if stamp := fileStamp(wakeHelperPath) + fileStamp(wakeModelsDir); everySecond && stamp != wakeStamp {
-			wakeStamp = stamp
-			wakeModels = reloadWakeModels(words)
+		if everySecond {
+			reloadWake()
 		}
 		c.saveDue(now)
 		access.apply(c.s.DeveloperAccess)
@@ -401,6 +406,10 @@ func main() {
 					s.WakeWords = append([]string{}, w.Active...)
 					return s, nil
 				}}, time.Now())
+				reloadWake()
+				voiceConfig = wakeConfig(wakeModels, c.s.WakeWords)
+				ha.server.SetVoiceConfig(voiceConfig)
+				close(w.Done)
 				break
 			}
 			sat.message(m, time.Now())

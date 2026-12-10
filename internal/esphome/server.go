@@ -7,10 +7,12 @@ package esphome
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"log"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +48,10 @@ type Server struct {
 	// Voice, when set, gets the voice assistant's messages, from the
 	// session's goroutine, and makes the device a voice assistant.
 	Voice func(VoiceMessage)
+	// FetchWakeWord, when set, installs a wake word that Home Assistant
+	// offers and has just made active, from the host from; the session
+	// waits for it.
+	FetchWakeWord func(ctx context.Context, w ExternalWakeWord, from netip.Addr) error
 
 	mu          sync.Mutex
 	entities    []Entity
@@ -277,6 +283,10 @@ type conn struct {
 	subscribed bool
 	asked      bool
 	sent       map[uint32]uint64
+
+	// offers are the wake words Home Assistant offered in its last
+	// configuration request; only the session's reader uses them.
+	offers []ExternalWakeWord
 
 	wmu sync.Mutex
 	t   transport

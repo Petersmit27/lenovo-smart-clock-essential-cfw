@@ -19,9 +19,16 @@ import (
 // TestMain runs the test binary as a fake wake word helper when
 // FAKE_WAKEWORD is set: it says ready, reports okay_nabu for a chunk that
 // starts with 1000, exits with status 3 for -1, and stops reading for 2.
+// It crashes on a model file that says crash.
 func TestMain(m *testing.M) {
 	if os.Getenv("FAKE_WAKEWORD") == "" {
 		os.Exit(m.Run())
+	}
+	if len(os.Args) > 1 {
+		if model, _ := os.ReadFile(os.Args[1]); string(model) == "crash" {
+			fmt.Fprintln(os.Stderr, "crashing on purpose")
+			os.Exit(2)
+		}
 	}
 	fmt.Println("ready")
 	in := bufio.NewReader(os.Stdin)

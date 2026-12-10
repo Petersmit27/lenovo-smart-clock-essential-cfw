@@ -1207,7 +1207,7 @@ The Okay Nabu model is the one the Home Assistant Voice PE firmware uses (`home-
 
 `cmd/clockd/wakeword.go`:
 
-- The models are the `*.json` manifests in `/data/cfw/bin/wakeword-models` of type `micro`, version 2, with their `.tflite` next to them; the id is the manifest's file name. A manifest that does not qualify is logged and left out. `clockd` reads them again when the helper's or the directory's modification time or size changes, checked every second, and starts the helper again.
+- The models are the `*.json` manifests in `/data/cfw/bin/wakeword-models` and in `/data/cfw/wake-words` (see [Added wake words](#added-wake-words)) of type `micro`, version 2, with their `.tflite` next to them; the id is the manifest's file name. A manifest that does not qualify, and one with a tensor arena above 4 MB, is logged and left out. `clockd` reads them again when the helper's or a directory's modification time or size changes, checked every second and when Home Assistant sets the wake words, and starts the helper again.
 - The helper runs while Home Assistant is subscribed to the voice assistant (the microphones are open then) and an active wake word has a model, with the active models in the order of `wake_words`. A change of the arguments (wake words, sensitivity) stops it and starts it again.
 - Audio: the microphone reader hands every 32 ms chunk, once the microphones have settled (2.5 s after opening), to a buffered channel of 16 chunks, without waiting; a full channel drops the chunk, with one log line per helper start. A goroutine writes the channel into the helper's standard input. While the speaker sounds the chunks are not handed on at all, so the helper never hears the clock's own sound.
 - The helper is started with `Pdeathsig` `SIGKILL`, from a goroutine locked to its thread, so it dies with `clockd` also when `clockd` is killed; at a normal exit `clockd` kills it first. It also ends at the end of its input.
@@ -1216,7 +1216,7 @@ The Okay Nabu model is the one the Home Assistant Voice PE firmware uses (`home-
 - Sensitivity: the cutoffs of the Voice PE firmware (`apply_wake_word_sensitivity` in `home-assistant-voice.yaml`, read 2026-12-09) for slightly, moderately and very sensitive: Okay Nabu 0.85, 0.69 and 0.56, Hey Jarvis 0.97, 0.92 and 0.83. The firmware's comments give the false wake-ups per hour it measured on the Dinner Party Corpus for each. They apply only when the manifest's cutoff is the first of these, so to the same models; any other model goes down from its manifest's cutoff by Hey Jarvis's steps, 0.05 and 0.14. ESPHome itself has no sensitivity, only a settable cutoff per model.
 - The wake sounds are made in code (`tones.go`): soft, one 988 Hz tone of 0.2 s; rising, 659 then 988 Hz, 0.25 s; low, a 523 Hz tick of 0.15 s; each with a 10 ms attack and an exponential decay, at the media volume's gain less 6 dB (-35 dBFS peak at media volume 5).
 
-Home Assistant: the configuration response lists every model (id, phrase, trained languages), the active ones that have a model, and 2 as the maximum (`settings.MaxWakeWords`). A set configuration keeps the known ids, at most 2, answers the next request with them, and passes them to the main loop, which saves them as `wake_words` like any change from Home Assistant. Home Assistant picks the pipeline whose wake word select shows the phrase in the start request (`esphome/assist_satellite.py`, 2026.12.1). The selects Wake word sensitivity and Wake sound are ordinary setting selects. The API version stays 1.10: nothing here needs more.
+Home Assistant: the configuration response lists every model (id, phrase, trained languages), the active ones that have a model, and 2 as the maximum (`settings.MaxWakeWords`). A set configuration keeps the known ids, at most 2, and passes them to the main loop, which saves them as `wake_words` like any change from Home Assistant and keeps only those that have a model; the session answers the next request with that once the main loop is done (at most 1 s later). Home Assistant picks the pipeline whose wake word select shows the phrase in the start request (`esphome/assist_satellite.py`, 2026.12.1). The selects Wake word sensitivity and Wake sound are ordinary setting selects. The API version stays 1.10: nothing here needs more.
 
 Hidden flags for tests: `-wake-file FILE` replaces the microphones with a WAV file (16-bit mono, 16 kHz) at each `kill -USR2`, for the wake word and Home Assistant alike; `-wake-ungated` hands the helper the microphones also while the speaker sounds, and logs what it hears then; `-play-wake-sounds` plays the three sounds at the settings' media volume and exits. With `-debug` the log has microseconds.
 
@@ -1291,6 +1291,75 @@ Without `-debug`, on 2026-12-10, with the Voice PE's Okay Nabu, the same conditi
 The new Okay Nabu costs more than the v2 one (6.2 % of one core on the test files); the clock has four cores.
 
 What nobody has tried: a real voice saying the wake word at the clock, near or across a room; false wake-ups over days of normal life; the wake sounds by ear; the mute switch with the wake word; a second Home Assistant session taking over while the helper runs.
+
+### Added wake words
+
+`cmd/clockd/wakeadd.go`, and the configuration messages in `internal/esphome/voice.go`.
+
+#### From Home Assistant
+
+Home Assistant 2026.12.1 lists the files of `<config>/custom_wake_words/` in every configuration request (121) as external wake words (`async_get_custom_wake_words` in `esphome/assist_satellite.py`, read on 2026-12-10): for each `<id>.json` with an `<id>.tflite` next to it and the keys `type` and `wake_word`, the id (the file name), the phrase, `trained_languages`, `model_type` (the manifest's `type`), the `.tflite`'s size and SHA-256 in hex, and the URL `<internal URL>/api/esphome/wake_words/<id>.json`. It reads the folder once per start (`@singleton`; a pair of files added while `ha-test` ran was not offered in the next configuration request). The folder is served as a static path without a token; the path exists only once the ESPHome integration is set up (HTTP 404 before the clock was paired with `ha-test`, 200 after, with `curl`). Home Assistant's own documentation does not describe the folder (its page on wake words covers openWakeWord, read on 2026-12-10).
+
+ESPHome does not use the list: its `on_voice_assistant_configuration_request` ignores the request's fields in 2026.11.2 and on `dev` of 2026-12-09 (`api_connection.cpp`). `micro_wake_word` on `dev` can add and remove models at run time (`add_runtime_model`), but nothing in the API calls it. So the clock follows only Home Assistant's side.
+
+| Step | What the clock does |
+|------|---------------------|
+| configuration request | keeps the session's offers; the answer lists the installed models, then each offer of type `micro` whose id and phrase (ignoring case) no installed model and no earlier offer has. Home Assistant's selects show phrases and map them back to ids by phrase, so two wake words with one phrase would make one of them unreachable |
+| set configuration | for each requested id, at most 2: an offer of the session goes to `fetchWakeWord`, which does nothing when the id is installed; a failed download leaves the id out with a log line `esphome: wake word <id> from Home Assistant: <reason>`. An id that is neither installed nor offered is left out. The downloads of one set configuration share 3 s: Home Assistant asks for the configuration right after it and waits 5 s for the answer (`_CONFIG_TIMEOUT_SEC`). Then the main loop saves the ids and reloads the models, and the session answers the next request |
+| configuration request after it | the active ids are those the main loop kept, so the select shows "No wake word" for one that failed: Home Assistant's select keeps an option only when its id is in the answer's active list (`esphome/select.py`) |
+
+Only a session encrypted with the clock's key takes voice messages at all, so only the paired Home Assistant can cause a download. `fetchWakeWord`:
+
+- refuses a model above 1 MB (the shipped ones are 52 to 81 kB), a URL that is not `http` or `https`, has a user name, or does not end in `.json`;
+- resolves the URL's host and goes on only when one of its addresses is the session's peer address; every connection is then made to the peer address and the URL's port, whatever the name resolves to later, so a name cannot point the download elsewhere;
+- refuses redirects, uses no proxy, and reads at most 64 kB of manifest and one byte more than the size Home Assistant gave;
+- fetches the manifest, then `<id>.tflite` next to it, the file Home Assistant measured (not the manifest's `model` field, which can name another file);
+- checks the model's size and SHA-256 against Home Assistant's, then hands both to `addWakeWord`.
+
+A hostile file can only end up as data for the helper: nothing downloaded is executed, the manifest goes through the same check as the shipped ones, and the model is loaded by the helper in a test run first (below).
+
+#### From the web UI
+
+`POST /homeassistant/wakeword` takes a form with the files `manifest` and `model` (up to 64 kB and 1 MB; the request up to 1.1 MB), behind the login like every page. The manifest's file name without `.json` is the id. `POST /homeassistant/wakeword/remove` with `id` removes an added wake word; it refuses one that is in `wake_words` while a Home Assistant session is connected, because the clock cannot tell Home Assistant's select that it is gone (Home Assistant asks for the configuration only when it connects and after a set configuration). Without a connection it removes the files; `wake_words` keeps the id, which then has no model, and the select shows "No wake word" after the next connection. There is no SHA-256 step as for binaries: a model is data, chosen by the person at the browser.
+
+#### Storage and checks
+
+`addWakeWord`, under one lock for both ways:
+
+1. The id must match `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`.
+2. The manifest's `model` is set to `<id>.tflite`; the other keys are kept.
+3. Both files are written and synced in a new directory `/data/cfw/wake-words/.addNNN`, where the loader does not look.
+4. The manifest is checked as the shipped ones are, and must have a feature step of 10 ms, because the helper runs all models with one front end.
+5. The id and the phrase (ignoring case) must not be installed yet, in either directory: nothing replaces an installed wake word, and the shipped ones cannot be overwritten or removed. To replace an added one, remove it first.
+6. The helper loads the model: `wakeword <model> <cutoff> <window> <arena> 10` with an empty input must print `ready`, within 3 s. The helper does not verify the `.tflite` (TensorFlow Lite Micro's `GetModel` reads the flatbuffer as it is), so a broken model can crash it; that crash ends only the test run, a separate process, and becomes the error. Without the helper this step is skipped.
+7. The `.tflite`, then the `.json` are renamed into `/data/cfw/wake-words/`, and the file system is synced.
+
+`/data/cfw/wake-words/` is not touched by the archive install, which replaces only `/data/cfw/bin/wakeword` and `/data/cfw/bin/wakeword-models/`. The archive's models come first: an added model with the id or the phrase of one of them is logged and left out.
+
+#### Verification
+
+Unit tests: `internal/esphome/voice_test.go` (`TestVoiceExternalWakeWords`: a configuration request with three offers, from aioesphomeapi 46.30.0's `api_pb2` in `ha-test`, and the answer's bytes compared with the same library's: the offer with an installed phrase and the one of another type are not listed; a set configuration fetches the offered id from 127.0.0.1 with a deadline; a failed fetch leaves it out), `cmd/clockd/wakeadd_test.go` (ids `../evil` and `bad id`, an installed id and an installed phrase in other case, feature step 20, a version 1 manifest, a manifest that is not JSON, a model that crashes the fake helper: each refused with nothing left; a good one stored with `model` rewritten and the other keys kept; an added model with a shipped id left out; removal of a shipped, a path-like and an unknown id refused; the download from an `httptest` server: a URL on another host, a name of another host, a wrong hash, a size above 1 MB, a `file:` URL, a longer body than announced, a redirect, a body that stalls (ended by the deadline in 0.3 s), a 404; a good download by the name `localhost`; an installed id fetched again without a request), and the web form (a model above 1 MB, a shipped id, a good one listed on the page with its Remove button, the removal).
+
+On the clock on 2026-12-10, against `ha-test` (Home Assistant 2026.12.1) with Whisper, Piper and the Echo pipeline; `ha-test`'s internal URL set to `http://127.0.0.1:8123`, reached from the clock through `ssh -R`, and the clock's API port reached by `ha-test` through `ssh -L` on the VPS, so that the clock sees Home Assistant at 127.0.0.1, the host in its URLs. The stand-in for a model of one's own: `alexa` of `esphome/micro-wake-word-models` `models/v2` (55,856 bytes); its test file `tests/alexa/1.wav` of `OHF-Voice/pymicro-wakeword`, followed by 0.3 s of silence and "What time is it?" (Piper).
+
+| Test | Result |
+|------|--------|
+| `alexa.json` and `.tflite` in `custom_wake_words/`, Home Assistant restarted, the clock paired | both Wake word selects offered Alexa, Hey Jarvis and Okay Nabu |
+| Okay Nabu in Wake word, Alexa in Wake word 2 (Echo pipeline) | `wake word: alexa (Alexa) downloaded from 127.0.0.1:8123, 55856 bytes, SHA-256 9011a815...`, the helper started again with `okay_nabu.tflite` and `/data/cfw/wake-words/alexa.tflite 0.90 5 22348 10`; the select showed Alexa. In Home Assistant's debug log 169 and 189 ms from `Set active wake words` to `Received satellite configuration` for two downloads, test run included |
+| the test file through `-wake-file`, `kill -USR2` | `alexa heard (0.95)`, Whisper " What time is it?", the run in the Echo pipeline's debug list (Assistant 2), none in the Home Assistant pipeline's |
+| a restart of `clockd` | the helper started with Okay Nabu and Alexa once Home Assistant subscribed, the selects kept both, no download |
+| `ha-test` stopped, `clockd` restarted, `ha-test` started | with Home Assistant away: `3 models`, `wake_words` still held `alexa`; once it was back the helper started with both, no download |
+| `truncated` (the first 20,000 bytes of the model), Home Assistant restarted, chosen in Wake word 2 | `the wake word helper cannot load the model (signal: aborted)` with the flatbuffers assertion `i < size()` from the helper's standard error; the select went back to No wake word; `clockd` kept its pid |
+| `garbage` (30,000 random bytes) | `(signal: segmentation fault)`, the same outcome |
+| `mismatch`: the model replaced in `custom_wake_words/` after Home Assistant had read the folder | `... has 55856 bytes and SHA-256 162e413f..., not the 55856 bytes and 9011a815... Home Assistant gave`; No wake word |
+| Alexa removed on the web page while not chosen, Alexa chosen in Home Assistant 0.1 s later | the first build took Alexa as installed, because the main loop had not read the models again yet, made it active without a download, and the answer then had no Alexa (No wake word); fixed by sending every offered id to `fetchWakeWord`, which looks at the files. With the fix: downloaded again, Alexa shown |
+| removing Alexa on the web page while chosen and Home Assistant connected | HTTP 400 with the message to choose another wake word first |
+| Hey Mycroft (`models/v2/hey_mycroft`) added on the web page with `curl` | stored, `4 models`, listed with a Remove button, request 0.09 s; the same again refused (`installed already; remove it first`); a manifest with `garbage.tflite` refused with the helper's segmentation fault; nothing left in `/data/cfw/wake-words/` |
+| Hey Mycroft in Home Assistant | not in the selects' options until the next configuration request, which a change of Wake word 2 caused; then chosen, and the helper started with it |
+| resource use, 300 s without `-debug`, Home Assistant connected, the microphones open, nothing playing, Okay Nabu and Alexa active | `clockd` 16.5 s CPU, 5.5 % of one core, `VmRSS` 14.8 to 15.3 MB; helper 45.5 s, 15.2 %, 748 kB (Okay Nabu and Hey Jarvis: 14.6 %, above) |
+| `clockd-wakeword.tar.gz` installed again on the Update page | the shipped models replaced, `/data/cfw/wake-words/` unchanged, the helper started again with Okay Nabu and Alexa |
+
+What nobody has tried: a model really trained by the user; a Home Assistant whose internal URL is a host name; a setup where the clock sees Home Assistant at another address than the host in its URLs, such as a container whose internal URL names the container's own address (the download is refused then, by design); `https`.
 
 ## Tap detection
 

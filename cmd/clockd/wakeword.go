@@ -110,7 +110,7 @@ func loadWakeModel(path string) (wakeModel, error) {
 	}
 	mm := m.Micro
 	if m.Type != "micro" || m.Version != 2 || m.WakeWord == "" || m.Model == "" || strings.Contains(m.Model, "/") ||
-		mm.Cutoff <= 0 || mm.Cutoff > 1 || mm.Window < 1 || mm.Arena < 1 || mm.Step < 1 {
+		mm.Cutoff <= 0 || mm.Cutoff > 1 || mm.Window < 1 || mm.Arena < 1 || mm.Arena > 4<<20 || mm.Step < 1 {
 		return wakeModel{}, errors.New("not a version 2 microWakeWord manifest")
 	}
 	model := filepath.Join(filepath.Dir(path), m.Model)
@@ -152,15 +152,20 @@ func helperArgs(models []wakeModel, active []string, sensitivity string) []strin
 	return args
 }
 
-// reloadWakeModels reads the models after a change of the helper or of its
-// directory, and makes the helper start again with them.
+// wakeFilesStamp changes with the helper and the models.
+func wakeFilesStamp() string {
+	return fileStamp(wakeHelperPath) + fileStamp(wakeModelsDir) + fileStamp(addedWakeDir)
+}
+
+// reloadWakeModels reads the models after a change of the helper or of the
+// models, and makes the helper start again with them.
 func reloadWakeModels(h *wakeHelper) []wakeModel {
-	models, err := loadWakeModels(wakeModelsDir)
+	models, err := allWakeModels()
 	if err != nil {
 		log.Printf("wake word: %v", err)
 	}
 	_, helperErr := os.Stat(wakeHelperPath)
-	log.Printf("wake word: %d models in %s, helper %s", len(models), wakeModelsDir, map[bool]string{true: "installed", false: "not installed"}[helperErr == nil])
+	log.Printf("wake word: %d models in %s and %s, helper %s", len(models), wakeModelsDir, addedWakeDir, map[bool]string{true: "installed", false: "not installed"}[helperErr == nil])
 	h.set(nil)
 	return models
 }
@@ -420,7 +425,7 @@ func wakeBlocked(sat *satellite, ringing, muted, echoFree, ready bool) string {
 // wakeWordNote says on the Home Assistant page whether the wake word can
 // work, and where it is chosen.
 func wakeWordNote() string {
-	models, _ := loadWakeModels(wakeModelsDir)
+	models, _ := allWakeModels()
 	if _, err := os.Stat(wakeHelperPath); err != nil || len(models) == 0 {
 		return "The wake word helper is not installed, so the clock does not listen for a wake word. Install clockd-wakeword.tar.gz on the Update page."
 	}

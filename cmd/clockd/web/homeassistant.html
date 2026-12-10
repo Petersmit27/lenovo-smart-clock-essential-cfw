@@ -36,6 +36,18 @@
 <section class="card">
 <h2>{{template "icon" "home"}}Wake word</h2>
 <p>{{.WakeWord}}</p>
+{{with .AddedWakeWords}}<form method="post" action="/homeassistant/wakeword/remove">
+<dl>{{range .}}<dt>{{.Phrase}}</dt><dd>added as {{.ID}} <button class="plain" name="id" value="{{.ID}}">Remove</button></dd>{{end}}</dl>
+</form>{{end}}
 </section>
+<form class="card" method="post" action="/homeassistant/wakeword" enctype="multipart/form-data">
+<h2>{{template "icon" "upload"}}Add a wake word</h2>
+<label for="manifest">Manifest</label>
+<input type="file" id="manifest" name="manifest" accept=".json" required>
+<label for="model">Model</label>
+<input type="file" id="model" name="model" accept=".tflite" required>
+<small>A microWakeWord model of version 2: its .json manifest and its .tflite file. The name of the .json file becomes the wake word's id.</small>
+<button>Add</button>
+</form>
 </div>
 {{end}}

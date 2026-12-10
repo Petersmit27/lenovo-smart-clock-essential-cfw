@@ -110,6 +110,7 @@ func (w *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /homeassistant/pair", w.homeAssistantPage)
 	mux.HandleFunc("POST /homeassistant/unpair", w.homeAssistantPage)
 	mux.HandleFunc("POST /homeassistant/weather", w.homeAssistantPage)
+	mux.HandleFunc("POST /homeassistant/wakeword/remove", w.homeAssistantPage)
 	mux.HandleFunc("GET /update", w.updatePage)
 	mux.HandleFunc("POST /update/install", w.installUpdate)
 	mux.HandleFunc("POST /update/cancel", w.cancelUpdate)
@@ -123,6 +124,7 @@ func (w *webUI) handler() http.Handler {
 	outer := http.NewServeMux()
 	outer.Handle("/", http.MaxBytesHandler(mux, 64<<10))
 	outer.Handle("POST /update", http.MaxBytesHandler(http.HandlerFunc(w.updatePage), maxUpload))
+	outer.Handle("POST /homeassistant/wakeword", http.MaxBytesHandler(http.HandlerFunc(w.homeAssistantPage), maxWakeManifest+maxWakeModel+64<<10))
 	return http.NewCrossOriginProtection().Handler(w.gate(outer))
 }
 

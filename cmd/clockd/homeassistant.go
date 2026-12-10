@@ -138,6 +138,7 @@ func loadHomeAssistant(path, addr string, device esphome.Device, slots int, appl
 	h.server.Debugf = debugf
 	h.server.OnKey = h.provisioned
 	h.server.Voice = func(m esphome.VoiceMessage) { voice <- m }
+	h.server.FetchWakeWord = fetchWakeWord
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return h
@@ -597,6 +598,10 @@ func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 		}
 	case "/homeassistant/unpair":
 		w.ha.unpair("unpaired in the web UI")
+	case "/homeassistant/wakeword":
+		problems = w.addWakeWordForm(r)
+	case "/homeassistant/wakeword/remove":
+		problems = w.removeWakeWordForm(r.PostFormValue("id"))
 	case "/homeassistant/weather":
 		r.ParseForm()
 		changes := map[string]string{}
@@ -618,6 +623,7 @@ func (w *webUI) homeAssistantPage(rw http.ResponseWriter, r *http.Request) {
 	v := w.ha.view()
 	data := map[string]any{"Errors": problems, "Paired": v.Paired, "Clients": v.Clients, "Host": st.DeviceName + ".local",
 		"WeatherEntity": st.WeatherEntity, "AlertEntity": st.AlertEntity, "WakeWord": wakeWordNote()}
+	data["AddedWakeWords"], _ = loadWakeModels(addedWakeDir)
 	if posted != nil {
 		data["WeatherEntity"], data["AlertEntity"] = posted["weather_entity"], posted["alert_entity"]
 	} else {
