@@ -18,7 +18,7 @@ The clock as it was: the clock face with weekday and weather, alarms with tap to
 
 - A web UI on the clock (port 80) with its status, settings, alarms, Wi-Fi and updates. You log in with a 4-digit code that the clock shows on its display
 - A setup hotspot with a sign-in page, so a phone can give the clock its Wi-Fi network
-- adb and SSH, which root access leaves pen to the whole network, are closed unless you switch developer access on in the web UI. adb over USB stays open.
+- adb and SSH, which root access leaves open to the whole network, are closed unless you switch developer access on in the web UI. adb over USB stays open.
 - Names are looked up through your router's DNS server, with [Quad9](https://quad9.net/) as the fallback, in place of Google's
 - Home Assistant through its ESPHome integration: sensors, buttons, alarms, the night light, a media player for announcements, and a voice assistant with a wake word, see [docs/daemon.md](docs/daemon.md#home-assistant)
 - Documentation of the hardware and the stock firmware, so you can drive all of it yourself from a root shell
@@ -63,7 +63,7 @@ You need a USB-A to USB-C cable (or USB A-to-A), a computer with [adb](https://d
 
 All commands on the computer go through one tool, `cfw`. Download it from the project's release page: `cfw-linux-amd64`, `cfw-linux-arm64`, `cfw-darwin-arm64` (Apple Silicon), `cfw-darwin-amd64` (Intel Mac), `cfw-windows-amd64.exe` or `cfw-windows-arm64.exe`. Rename it to `cfw` (`cfw.exe` on Windows), and on Linux and macOS make it executable with `chmod +x cfw`. To check the download, put `SHA256SUMS` from the same release next to it and run `sha256sum -c SHA256SUMS --ignore-missing` before renaming. With [Go](https://go.dev/) installed, `go run ./cmd/cfw <command>` in the repository runs the same tool from the source.
 
-`cfw` calls `adb` for everything except `unlock`, `lock` and `status`, which talk to the clock in USB burn mode. The examples below write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder.
+`cfw` calls `adb` for everything except `unlock`, `lock`, `status` and `dump`, which talk to the clock in USB burn mode. The examples below write `cfw`; on Linux and macOS that is `./cfw` when it is in the current folder.
 
 1. Allow normal users to access the clock while it is in USB burn mode:
    ```
