@@ -31,9 +31,9 @@ func TestSave(t *testing.T) {
 
 func TestUnescape(t *testing.T) {
 	for in, want := range map[string]string{
-		`Home net`:                  "Home net",
-		`Peter\xe2\x80\x99s iPhone`: "Peter’s iPhone",
-		`a \"quoted\" \\ name`:      `a "quoted" \ name`,
+		`Home net`:                "Home net",
+		`Anna\xe2\x80\x99s phone`: "Anna’s phone",
+		`a \"quoted\" \\ name`:    `a "quoted" \ name`,
 	} {
 		if got, err := unescape(in); err != nil || got != want {
 			t.Errorf("unescape(%q) = %q, %v; want %q", in, got, err, want)
