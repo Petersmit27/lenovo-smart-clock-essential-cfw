@@ -19,9 +19,10 @@ clock 'set -e
     cd /data/cfw/bin
     rm -rf wakeword.new
     mkdir wakeword.new
-    busybox tar -xzf /data/cfw/wakeword.tar.gz -C wakeword.new
+    unpacked=yes
+    busybox tar -xzf /data/cfw/wakeword.tar.gz -C wakeword.new || unpacked=no
     rm /data/cfw/wakeword.tar.gz
-    test -x wakeword.new/wakeword
+    if test $unpacked = no || ! test -f wakeword.new/wakeword || ! test -d wakeword.new/wakeword-models; then rm -rf wakeword.new; exit 1; fi
     rm -rf wakeword-models.prev
     if test -d wakeword-models; then mv wakeword-models wakeword-models.prev; fi
     mv wakeword.new/wakeword-models wakeword-models
