@@ -76,7 +76,7 @@ func Defaults() Settings {
 		DeviceName:          "luna",
 		WakeWords:           []string{"okay_nabu"},
 		WakeWordSensitivity: "slightly sensitive",
-		WakeSound:           "soft",
+		WakeSound:           "rising",
 		Zone:                time.Local,
 	}
 }

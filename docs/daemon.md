@@ -134,7 +134,7 @@ When `clockd` is installed, the start script waits while the one started by hand
 | `snooze_minutes` | integer | `9` | snooze length, 1 to 60 |
 | `ring_timeout_minutes` | integer | `15` | an alarm stops ringing by itself after this time, 1 to 120 |
 | `wake_word_sensitivity` | string | `"slightly sensitive"` | how easily the wake word is heard: `"slightly sensitive"`, `"moderately sensitive"` or `"very sensitive"` |
-| `wake_sound` | string | `"soft"` | the sound at the wake word: `"soft"`, `"rising"`, `"low"` or `"off"` |
+| `wake_sound` | string | `"rising"` | the sound at the wake word: `"soft"`, `"rising"`, `"low"` or `"off"` |
 | `wake_words` | list | `["okay_nabu"]` | the active [wake words](home-assistant.md#wake-word), at most two, in the order of Home Assistant's Wake word selects; `[]` for none. Set from Home Assistant |
 | `night_light_level` | integer | `64` | night light brightness when switched on by holding minus, 1 to 255 |
 | `wake_light` | boolean | `false` | fade the night light in before each alarm |

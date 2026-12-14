@@ -187,7 +187,7 @@ On the clock's device page in Home Assistant:
 Two settings, in Home Assistant and on the Settings page of the web UI under Sound:
 
 - Wake word sensitivity: slightly sensitive (the default), moderately sensitive or very sensitive. A more sensitive setting hears the wake word from further away and through more noise, but wakes up by mistake more often.
-- Wake sound: soft (the default), rising, low or off. It plays at the media volume, 6 dB softer. To hear the three sounds: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
+- Wake sound: soft, rising (the default), low or off. It plays at the media volume, 6 dB softer. To hear the three sounds: `adb shell /data/cfw/clockd -play-wake-sounds` while the clock plays nothing.
 
 ### When the clock does not react
 

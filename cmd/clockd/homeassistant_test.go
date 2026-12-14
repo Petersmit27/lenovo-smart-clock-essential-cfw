@@ -367,7 +367,7 @@ func TestControls(t *testing.T) {
 	}
 	for _, want := range []string{floatBody("volume", 5), floatBody("display_off_below_lux", 0.5), entityKey("brightness_offset"),
 		stringBody("time_format", "24h"), stringBody("weather_alerts", "auto"), stringBody("weather_warning", "none"),
-		stringBody("wake_word_sensitivity", "slightly sensitive"), stringBody("wake_sound", "soft"),
+		stringBody("wake_word_sensitivity", "slightly sensitive"), stringBody("wake_sound", "rising"),
 		entityKey("alarm_2_time") + "\x18\x07", entityKey("alarm_3"), stringBody("alarm_1_repeat", "once"), entityKey("alarm_3_silent"),
 		floatBody("night_light", 64.0/255)[:5] + "\x1d" + floatBody("night_light", 64.0/255)[6:] + "\x58\x03"} {
 		if !states[want] {
